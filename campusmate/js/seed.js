@@ -3,18 +3,21 @@
 
   var CM = (window.CM = window.CM || {});
 
-  var SCHEMA_VERSION = 3;
+  var SCHEMA_VERSION = 4;
   var CATEGORIES = ["餐饮", "饮品零食", "学习书本", "交通社交", "订阅其他"];
   var MOODS = ["稳", "燃", "急", "爽", "记"];
   var NOW_NOTE_MAX = 200;
   var DIARY_TEXT_MAX = 120;
   var RULE_TEXT_MAX = 60;
+  var CHAT_TEXT_MAX = 80;
+  var CHAT_MESSAGE_CAP = 60;
   var SOURCES = {
     seed: "示例",
     manual: "手动",
     nl: "自然语言",
     receipt: "小票模拟",
-    quick: "快捷键"
+    quick: "快捷键",
+    subscription: "订阅扣费"
   };
   var STUDY_XP_PER_HOUR = 10;
   var STUDY_XP_DAILY_CAP = 30;
@@ -81,6 +84,7 @@
     return {
       channel: "feishu",
       dnd: { start: "23:00", end: "07:30" },
+      briefing: { date: "", at: "", silent: false, channel: "feishu" },
       rules: baseRules()
     };
   }
@@ -239,7 +243,8 @@
             date: item.date,
             source: "seed"
           };
-        })
+        }),
+        pending: []
       },
       study: {
         weekKey: weekKey(),
@@ -289,7 +294,14 @@
       },
       chat: {
         messages: preset.chat.map(function (msg) {
-          return { id: msg.id, role: msg.role, text: msg.text, time: msg.time };
+          return {
+            id: msg.id,
+            role: msg.role,
+            text: msg.text,
+            time: msg.time,
+            kind: "chat",
+            silent: false
+          };
         })
       },
       messenger: baseMessenger()
@@ -303,6 +315,8 @@
     NOW_NOTE_MAX: NOW_NOTE_MAX,
     DIARY_TEXT_MAX: DIARY_TEXT_MAX,
     RULE_TEXT_MAX: RULE_TEXT_MAX,
+    CHAT_TEXT_MAX: CHAT_TEXT_MAX,
+    CHAT_MESSAGE_CAP: CHAT_MESSAGE_CAP,
     SOURCES: SOURCES,
     SCENARIOS: SCENARIOS,
     SKINS: SKINS,

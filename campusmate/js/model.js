@@ -353,6 +353,254 @@
     return { ok: true };
   }
 
+  /* ---------- S4: 传令鸟消息 / 早报 / 渠道 ---------- */
+
+  function clockMinutes(value) {
+    if (typeof value !== "string") return null;
+    var m = value.match(/^([01]\d|2[0-3]):([0-5]\d)$/);
+    if (!m) return null;
+    return Number(m[1]) * 60 + Number(m[2]);
+  }
+
+  // 静默时段判定：支持跨零点（如 23:00 — 07:30），起止相同视为不静默。
+  function isSilentTime(start, end, clock) {
+    var s = clockMinutes(start);
+    var e = clockMinutes(end);
+    var t = clockMinutes(clock);
+    if (s === null || e === null || t === null) return false;
+    if (s === e) return false;
+    if (s < e) return t >= s && t < e;
+    return t >= s || t < e;
+  }
+
+  function appendMessage(state, draft) {
+    if (!state || !state.chat || !Array.isArray(state.chat.messages)) return null;
+    var input = draft || {};
+    var text = typeof input.text === "string" ? input.text.trim() : "";
+    if (!text) return null;
+    var message = {
+      id: input.id || makeId("m"),
+      role: input.role === "user" ? "user" : "bot",
+      text: text,
+      time: clockMinutes(input.time) !== null ? input.time : seed.nowTime(),
+      kind: input.kind === "briefing" ? "briefing" : "chat",
+      silent: Boolean(input.silent)
+    };
+    state.chat.messages.push(message);
+    return message;
+  }
+
+  function trimMessages(state) {
+    var list = state.chat.messages;
+    var removed = [];
+    while (list.length > seed.CHAT_MESSAGE_CAP) {
+      removed.push({ index: 0, message: list.shift() });
+    }
+    return removed;
+  }
+
+  function restoreTrimmed(state, items) {
+    if (!state || !state.chat || !Array.isArray(state.chat.messages)) return fail("对话数据不可用");
+    if (!Array.isArray(items) || !items.length) return { ok: true };
+    var list = state.chat.messages;
+    for (var i = items.length - 1; i >= 0; i--) {
+      var item = items[i] || {};
+      if (!item.message) continue;
+      var at = Number.isInteger(item.index) ? Math.max(0, Math.min(item.index, list.length)) : 0;
+      list.splice(at, 0, item.message);
+    }
+    return { ok: true };
+  }
+
+  function removeMessage(state, id) {
+    if (!state || !state.chat || !Array.isArray(state.chat.messages)) return fail("对话数据不可用");
+    var list = state.chat.messages;
+    for (var i = 0; i < list.length; i++) {
+      if (list[i].id === id) {
+        var message = list[i];
+        list.splice(i, 1);
+        return { ok: true, message: message, index: i };
+      }
+    }
+    return fail("未找到该消息");
+  }
+
+  function removeMessages(state, ids) {
+    var removed = 0;
+    (Array.isArray(ids) ? ids : []).forEach(function (id) {
+      if (removeMessage(state, id).ok) removed += 1;
+    });
+    return { ok: true, removed: removed };
+  }
+
+  function addBriefing(state, draft) {
+    if (!state || !state.messenger) return fail("传令鸟数据不可用");
+    var input = draft || {};
+    var lines = Array.isArray(input.lines)
+      ? input.lines.filter(function (line) { return typeof line === "string" && line.trim(); })
+      : [];
+    if (!lines.length) return fail("早报没有可用内容");
+
+    var today = isIsoDate(input.date) ? input.date : seed.todayISO(0);
+    var briefing = state.messenger.briefing || { date: "", at: "", silent: false, channel: state.messenger.channel };
+    if (briefing.date === today) return fail("今日早报已生成，已按日期去重");
+
+    var clock = clockMinutes(input.time) !== null ? input.time : seed.nowTime();
+    var dnd = state.messenger.dnd || {};
+    var silent = isSilentTime(dnd.start, dnd.end, clock);
+    var text = "【今日早报】" + lines.join(" · ") + (silent ? "（静默时段：仅落库，不推送）" : "");
+
+    var prev = {
+      date: briefing.date || "",
+      at: briefing.at || "",
+      silent: Boolean(briefing.silent),
+      channel: briefing.channel || state.messenger.channel
+    };
+    var message = appendMessage(state, { role: "bot", text: text, time: clock, kind: "briefing", silent: silent });
+    if (!message) return fail("对话数据不可用");
+
+    state.messenger.briefing = {
+      date: today,
+      at: new Date().toISOString(),
+      silent: silent,
+      channel: seed.CHANNELS[input.channel] ? input.channel : (state.messenger.channel || "feishu")
+    };
+    var trimmed = trimMessages(state);
+    return { ok: true, message: message, silent: silent, prev: prev, trimmed: trimmed, text: text };
+  }
+
+  function revertBriefing(state, id, prev, trimmed) {
+    if (!state || !state.messenger) return fail("传令鸟数据不可用");
+    if (id) {
+      var removed = removeMessage(state, id);
+      if (!removed.ok) return removed;
+    }
+    state.messenger.briefing = prev && typeof prev === "object"
+      ? {
+          date: prev.date || "",
+          at: prev.at || "",
+          silent: Boolean(prev.silent),
+          channel: prev.channel || state.messenger.channel
+        }
+      : { date: "", at: "", silent: false, channel: state.messenger.channel };
+    var back = restoreTrimmed(state, trimmed);
+    return back.ok ? { ok: true } : back;
+  }
+
+  function addChatExchange(state, draft) {
+    if (!state || !state.chat || !Array.isArray(state.chat.messages)) return fail("对话数据不可用");
+    var input = draft || {};
+    var userText = typeof input.userText === "string" ? input.userText.trim() : "";
+    var botText = typeof input.botText === "string" ? input.botText.trim() : "";
+    if (!userText) return fail("聊天内容不能为空");
+    if (userText.length > seed.CHAT_TEXT_MAX) return fail("单条消息最多 " + seed.CHAT_TEXT_MAX + " 字");
+    if (!botText) return fail("没有可写入的本地回复");
+
+    var clock = clockMinutes(input.time) !== null ? input.time : seed.nowTime();
+    var user = appendMessage(state, { role: "user", text: userText, time: clock });
+    var bot = appendMessage(state, { role: "bot", text: botText, time: clock });
+    if (!user || !bot) return fail("对话数据不可用");
+    var trimmed = trimMessages(state);
+    return { ok: true, messages: [user, bot], trimmed: trimmed };
+  }
+
+  function setChannel(state, channel) {
+    if (!state || !state.messenger) return fail("传令鸟数据不可用");
+    if (!seed.CHANNELS[channel]) return fail("未知消息渠道");
+    var prev = state.messenger.channel;
+    if (prev === channel) return { ok: true, unchanged: true, prev: prev };
+    state.messenger.channel = channel;
+    return { ok: true, prev: prev };
+  }
+
+  /* ---------- S4: 订阅到期 → 待确认账单 ---------- */
+
+  function findSubscription(state, subId) {
+    var list = state && Array.isArray(state.subscriptions) ? state.subscriptions : [];
+    for (var i = 0; i < list.length; i++) {
+      if (list[i].id === subId) return list[i];
+    }
+    return null;
+  }
+
+  function findPending(state, pendingId) {
+    var list = state && state.finance && Array.isArray(state.finance.pending) ? state.finance.pending : [];
+    for (var i = 0; i < list.length; i++) {
+      if (list[i].id === pendingId) return { pending: list[i], index: i };
+    }
+    return null;
+  }
+
+  function addPendingCharge(state, subId) {
+    if (!state || !state.finance || !Array.isArray(state.finance.pending)) return fail("待确认账单不可用");
+    var sub = findSubscription(state, subId);
+    if (!sub) return fail("未找到该订阅");
+
+    var list = state.finance.pending;
+    for (var i = 0; i < list.length; i++) {
+      if (list[i].subId === subId) return fail("该订阅已在待确认列表");
+    }
+
+    var item = {
+      id: makeId("p"),
+      subId: subId,
+      name: sub.name,
+      costCents: sub.costCents,
+      dueDate: isIsoDate(sub.nextChargeDate) ? sub.nextChargeDate : seed.todayISO(0),
+      createdAt: new Date().toISOString()
+    };
+    list.push(item);
+    return { ok: true, pending: item, index: list.length - 1 };
+  }
+
+  // 把已到期（含今天）且尚未进入待确认的订阅批量加入 pending。
+  function addDuePending(state) {
+    if (!state || !Array.isArray(state.subscriptions)) return fail("订阅数据不可用");
+    var today = seed.todayISO(0);
+    var added = [];
+    var skipped = 0;
+    state.subscriptions.forEach(function (sub) {
+      if (!isIsoDate(sub.nextChargeDate) || sub.nextChargeDate > today) return;
+      var result = addPendingCharge(state, sub.id);
+      if (result.ok) added.push(result.pending);
+      else skipped += 1;
+    });
+    return { ok: true, added: added, skipped: skipped };
+  }
+
+  function confirmPending(state, pendingId) {
+    var found = findPending(state, pendingId);
+    if (!found) return fail("未找到该待确认账单");
+
+    var ledger = addLedger(state, {
+      note: found.pending.name + "（订阅扣费）",
+      amountCents: found.pending.costCents,
+      category: "订阅其他",
+      date: seed.todayISO(0),
+      source: "subscription"
+    });
+    if (!ledger.ok) return ledger;
+
+    state.finance.pending.splice(found.index, 1);
+    return { ok: true, entry: ledger.entry, pending: found.pending, index: found.index };
+  }
+
+  function dismissPending(state, pendingId) {
+    var found = findPending(state, pendingId);
+    if (!found) return fail("未找到该待确认账单");
+    state.finance.pending.splice(found.index, 1);
+    return { ok: true, pending: found.pending, index: found.index };
+  }
+
+  function restorePending(state, pending, index) {
+    if (!state || !state.finance || !Array.isArray(state.finance.pending)) return fail("待确认账单不可用");
+    if (!pending || typeof pending !== "object") return fail("没有可恢复的待确认账单");
+    var list = state.finance.pending;
+    var at = Number.isInteger(index) ? Math.max(0, Math.min(index, list.length)) : list.length;
+    list.splice(at, 0, pending);
+    return { ok: true };
+  }
+
   function undo(state, record) {
     if (!record || !Array.isArray(record.ops) || !record.ops.length) return fail("没有可撤销的操作");
     var failures = [];
@@ -379,6 +627,18 @@
         result = removeRule(state, op.id);
       } else if (op.kind === "rule-restore") {
         result = restoreRule(state, op.rule, op.index);
+      } else if (op.kind === "channel-revert") {
+        result = setChannel(state, op.channel);
+      } else if (op.kind === "message-remove") {
+        result = removeMessage(state, op.id);
+      } else if (op.kind === "messages-remove") {
+        result = removeMessages(state, op.ids);
+      } else if (op.kind === "briefing-revert") {
+        result = revertBriefing(state, op.id, op.prev, op.trimmed);
+      } else if (op.kind === "pending-remove") {
+        result = dismissPending(state, op.id);
+      } else if (op.kind === "pending-restore") {
+        result = restorePending(state, op.pending, op.index);
       } else {
         result = fail("未知撤销类型 " + op.kind);
       }
@@ -409,6 +669,17 @@
     removeRule: removeRule,
     restoreRule: restoreRule,
     setPreference: setPreference,
+    isSilentTime: isSilentTime,
+    addBriefing: addBriefing,
+    revertBriefing: revertBriefing,
+    addChatExchange: addChatExchange,
+    removeMessage: removeMessage,
+    setChannel: setChannel,
+    addPendingCharge: addPendingCharge,
+    addDuePending: addDuePending,
+    confirmPending: confirmPending,
+    dismissPending: dismissPending,
+    restorePending: restorePending,
     undo: undo
   };
 })();

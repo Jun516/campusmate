@@ -149,10 +149,75 @@
     return { ok: true, items: items, rejected: rejected, skipped: skipped, totalCents: total };
   }
 
+  // 本地规则问答：只做关键词匹配，不联网、不调用大模型；facts 由调用方从派生值组装。
+  function answerLocal(rawText, facts) {
+    var text = String(rawText == null ? "" : rawText).trim();
+    if (!text) return { ok: false, error: "先输入一句问题，例如「还剩多少钱」。" };
+    if (text.length > seed.CHAT_TEXT_MAX) {
+      return { ok: false, error: "单条消息最多 " + seed.CHAT_TEXT_MAX + " 字" };
+    }
+    var f = facts || {};
+
+    if (/还剩|余额|剩多少|多少钱|生活费|预算/.test(text)) {
+      return {
+        ok: true,
+        topic: "balance",
+        reply: "本月预算 " + f.budget + "，已花 " + f.spent + "，还剩 " + f.remaining + "（HP " + f.hpPct + "%）。"
+      };
+    }
+
+    if (/最多|哪项|分类|占比|花哪/.test(text)) {
+      if (!f.hasSpend) {
+        return { ok: true, topic: "category", reply: "本月还没有账目，先记一笔再来看分类占比喵。" };
+      }
+      return {
+        ok: true,
+        topic: "category",
+        reply: "本月花得最多的是「" + f.topCategory + "」" + f.topCents + "，占已花 " + f.topPct + "。"
+      };
+    }
+
+    if (/续费|订阅|扣费|到期/.test(text)) {
+      if (!f.urgentCount) {
+        return {
+          ok: true,
+          topic: "subscription",
+          reply: "3 天内没有订阅扣费；最近一笔是「" + f.nextSubName + "」" + f.nextSubText + "。"
+        };
+      }
+      return {
+        ok: true,
+        topic: "subscription",
+        reply: f.urgentCount + " 项订阅将在 3 天内扣费，最急的是「" + f.urgentName + "」" + f.urgentText +
+          "，可在状态页加入待确认账单。"
+      };
+    }
+
+    if (/学习|进度|XP|经验|自习/.test(text)) {
+      return {
+        ok: true,
+        topic: "study",
+        reply: "本周学习 " + f.studyHours + "，目标 " + f.weeklyGoal + "；今日学习 XP " + f.xpToday + "/" + f.xpCap + "。"
+      };
+    }
+
+    if (/任务|Boss|待办|拆解/i.test(text)) {
+      return {
+        ok: true,
+        topic: "task",
+        reply: "任务完成 " + f.tasksDone + "/" + f.tasksTotal + " 项，子步骤 " + f.stepsDone + "/" + f.stepsTotal +
+          "；先挑一项点「拆解」再开始喵。"
+      };
+    }
+
+    return { ok: false, error: "本地规则只支持余额、分类占比、续费、学习进度与任务进度。" };
+  }
+
   CM.parser = {
     amountToCents: amountToCents,
     detectCategory: detectCategory,
     parseNl: parseNl,
-    parseReceipt: parseReceipt
+    parseReceipt: parseReceipt,
+    answerLocal: answerLocal
   };
 })();

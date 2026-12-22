@@ -7,6 +7,7 @@
   var KEY = "campusmate_trae_v1_state";
   var CORRUPT_KEY = "campusmate_trae_v1_state_corrupt_backup";
   var SCENARIO_BACKUP_KEY = "campusmate_trae_v1_state_scenario_backup";
+  var OVERWRITE_KEY = "campusmate_trae_v1_state_overwrite_backup";
   var SCHEMA_VERSION = seed.SCHEMA_VERSION;
 
   var memoryStore = Object.create(null);
@@ -148,6 +149,34 @@
       ledger = fallback.finance.ledger;
     }
 
+    var pending = [];
+    if (Array.isArray(rawFinance.pending)) {
+      pending = rawFinance.pending.reduce(function (list, item, index) {
+        if (!isObj(item)) {
+          issues.push("待确认账单 #" + index + " 结构非法，已丢弃");
+          return list;
+        }
+        var cost = Number(item.costCents);
+        if (!Number.isInteger(cost) || cost <= 0) {
+          issues.push("待确认账单 #" + index + " 金额非法，已丢弃");
+          return list;
+        }
+        var due = isIsoDate(item.dueDate) ? item.dueDate : seed.todayISO(0);
+        if (due !== item.dueDate) issues.push("待确认账单 #" + index + " 到期日期非法，已回退今日");
+        list.push({
+          id: claimId(item.id, "p", index),
+          subId: asString(item.subId, ""),
+          name: asString(item.name, "未命名订阅"),
+          costCents: cost,
+          dueDate: due,
+          createdAt: asString(item.createdAt, new Date().toISOString())
+        });
+        return list;
+      }, []);
+    } else {
+      issues.push("待确认订阅账单结构缺失，已按 v" + SCHEMA_VERSION + " 补空数组");
+    }
+
     var rawStudy = isObj(raw.study) ? raw.study : {};
     var xpToday = Math.max(0, asInt(rawStudy.xpToday, 0));
     var study = {
@@ -266,7 +295,9 @@
           id: claimId(msg.id, "m", index),
           role: msg.role === "user" ? "user" : "bot",
           text: asString(msg.text, "（空消息）"),
-          time: asString(msg.time, "--:--")
+          time: asString(msg.time, "--:--"),
+          kind: msg.kind === "briefing" ? "briefing" : "chat",
+          silent: Boolean(msg.silent)
         });
         return list;
       }, []);
@@ -274,6 +305,19 @@
 
     var rawMessenger = isObj(raw.messenger) ? raw.messenger : {};
     var rawDnd = isObj(rawMessenger.dnd) ? rawMessenger.dnd : {};
+    var rawBriefing = isObj(rawMessenger.briefing) ? rawMessenger.briefing : {};
+    if (!isObj(rawMessenger.briefing)) {
+      issues.push("早报去重结构缺失，已按 v" + SCHEMA_VERSION + " 补默认");
+    }
+    var briefingChannel = seed.CHANNELS[rawBriefing.channel]
+      ? rawBriefing.channel
+      : (seed.CHANNELS[rawMessenger.channel] ? rawMessenger.channel : "feishu");
+    var briefing = {
+      date: isIsoDate(rawBriefing.date) ? rawBriefing.date : "",
+      at: asString(rawBriefing.at, ""),
+      silent: Boolean(rawBriefing.silent),
+      channel: briefingChannel
+    };
     var rules = [];
     if (Array.isArray(rawMessenger.rules)) {
       rules = rawMessenger.rules.reduce(function (list, rule, index) {
@@ -302,7 +346,8 @@
       finance: {
         monthKey: asString(rawFinance.monthKey, fallback.finance.monthKey),
         monthlyBudgetCents: budget,
-        ledger: ledger
+        ledger: ledger,
+        pending: pending
       },
       study: study,
       tasks: tasks,
@@ -319,6 +364,7 @@
           start: isClock(rawDnd.start) ? rawDnd.start : "23:00",
           end: isClock(rawDnd.end) ? rawDnd.end : "07:30"
         },
+        briefing: briefing,
         rules: rules
       }
     };
@@ -357,6 +403,121 @@
     };
     var ok = writeRaw(SCENARIO_BACKUP_KEY, JSON.stringify(payload));
     return { ok: ok, savedAt: payload.savedAt };
+  }
+
+  // 导入覆盖与「恢复旧档位」都会先写这里，避免互相覆盖。
+  function backupOverwrite(state, reason) {
+    var text = JSON.stringify(state);
+    var payload = {
+      savedAt: new Date().toISOString(),
+      reason: reason || "overwrite",
+      bytes: text.length,
+      state: JSON.parse(text)
+    };
+    var ok = writeRaw(OVERWRITE_KEY, JSON.stringify(payload));
+    return { ok: ok, savedAt: payload.savedAt };
+  }
+
+  function readOverwriteMeta() {
+    var raw = readRaw(OVERWRITE_KEY);
+    if (!raw) return null;
+    try {
+      var parsed = JSON.parse(raw);
+      return {
+        savedAt: parsed.savedAt || "",
+        reason: parsed.reason || "",
+        bytes: parsed.bytes || raw.length
+      };
+    } catch (err) {
+      return { savedAt: "", reason: "backup-unreadable", bytes: raw.length };
+    }
+  }
+
+  function readScenarioBackup() {
+    var raw = readRaw(SCENARIO_BACKUP_KEY);
+    if (!raw) return null;
+    try {
+      var parsed = JSON.parse(raw);
+      if (!isObj(parsed) || !isObj(parsed.state)) return null;
+      var normalized = normalize(parsed.state);
+      return {
+        savedAt: parsed.savedAt || "",
+        reason: parsed.reason || "",
+        state: normalized.state,
+        issues: normalized.issues
+      };
+    } catch (err) {
+      return null;
+    }
+  }
+
+  function exportText(state) {
+    return JSON.stringify(state, null, 2);
+  }
+
+  // 导入分流：解析失败 / 结构不完整 / 合法（合法时再交给 normalize 修复细节）
+  function validateImport(rawText) {
+    var text = typeof rawText === "string" ? rawText.trim() : "";
+    if (!text) {
+      return { ok: false, kind: "empty", error: "导入内容为空，请粘贴 JSON 或选择备份文件。" };
+    }
+
+    var parsed;
+    try {
+      parsed = JSON.parse(text);
+    } catch (err) {
+      return {
+        ok: false,
+        kind: "parse-error",
+        error: "JSON 解析失败：" + (err && err.message ? err.message : "格式不合法")
+      };
+    }
+
+    if (!isObj(parsed)) {
+      return {
+        ok: false,
+        kind: "structure-incomplete",
+        error: "结构不完整：根节点必须是 JSON 对象",
+        missing: ["根对象"]
+      };
+    }
+
+    var missing = [];
+    if (!isObj(parsed.settings)) missing.push("设置 settings");
+    if (!isObj(parsed.finance)) {
+      missing.push("财务 finance");
+    } else {
+      if (!Array.isArray(parsed.finance.ledger)) missing.push("账本 finance.ledger");
+      if (!Number.isInteger(Number(parsed.finance.monthlyBudgetCents))) missing.push("预算 finance.monthlyBudgetCents");
+    }
+    if (!Array.isArray(parsed.tasks)) missing.push("任务 tasks");
+    if (!Array.isArray(parsed.subscriptions)) missing.push("订阅 subscriptions");
+
+    if (missing.length) {
+      return {
+        ok: false,
+        kind: "structure-incomplete",
+        error: "结构不完整：缺少 " + missing.join("、"),
+        missing: missing
+      };
+    }
+
+    var normalized = normalize(parsed);
+    return {
+      ok: true,
+      kind: "ok",
+      state: normalized.state,
+      issues: normalized.issues,
+      summary: {
+        scenario: seed.SCENARIOS[normalized.state.settings.scenario] || normalized.state.settings.scenario,
+        ledger: normalized.state.finance.ledger.length,
+        tasks: normalized.state.tasks.length,
+        subscriptions: normalized.state.subscriptions.length,
+        pending: normalized.state.finance.pending.length,
+        diary: normalized.state.diary.entries.length,
+        messages: normalized.state.chat.messages.length
+      }
+    };
   }
 
   function load() {
@@ -453,14 +614,25 @@
   function getInfo() {
     var raw = readRaw(KEY);
     var backup = readBackupMeta();
+    var overwrite = readOverwriteMeta();
+    var scenarioBackup = readScenarioBackup();
     return {
       key: KEY,
       corruptKey: CORRUPT_KEY,
       scenarioBackupKey: SCENARIO_BACKUP_KEY,
+      overwriteKey: OVERWRITE_KEY,
       schemaVersion: SCHEMA_VERSION,
       bytes: raw ? raw.length : 0,
       hasState: raw != null,
       backup: backup,
+      overwrite: overwrite,
+      scenarioBackup: scenarioBackup
+        ? {
+            savedAt: scenarioBackup.savedAt,
+            reason: scenarioBackup.reason,
+            scenario: scenarioBackup.state.settings.scenario
+          }
+        : null,
       memory: usingMemory
     };
   }
@@ -469,11 +641,16 @@
     KEY: KEY,
     CORRUPT_KEY: CORRUPT_KEY,
     SCENARIO_BACKUP_KEY: SCENARIO_BACKUP_KEY,
+    OVERWRITE_KEY: OVERWRITE_KEY,
     SCHEMA_VERSION: SCHEMA_VERSION,
     load: load,
     save: save,
     normalize: normalize,
     backupCurrent: backupCurrent,
+    backupOverwrite: backupOverwrite,
+    readScenarioBackup: readScenarioBackup,
+    exportText: exportText,
+    validateImport: validateImport,
     getInfo: getInfo
   };
 })();

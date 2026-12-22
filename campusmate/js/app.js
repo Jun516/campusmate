@@ -30,6 +30,12 @@
     return CM.render.money(cents);
   }
 
+  function dueText(days) {
+    if (days < 0) return "已到期 " + Math.abs(days) + " 天";
+    if (days === 0) return "今天扣费";
+    return days + " 天后扣款";
+  }
+
   function cloneState(state) {
     return JSON.parse(JSON.stringify(state));
   }
@@ -902,6 +908,402 @@
     toast(checked ? "已开启：非账务写入先弹确认卡" : "已关闭：非账务写入直接落库（仍可撤销）");
   }
 
+  /* ---------- S4: 传令鸟（渠道 / 早报 / 静默 / 本地问答） ---------- */
+
+  function briefingLines(d) {
+    var firstUrgent = d.subscriptions.filter(function (sub) { return sub.daysLeft <= 3; })[0];
+    return [
+      "本月生活费剩余 " + money(d.remaining) + "（预算 " + money(d.budget) + "）",
+      firstUrgent
+        ? "临期扣费：" + firstUrgent.name + " " + money(firstUrgent.costCents) + "，" + dueText(firstUrgent.daysLeft)
+        : "3 天内暂无订阅扣费",
+      "本周学习 " + d.studyHours + "h / " + d.weeklyGoal + "h，累计完成 " + d.completed + " 项"
+    ];
+  }
+
+  function onBriefing() {
+    var briefing = app.state.messenger.briefing || {};
+    if (briefing.date === todayIso()) {
+      toast("今日早报已生成，已按日期去重");
+      showNlNote("今日早报已生成（" + briefing.date + "），同一天不重复落库。");
+      return;
+    }
+
+    var d = CM.render.derive(app.state);
+    var lines = briefingLines(d);
+    var clock = seed.nowTime();
+    var silent = CM.model.isSilentTime(app.state.messenger.dnd.start, app.state.messenger.dnd.end, clock);
+
+    askConfirm({
+      title: "生成今日早报并落库",
+      body: "将把 3 条简报写入对话记录 chat.messages。" +
+        (silent ? "当前 " + clock + " 处于静默时段，只落库不推送。" : "当前 " + clock + " 不在静默时段，落库后标注可推送（仍为本地模拟）。") +
+        "早报按日期去重，同一天只生成一次。",
+      okText: "生成并落库"
+    }).then(function (ok) {
+      if (!ok) {
+        showNlNote("已取消：今日早报没有落库。");
+        return;
+      }
+      var result = CM.model.addBriefing(app.state, { lines: lines, time: clock });
+      if (!result.ok) {
+        toast("早报未写入：" + result.error);
+        showNlNote("早报未写入：" + result.error);
+        return;
+      }
+      commitWrite({
+        undo: {
+          label: "早报 · 落库",
+          ops: [{ kind: "briefing-revert", id: result.message.id, prev: result.prev, trimmed: result.trimmed }]
+        },
+        note: "今日早报已落库（" + (result.silent ? "静默时段仅落库，不推送" : "标注可推送") + "），可在下方撤销。",
+        toast: result.silent ? "早报已落库（静默时段不推送）" : "早报已落库（模拟推送）"
+      });
+    });
+  }
+
+  function onChannelSwitch(key) {
+    if (!seed.CHANNELS[key]) return;
+    var current = app.state.messenger.channel;
+    if (key === current) {
+      toast("当前已是「" + seed.CHANNELS[key] + "」渠道");
+      return;
+    }
+
+    askConfirm({
+      title: "切换消息渠道",
+      body: "传令鸟预览与早报记录将从「" + seed.CHANNELS[current] + "」切到「" + seed.CHANNELS[key] +
+        "」。仅影响本地预览与落库渠道，不会真的发送消息。",
+      okText: "确认切换"
+    }).then(function (ok) {
+      if (!ok) return;
+      var result = CM.model.setChannel(app.state, key);
+      if (!result.ok) {
+        toast(result.error);
+        return;
+      }
+      if (result.unchanged) {
+        toast("渠道没有变化");
+        return;
+      }
+      commitWrite({
+        undo: { label: "渠道 · " + seed.CHANNELS[key], ops: [{ kind: "channel-revert", channel: result.prev }] },
+        note: "消息渠道已切到「" + seed.CHANNELS[key] + "」（模拟，不发送），可在下方撤销。",
+        toast: "已切换到「" + seed.CHANNELS[key] + "」渠道（可撤销）"
+      });
+    });
+  }
+
+  function chatFacts() {
+    var d = CM.render.derive(app.state);
+    var top = d.categories.slice().sort(function (a, b) { return b.cents - a.cents; })[0];
+    var subs = d.subscriptions.slice().sort(function (a, b) { return a.daysLeft - b.daysLeft; });
+    var urgent = d.subscriptions.filter(function (sub) { return sub.daysLeft <= 3; });
+    var next = subs[0];
+
+    return {
+      budget: money(d.budget),
+      spent: money(d.spent),
+      remaining: money(d.remaining),
+      hpPct: Math.round(d.hpPct),
+      hasSpend: d.spent > 0,
+      topCategory: top ? top.name : "暂无",
+      topCents: top ? money(top.cents) : "¥0.00",
+      topPct: top ? (Math.round(top.pct * 10) / 10) + "%" : "0%",
+      urgentCount: urgent.length,
+      urgentName: urgent.length ? urgent[0].name : "暂无",
+      urgentText: urgent.length ? money(urgent[0].costCents) + "，" + dueText(urgent[0].daysLeft) : "",
+      nextSubName: next ? next.name : "暂无订阅",
+      nextSubText: next ? money(next.costCents) + "，" + dueText(next.daysLeft) : "",
+      studyHours: Math.round(d.studyHours * 10) / 10 + "h",
+      weeklyGoal: Math.round(d.weeklyGoal * 10) / 10 + "h",
+      xpToday: app.state.study.xpToday,
+      xpCap: seed.STUDY_XP_DAILY_CAP,
+      tasksDone: d.summary.tasksDone,
+      tasksTotal: d.summary.tasksTotal,
+      stepsDone: d.summary.stepsDone,
+      stepsTotal: d.summary.stepsTotal
+    };
+  }
+
+  function submitChat(text) {
+    var value = typeof text === "string" ? text.trim() : "";
+    if (!value) {
+      toast("先输入问题，例如「还剩多少钱」");
+      return;
+    }
+
+    var answer = CM.parser.answerLocal(value, chatFacts());
+    if (!answer.ok) {
+      toast(answer.error);
+      showNlNote("本地问答：" + answer.error);
+      return;
+    }
+
+    askConfirm({
+      title: "写入对话记录",
+      body: "「" + value + "」→ " + answer.reply + "（本地关键词规则，无网络；确认后追加到 chat.messages）",
+      okText: "写入对话"
+    }).then(function (ok) {
+      if (!ok) {
+        showNlNote("已取消：这句话没有写入对话。");
+        return;
+      }
+      var result = CM.model.addChatExchange(app.state, { userText: value, botText: answer.reply });
+      if (!result.ok) {
+        toast("对话写入失败：" + result.error);
+        return;
+      }
+      commitWrite({
+        undo: {
+          label: "对话 · " + value.slice(0, 10),
+          ops: [{ kind: "messages-remove", ids: [result.messages[0].id, result.messages[1].id] }]
+        },
+        note: "已写入 1 轮本地问答对话，可在下方撤销。",
+        toast: "已写入 1 轮对话（可撤销）"
+      });
+      var input = qs("chatInput");
+      if (input) input.value = "";
+    });
+  }
+
+  /* ---------- S4: 订阅待确认账单 ---------- */
+
+  function findPendingItem(id) {
+    var found = null;
+    app.state.finance.pending.forEach(function (item) {
+      if (item.id === id) found = item;
+    });
+    return found;
+  }
+
+  function askPendingSync() {
+    askConfirm({
+      title: "检查到期订阅",
+      body: "把扣费日 ≤ 今天、且尚未进入待确认的订阅加入待确认账单。不会直接写入账本，仍需逐笔确认入账。",
+      okText: "检查并加入"
+    }).then(function (ok) {
+      if (!ok) return;
+      var result = CM.model.addDuePending(app.state);
+      if (!result.ok) {
+        toast(result.error);
+        return;
+      }
+      if (!result.added.length) {
+        toast(result.skipped ? "到期订阅都已在待确认列表" : "当前没有到期订阅");
+        showNlNote(result.skipped
+          ? "到期订阅已在待确认列表，未重复加入。"
+          : "当前没有已到期订阅，待确认列表未变化。");
+        return;
+      }
+      commitWrite({
+        undo: {
+          label: "待确认 · 新增 " + result.added.length + " 笔",
+          ops: result.added.map(function (item) { return { kind: "pending-remove", id: item.id }; })
+        },
+        note: "已加入 " + result.added.length + " 笔待确认订阅账单，可在下方撤销。",
+        toast: "已加入 " + result.added.length + " 笔待确认账单（可撤销）"
+      });
+    });
+  }
+
+  function askPendingAdd(subId) {
+    var sub = null;
+    app.state.subscriptions.forEach(function (item) {
+      if (item.id === subId) sub = item;
+    });
+    if (!sub) {
+      toast("未找到该订阅");
+      return;
+    }
+
+    askConfirm({
+      title: "加入待确认账单",
+      body: "「" + sub.name + "」" + money(sub.costCents) + "（扣费日 " + sub.nextChargeDate +
+        "）将进入待确认列表，确认入账后才写入账本。",
+      okText: "加入待确认"
+    }).then(function (ok) {
+      if (!ok) return;
+      var result = CM.model.addPendingCharge(app.state, subId);
+      if (!result.ok) {
+        toast(result.error);
+        return;
+      }
+      commitWrite({
+        undo: { label: "待确认 · " + result.pending.name, ops: [{ kind: "pending-remove", id: result.pending.id }] },
+        note: "已加入 1 笔待确认订阅账单，可在下方撤销。",
+        toast: "已加入待确认账单（可撤销）"
+      });
+    });
+  }
+
+  function onPendingConfirm(id) {
+    var item = findPendingItem(id);
+    if (!item) return;
+
+    askConfirm({
+      mandatory: true,
+      title: "确认订阅入账",
+      body: "「" + item.name + "」" + money(item.costCents) + " 将写入道具账本（来源「订阅扣费」），并从待确认列表移除；本月已花与 HP 同步刷新。",
+      okText: "确认入账"
+    }).then(function (ok) {
+      if (!ok) return;
+      var result = CM.model.confirmPending(app.state, id);
+      if (!result.ok) {
+        toast("入账失败：" + result.error);
+        return;
+      }
+      commitWrite({
+        undo: {
+          label: "订阅入账 · " + result.entry.note,
+          ops: [
+            { kind: "ledger-remove", id: result.entry.id },
+            { kind: "pending-restore", pending: result.pending, index: result.index }
+          ]
+        },
+        note: "订阅「" + result.pending.name + "」" + money(result.entry.amountCents) + " 已入账，可在下方撤销。",
+        toast: "订阅已入账 " + money(result.entry.amountCents) + "（可撤销）"
+      });
+    });
+  }
+
+  function onPendingDismiss(id) {
+    var item = findPendingItem(id);
+    if (!item) return;
+
+    askConfirm({
+      mandatory: true,
+      title: "忽略待确认账单",
+      body: "「" + item.name + "」" + money(item.costCents) + " 将从待确认列表移除，不会写入账本（可单步撤销）。忽略属于破坏性操作，必须二次确认。",
+      okText: "确认忽略"
+    }).then(function (ok) {
+      if (!ok) return;
+      var result = CM.model.dismissPending(app.state, id);
+      if (!result.ok) {
+        toast(result.error);
+        return;
+      }
+      commitWrite({
+        undo: {
+          label: "忽略待确认 · " + result.pending.name,
+          ops: [{ kind: "pending-restore", pending: result.pending, index: result.index }]
+        },
+        note: "已忽略 1 笔待确认账单，可在下方撤销恢复。",
+        toast: "已忽略待确认账单（可撤销）"
+      });
+    });
+  }
+
+  /* ---------- S4: 导入导出与档位恢复 ---------- */
+
+  function onExport() {
+    var textarea = qs("ioText");
+    if (!textarea) return;
+    textarea.value = CM.storage.exportText(app.state);
+    textarea.focus();
+    toast("已导出到文本框（" + textarea.value.length + " 字符）");
+  }
+
+  function onDownload() {
+    try {
+      var text = CM.storage.exportText(app.state);
+      var blob = new Blob([text], { type: "application/json" });
+      var url = URL.createObjectURL(blob);
+      var link = document.createElement("a");
+      link.href = url;
+      link.download = "campusmate-" + todayIso() + ".json";
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      window.setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+      toast("已生成 JSON 下载");
+    } catch (err) {
+      toast("下载失败：" + (err && err.message ? err.message : "浏览器不支持"));
+    }
+  }
+
+  function onImport() {
+    var textarea = qs("ioText");
+    var check = CM.storage.validateImport(textarea ? textarea.value : "");
+
+    if (!check.ok) {
+      if (check.kind === "parse-error") {
+        showNlNote("导入失败：JSON 解析失败（格式问题，不是字段缺失）。" + check.error);
+        toast("导入失败：JSON 解析失败");
+      } else if (check.kind === "structure-incomplete") {
+        showNlNote("导入失败：结构不完整，缺少 " + (check.missing || []).join("、") + "。");
+        toast("导入失败：字段结构不完整");
+      } else {
+        showNlNote("导入失败：" + check.error);
+        toast(check.error);
+      }
+      return;
+    }
+
+    var s = check.summary;
+    askConfirm({
+      mandatory: true,
+      title: "导入覆盖当前存档",
+      body: "将用导入内容覆盖当前存档（账目 " + s.ledger + " 笔、任务 " + s.tasks + " 项、订阅 " + s.subscriptions +
+        " 项、待确认 " + s.pending + " 笔、日记 " + s.diary + " 条、对话 " + s.messages + " 条、档位「" + s.scenario +
+        "」）。覆盖前会先备份当前存档到 " + CM.storage.OVERWRITE_KEY + "。",
+      okText: "确认覆盖导入"
+    }).then(function (ok) {
+      if (!ok) {
+        showNlNote("已取消：导入没有覆盖当前存档。");
+        return;
+      }
+      var backup = CM.storage.backupOverwrite(app.state, "import-overwrite");
+      app.state = check.state;
+      app.meta = {
+        initialized: false,
+        corrupted: false,
+        repaired: check.issues.length > 0,
+        issues: check.issues
+      };
+      app.undo = null;
+      app.selfCheckResult = null;
+      CM.storage.save(app.state);
+      render();
+      showNlNote("导入完成：" + s.ledger + " 笔账目、结构修复 " + check.issues.length + " 项；旧存档" +
+        (backup.ok ? "已备份到 " + CM.storage.OVERWRITE_KEY : "仅备份到内存") + "。");
+      toast("导入成功，旧存档已备份");
+    });
+  }
+
+  function onRestoreScenario() {
+    var backup = CM.storage.readScenarioBackup();
+    if (!backup) {
+      toast("暂无档位备份，先切换一次演示档位");
+      return;
+    }
+
+    askConfirm({
+      mandatory: true,
+      title: "恢复旧档位存档",
+      body: "将恢复" + (backup.savedAt ? " " + backup.savedAt + " " : "最近一次") + "切换档位前的存档（档位「" +
+        (seed.SCENARIOS[backup.state.settings.scenario] || backup.state.settings.scenario) + "」，账目 " +
+        backup.state.finance.ledger.length + " 笔，手动日记 " + backup.state.diary.entries.length +
+        " 条）。当前存档会先备份到 " + CM.storage.OVERWRITE_KEY + "。",
+      okText: "确认恢复"
+    }).then(function (ok) {
+      if (!ok) return;
+      var saved = CM.storage.backupOverwrite(app.state, "before-restore-scenario");
+      app.state = backup.state;
+      app.meta = {
+        initialized: false,
+        corrupted: false,
+        repaired: backup.issues.length > 0,
+        issues: backup.issues
+      };
+      app.undo = null;
+      app.selfCheckResult = null;
+      CM.storage.save(app.state);
+      render();
+      toast(saved.ok ? "已恢复旧档位，当前存档已备份" : "已恢复旧档位（备份仅存内存）");
+    });
+  }
+
   /* ---------- self check ---------- */
 
   function isIsoDate(value) {
@@ -935,6 +1337,7 @@
     state.messenger.rules.forEach(function (rule) { idPairs.push(["规则", rule.id]); });
     state.chat.messages.forEach(function (msg) { idPairs.push(["对话", msg.id]); });
     state.diary.entries.forEach(function (entry) { idPairs.push(["日记", entry.id]); });
+    (state.finance.pending || []).forEach(function (item) { idPairs.push(["待确认", item.id]); });
 
     var seen = Object.create(null);
     var duplicates = [];
@@ -957,6 +1360,7 @@
     checkAmount("月预算", state.finance.monthlyBudgetCents);
     state.finance.ledger.forEach(function (item) { checkAmount("账目 " + item.id, item.amountCents); });
     state.subscriptions.forEach(function (sub) { checkAmount("订阅 " + sub.id, sub.costCents); });
+    (state.finance.pending || []).forEach(function (item) { checkAmount("待确认 " + item.id, item.costCents); });
 
     var numericIssues = [];
     if (!Number.isInteger(state.pet.xp) || state.pet.xp < 0) numericIssues.push("pet.xp=" + state.pet.xp);
@@ -1029,6 +1433,18 @@
     state.messenger.rules.forEach(function (rule) {
       if (!rule.text) refIssues.push("提醒规则缺少文本：" + rule.id);
     });
+    var subIds = Object.create(null);
+    state.subscriptions.forEach(function (sub) { subIds[sub.id] = true; });
+    (state.finance.pending || []).forEach(function (item) {
+      if (!isIsoDate(item.dueDate)) refIssues.push("待确认到期日期非法：" + item.id);
+      if (item.subId && !subIds[item.subId]) refIssues.push("待确认订阅引用缺失：" + item.id);
+    });
+    state.chat.messages.forEach(function (msg) {
+      if (msg.kind !== "chat" && msg.kind !== "briefing") refIssues.push("对话类型非法：" + msg.id);
+    });
+    if (state.messenger.briefing.date && !isIsoDate(state.messenger.briefing.date)) {
+      refIssues.push("早报去重日期非法");
+    }
     push(
       "孤儿引用与枚举",
       refIssues.length === 0,
@@ -1240,9 +1656,107 @@
       "默认开启；未知偏好被拒绝；关闭后可被 normalize 保留；v2 存档缺偏好时回退默认并升到 v" + CM.storage.SCHEMA_VERSION
     );
 
+    var briefGuard = clone();
+    briefGuard.messenger.briefing = { date: "", at: "", silent: false, channel: briefGuard.messenger.channel };
+    briefGuard.messenger.dnd = { start: "23:00", end: "07:30" };
+    var msgStart = briefGuard.chat.messages.length;
+    var silentNight = CM.model.isSilentTime("23:00", "07:30", "23:30");
+    var silentNoon = CM.model.isSilentTime("23:00", "07:30", "12:00");
+    var brief1 = CM.model.addBriefing(briefGuard, { lines: ["自检早报：余额与学习进度"], time: "23:30" });
+    var brief2 = CM.model.addBriefing(briefGuard, { lines: ["自检早报：余额与学习进度"], time: "23:30" });
+    var briefUndo = CM.model.undo(briefGuard, brief1.ok ? {
+      label: "自检",
+      ops: [{ kind: "briefing-revert", id: brief1.message.id, prev: brief1.prev, trimmed: brief1.trimmed }]
+    } : null);
+    var briefOk = silentNight && !silentNoon && brief1.ok && brief1.silent && !brief2.ok &&
+      brief1.message.kind === "briefing" &&
+      briefGuard.chat.messages.length === msgStart &&
+      briefUndo.ok && briefGuard.messenger.briefing.date === "";
+    push(
+      "传令鸟早报落库与去重",
+      briefOk,
+      "跨零点 23:30 判定静默、12:00 不静默；首次落库 " + (brief1.ok ? "成功" : "失败") +
+        "、同日二次" + (brief2.ok ? "重复写入" : "被去重拒绝") + "；撤销后对话回到 " + briefGuard.chat.messages.length + " 条"
+    );
+
+    var channelGuard = clone();
+    var channelPrev = channelGuard.messenger.channel;
+    var channelNext = channelPrev === "qq" ? "wechat" : "qq";
+    var channelSet = CM.model.setChannel(channelGuard, channelNext);
+    var channelBad = CM.model.setChannel(channelGuard, "telegram");
+    var channelUndo = CM.model.undo(channelGuard, {
+      label: "自检",
+      ops: [{ kind: "channel-revert", channel: channelSet.prev }]
+    });
+    var channelOk = channelSet.ok && channelSet.prev === channelPrev && !channelBad.ok &&
+      channelUndo.ok && channelGuard.messenger.channel === channelPrev;
+    push(
+      "消息渠道切换与撤销",
+      channelOk,
+      "渠道 " + seed.CHANNELS[channelPrev] + " → " + seed.CHANNELS[channelNext] + " 已写入，未知渠道被拒绝，撤销后回到 " +
+        seed.CHANNELS[channelGuard.messenger.channel]
+    );
+
+    var pendingGuard = clone();
+    pendingGuard.finance.pending = [];
+    if (pendingGuard.subscriptions[0]) pendingGuard.subscriptions[0].nextChargeDate = seed.todayISO(-1);
+    var dueResult = CM.model.addDuePending(pendingGuard);
+    var firstPending = dueResult.added[0] || null;
+    var dupPending = firstPending ? CM.model.addPendingCharge(pendingGuard, firstPending.subId) : null;
+    var ledgerBeforePending = pendingGuard.finance.ledger.length;
+    var confirmedPending = firstPending ? CM.model.confirmPending(pendingGuard, firstPending.id) : null;
+    var confirmedOk = Boolean(confirmedPending && confirmedPending.ok &&
+      confirmedPending.entry.source === "subscription" &&
+      pendingGuard.finance.ledger.length === ledgerBeforePending + 1 &&
+      pendingGuard.finance.pending.length === 0);
+    var pendingUndo = confirmedOk ? CM.model.undo(pendingGuard, {
+      label: "自检",
+      ops: [
+        { kind: "ledger-remove", id: confirmedPending.entry.id },
+        { kind: "pending-restore", pending: confirmedPending.pending, index: confirmedPending.index }
+      ]
+    }) : null;
+    var pendingOk = dueResult.ok && dueResult.added.length === 1 && Boolean(dupPending) && !dupPending.ok &&
+      confirmedOk && Boolean(pendingUndo) && pendingUndo.ok &&
+      pendingGuard.finance.pending.length === 1 &&
+      pendingGuard.finance.ledger.length === ledgerBeforePending;
+    push(
+      "订阅待确认账单",
+      pendingOk,
+      "到期订阅加入待确认（重复加入被拒绝）→ 确认后账本 +1 笔（来源订阅扣费）→ 撤销同时回滚账本与待确认"
+    );
+
+    var parseErr = CM.storage.validateImport('{"finance": ');
+    var structErr = CM.storage.validateImport(JSON.stringify({
+      finance: { monthlyBudgetCents: 1000 },
+      tasks: []
+    }));
+    var goodImport = CM.storage.validateImport(JSON.stringify(clone()));
+    var legacyGuard = clone();
+    delete legacyGuard.finance.pending;
+    delete legacyGuard.messenger.briefing;
+    legacyGuard.schemaVersion = 3;
+    legacyGuard.chat.messages.forEach(function (msg) { delete msg.kind; delete msg.silent; });
+    var migratedGuard = CM.storage.normalize(legacyGuard);
+    var scenarioBackupInfo = CM.storage.readScenarioBackup();
+    var backupGuardOk = !scenarioBackupInfo ||
+      (scenarioBackupInfo.state && scenarioBackupInfo.state.schemaVersion === CM.storage.SCHEMA_VERSION);
+    var importOk = parseErr.kind === "parse-error" &&
+      structErr.kind === "structure-incomplete" &&
+      goodImport.ok && goodImport.state.schemaVersion === CM.storage.SCHEMA_VERSION &&
+      Array.isArray(migratedGuard.state.finance.pending) &&
+      migratedGuard.state.messenger.briefing.date === "" &&
+      migratedGuard.state.schemaVersion === CM.storage.SCHEMA_VERSION &&
+      migratedGuard.issues.length > 0;
+    push(
+      "导入分流、v4 迁移与档位备份",
+      importOk && backupGuardOk,
+      "解析失败 / 结构不完整 / 合法导入三类分流；v3 存档补齐 pending 与 briefing 并升到 v" +
+        CM.storage.SCHEMA_VERSION + "；旧档位备份" + (scenarioBackupInfo ? "可读并可恢复" : "暂未生成")
+    );
+
     var info = CM.storage.getInfo();
-    var schemaOk = state.schemaVersion === CM.storage.SCHEMA_VERSION && info.schemaVersion === CM.storage.SCHEMA_VERSION;
-    var storageOk = schemaOk && info.hasState && info.bytes > 0 && !info.memory;
+    var schemaOk = state.schemaVersion === CM.storage.SCHEMA_VERSION && info.schemaVersion === CM.storage.SCHEMA_VERSION;    var storageOk = schemaOk && info.hasState && info.bytes > 0 && !info.memory;
     push(
       "本地存档与 schemaVersion",
       storageOk,
@@ -1331,8 +1845,41 @@
     var undoBtn = qs("undoBtn");
     if (undoBtn) undoBtn.addEventListener("click", applyUndo);
 
-    var questsPanel = qs("panel-quests");
-    if (questsPanel) {
+    var statusPanel = qs("panel-status");
+    if (statusPanel) {
+      statusPanel.addEventListener("click", function (event) {
+        var target = event.target;
+        if (!target || !target.closest) return;
+
+        var addBtn = target.closest("[data-pending-add]");
+        if (addBtn) {
+          event.preventDefault();
+          askPendingAdd(addBtn.getAttribute("data-pending-add"));
+          return;
+        }
+
+        var confirmBtn = target.closest("[data-pending-confirm]");
+        if (confirmBtn) {
+          event.preventDefault();
+          onPendingConfirm(confirmBtn.getAttribute("data-pending-confirm"));
+          return;
+        }
+
+        var dismissBtn = target.closest("[data-pending-dismiss]");
+        if (dismissBtn) {
+          event.preventDefault();
+          onPendingDismiss(dismissBtn.getAttribute("data-pending-dismiss"));
+          return;
+        }
+
+        if (target.closest("#pendingSyncBtn")) {
+          event.preventDefault();
+          askPendingSync();
+        }
+      });
+    }
+
+    var questsPanel = qs("panel-quests");    if (questsPanel) {
       questsPanel.addEventListener("submit", function (event) {
         if (event.target && event.target.id === "manualForm") onManualSubmit(event);
       });
@@ -1379,9 +1926,16 @@
     var diaryPanel = qs("panel-diary");
     if (diaryPanel) {
       diaryPanel.addEventListener("submit", function (event) {
-        if (event.target && event.target.id === "diaryForm") {
+        if (!event.target) return;
+        if (event.target.id === "diaryForm") {
           event.preventDefault();
           onDiarySubmit(event);
+          return;
+        }
+        if (event.target.id === "chatForm") {
+          event.preventDefault();
+          var chatInput = qs("chatInput");
+          submitChat(chatInput ? chatInput.value : "");
         }
       });
 
@@ -1396,6 +1950,13 @@
         if (target.closest("#nowSaveBtn")) {
           event.preventDefault();
           onNowSave();
+          return;
+        }
+
+        var chip = target.closest("[data-chat-chip]");
+        if (chip) {
+          event.preventDefault();
+          submitChat(chip.getAttribute("data-chat-chip"));
           return;
         }
 
@@ -1420,6 +1981,19 @@
         var target = event.target;
         if (!target || !target.closest) return;
 
+        var channelBtn = target.closest("[data-channel]");
+        if (channelBtn) {
+          event.preventDefault();
+          onChannelSwitch(channelBtn.getAttribute("data-channel"));
+          return;
+        }
+
+        if (target.closest("#briefingBtn")) {
+          event.preventDefault();
+          onBriefing();
+          return;
+        }
+
         var toggleBtn = target.closest("[data-rule-toggle]");
         if (toggleBtn) {
           event.preventDefault();
@@ -1438,13 +2012,40 @@
     var savePanel = qs("panel-save");
     if (savePanel) {
       savePanel.addEventListener("click", function (event) {
-        var btn = event.target.closest ? event.target.closest("#selfCheckBtn") : null;
-        if (!btn) return;
-        app.selfCheckResult = runSelfCheck();
-        render();
-        var nextBtn = qs("selfCheckBtn");
-        if (nextBtn) nextBtn.focus();
-        toast(app.selfCheckResult.ok ? "自检通过：全部检查 PASS" : "自检发现问题，请查看 FAIL 项");
+        var target = event.target;
+        if (!target || !target.closest) return;
+
+        if (target.closest("#selfCheckBtn")) {
+          app.selfCheckResult = runSelfCheck();
+          render();
+          var nextBtn = qs("selfCheckBtn");
+          if (nextBtn) nextBtn.focus();
+          toast(app.selfCheckResult.ok ? "自检通过：全部检查 PASS" : "自检发现问题，请查看 FAIL 项");
+          return;
+        }
+
+        if (target.closest("#exportBtn")) {
+          event.preventDefault();
+          onExport();
+          return;
+        }
+
+        if (target.closest("#downloadBtn")) {
+          event.preventDefault();
+          onDownload();
+          return;
+        }
+
+        if (target.closest("#importBtn")) {
+          event.preventDefault();
+          onImport();
+          return;
+        }
+
+        if (target.closest("#restoreScenarioBtn")) {
+          event.preventDefault();
+          onRestoreScenario();
+        }
       });
 
       savePanel.addEventListener("change", function (event) {

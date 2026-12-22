@@ -10,11 +10,11 @@
 
 | 项目 | 内容 |
 |---|---|
-| 当前阶段 | S4 待开工（传令鸟、订阅 pending、导入导出与档位恢复） |
-| 状态 | S3 已完成并通过人工复验，可开启 S4 |
-| 当前存储 Key | `campusmate_trae_v1_state`（schemaVersion v3）；损坏备份 `campusmate_trae_v1_state_corrupt_backup`；档位切换备份 `campusmate_trae_v1_state_scenario_backup` |
+| 当前阶段 | S5 可选本地后端、导出与实验 Webhook（未开始） |
+| 状态 | S4 已完成并通过人工复验，可按时间盒决定是否开启 S5 |
+| 当前存储 Key | `campusmate_trae_v1_state`（schemaVersion v4）；损坏备份 `campusmate_trae_v1_state_corrupt_backup`；档位切换备份 `campusmate_trae_v1_state_scenario_backup`；导入覆盖/恢复前备份 `campusmate_trae_v1_state_overwrite_backup` |
 | 预览方式 | `cd campusmate` 后执行 `python -m http.server 4173`，访问 `http://127.0.0.1:4173/`；也可直接双击 `campusmate/index.html`（无模块和 fetch，file:// 可运行） |
-| Git 基线提交 | S3 提交见 Git 历史；上一阶段为 `5e87a57 feat(s2): 记账确认卡、快捷记账撤销与任务 XP 防刷` |
+| Git 基线提交 | S4 提交见 Git 历史；上一阶段为 `ac36d03 feat(s3): 冒险日记摘要、NOW 纸条与长期规矩统一确认` |
 | 最近更新 | 2026-12-23 |
 
 ## 已锁定产品与技术决策
@@ -40,6 +40,11 @@
 19. 每日冒险摘要由账本/任务/学习实时派生，不写入存档、不复制明细；手动日记只存 `diary.entries`（date/mood/text）。
 20. 统一确认偏好 `preferences.confirmOptionalWrites` 只控制非账务写入（NOW 纸条、手动日记、长期规矩启用/停用/新增）；自然语言记账、小票模拟与全部删除操作始终强制确认，不受该开关影响。
 21. 所有写入统一走 `askConfirm()` + `commitWrite()`（确认卡 → 模型写入 → 单步撤销记录 → 保存 → 渲染 → 提示），新增功能不再各写一套。
+22. 传令鸟早报按日期去重（`messenger.briefing.date`），同一天只落库一次；静默时段由 `model.isSilentTime()` 判定，支持跨零点，静默时消息标记 `silent=true` 且只落库不推送（模拟）。
+23. 订阅到期账单先进入 `finance.pending` 待确认流，确认入账才写 `ledger`（`source=subscription`），忽略属破坏性操作需强制确认；两处都提供单步撤销。
+24. 导入覆盖与「恢复旧档位」前统一写 `campusmate_trae_v1_state_overwrite_backup`，避免与档位切换备份互相覆盖。
+25. 本地规则问答（`parser.answerLocal`）只做关键词匹配并落库到 `chat.messages`，明确标注不联网、不调用大模型。
+26. schemaVersion 从 v3 升到 v4，新增 `finance.pending`、`messenger.briefing`、`chat.messages[].kind/silent` 全部在 `normalize()` 内做缺省迁移。
 
 ## 阶段计划
 
@@ -47,8 +52,8 @@
 |---|---|---|---|---|---|
 | S1 | 掌机外壳、五页结构、皮肤与档位、只读 seed、基础存储和自检 | 完成（人工复验通过） | 6b2a93085ba45bbad92af546 | `f3de62c feat(s1): 像素掌机外壳与五页只读渲染` | 自检 6/6 PASS；1440/390 无横向溢出；损坏 JSON 备份回退通过 |
 | S2 | 记账确认、A/B/Y、小票模拟、任务拆解、XP 防刷与预算联动 | 完成（人工复验通过） | 6b2a96f65ba45bbad92af5fb | `5e87a57 feat(s2): 记账确认卡、快捷记账撤销与任务 XP 防刷` | 浏览器自检 12/12 PASS；固化核心断言 29/29 PASS；v1→v2 迁移、撤销、非法输入与 XP 幂等通过 |
-| S3 | 冒险日记、每日摘要、长期规矩、NOW 纸条、统一确认偏好 | 完成（人工复验通过） | 6b2a9bcb5ba45bbad92af6b8 | `feat(s3): 冒险日记摘要、NOW 纸条与长期规矩统一确认` | 浏览器自检 16/16 PASS；固化核心断言 57/57 PASS；v2→v3 迁移、NOW/日记/规矩增删启停与撤销、偏好开关通过 |
-| S4 | 传令鸟预览、防打扰判断、早报去重、订阅待确认、导入导出完善 | 未开始 |  |  |  |
+| S3 | 冒险日记、每日摘要、长期规矩、NOW 纸条、统一确认偏好 | 完成（人工复验通过） | 6b2a9bcb5ba45bbad92af6b8 | `ac36d03 feat(s3): 冒险日记摘要、NOW 纸条与长期规矩统一确认` | 浏览器自检 16/16 PASS；固化核心断言 57/57 PASS；v2→v3 迁移、NOW/日记/规矩增删启停与撤销、偏好开关通过 |
+| S4 | 传令鸟早报与静默判定、渠道切换、本地规则问答、订阅待确认、导入导出与档位恢复 | 完成（人工复验通过） | 6b2a9f4b5ba45bbad92af7d2 | `feat(s4): 传令鸟早报落库、订阅待确认与导入恢复` | 浏览器自检 20/20 PASS（390 实测）；核心断言 96/96 PASS；v3→v4 迁移、早报去重、静默判定、渠道/订阅撤销、导入分流与档位恢复通过 |
 | S5 | 可选本地后端骨架、`.env.example`、Markdown/SQLite、Webhook 实验接口 | 未开始 |  |  |  |
 
 ## S1 范围
@@ -106,6 +111,27 @@
 
 - S4 的传令鸟防打扰判定、消息落库、早报去重、订阅 pending 账单与完整导入导出。
 - S5 的本地后端、真实 OCR、大模型与 Webhook。
+
+## S4 范围
+
+### 要做
+
+- 传令鸟消息落库：`model.addBriefing()` 把今日简报追加到 `chat.messages`（`kind=briefing`），并记录 `messenger.briefing`。
+- 早报去重：按 `messenger.briefing.date` 判定，同一天二次点击只提示「今日早报已生成」，不再落库。
+- 静默时段判定：`model.isSilentTime()` 支持跨零点（默认 23:00—07:30），传令鸟页实时显示「静默中 / 可推送」，静默时早报标记 `silent=true` 且只落库不推送（模拟）。
+- 渠道切换：飞书 / QQ / 微信 胶囊按钮写入 `messenger.channel`，未知渠道拒绝，可撤销。
+- 本地规则问答：`parser.answerLocal()` 关键词匹配余额、分类占比、续费、学习与任务进度；问答写入 `chat.messages` 并可整轮撤销，明确「不联网、不调用大模型」。
+- 订阅待确认：到期（扣费日 ≤ 今天）订阅进入 `finance.pending`，逐笔「确认入账」（写 `ledger`，`source=subscription`）或「忽略」（强制确认），两者均可单步撤销。
+- 导入导出：`exportText()` 导出；`validateImport()` 分流「JSON 解析失败」「结构不完整（缺 settings / finance.ledger / 预算 / tasks / subscriptions）」「合法」三类；合法导入仍需二次确认，覆盖前写 `campusmate_trae_v1_state_overwrite_backup`。
+- 补回旧档位恢复入口：存档页「恢复旧档位」读取 `campusmate_trae_v1_state_scenario_backup`，二次确认并先备份当前存档。
+- 自检从 16 项扩展到 20 项，原 16 项不替换；核心断言从 57 项扩展到 96 项。
+- schemaVersion v3 → v4：新增 `finance.pending`、`messenger.briefing`、`chat.messages[].kind/silent`，全部在 `normalize()` 内做缺省迁移。
+
+### 暂不做
+
+- S5 的本地后端、真实 OCR、大模型与 Webhook。
+- 订阅确认后自动顺延 `nextChargeDate`（当前仅入账，不推进下一次扣费日期）。
+- 静默时段的可视化编辑（当前只判定并展示，时段仍由 seed 提供）。
 
 ## 验收证据记录
 
@@ -180,7 +206,7 @@
 
 - 完成时间：2026-12-22 23:58（Asia/Shanghai）
 - Session ID：6b2a9bcb5ba45bbad92af6b8
-- Git Commit：未提交；建议提交信息 `feat(s3): 冒险日记摘要、NOW 纸条与长期规矩统一确认`
+- Git Commit：`ac36d03 feat(s3): 冒险日记摘要、NOW 纸条与长期规矩统一确认`
 - 修改文件：
   - `campusmate/js/seed.js`：schemaVersion 3、`MOODS`、`NOW_NOTE_MAX=200`、`DIARY_TEXT_MAX=120`、`RULE_TEXT_MAX=60`、`preferences.confirmOptionalWrites`、`diary.nowNoteUpdatedAt`。
   - `campusmate/js/storage.js`：v3 归一化（偏好缺省回退、NOW 更新时间缺省、迁移问题提示）。
@@ -217,18 +243,64 @@
   5. 390px 下规矩行的「启用/停用」与删除按钮压缩了规矩文本宽度，长规矩会折成两行。
   6. 自检通过浮层可能短暂遮挡存档页底部说明，建议最终收口阶段调整 toast 位置或缩短停留时间。
 
-## S4 交接（下一轮入口）
+### S4（2026-12-23）
 
-- 先读：`PROGRESS.md`、`HANDOFF.md`、`campusmate/js/storage.js`、`campusmate/js/model.js`、`campusmate/js/render.js`、`campusmate/js/app.js`。
-- 数据约定：金额一律整数分；日期 ISO；`dayLeft`、HP、EXP、等级、完成数、日记摘要全部运行时派生；XP 只在首次完成时发放并由 `xpGranted` 去重。
-- 存储：单 Key `campusmate_trae_v1_state`，当前 `schemaVersion=3`；再改结构继续升版本并在 `normalize()` 内补迁移。
-- 统一写入管道：新增任何写操作都用 `askConfirm({ mandatory })` → 模型函数 → `commitWrite({ undo, note, toast })`，不要绕开确认/撤销。
-- S4 要接的写入路径：
-  - 传令鸟：消息预览落库（`chat.messages` 追加）、渠道切换 `messenger.channel`、静默时段判定与早报去重。
-  - 订阅：到期账单进入 pending 确认流（新增 pending 结构需升 schemaVersion）。
-  - 导入导出：JSON 解析失败与结构不完整分开提示，导入覆盖前确认并备份。
-- 不要顺手做 S5 的本地后端、真实 OCR、大模型与 Webhook。
-- 自检基线：`CM.debug.selfCheck()` 必须继续保持全部 PASS；新增功能请追加检查项而不是替换。
+- 完成时间：2026-12-23 00:15（Asia/Shanghai）
+- Session ID：6b2a9f4b5ba45bbad92af7d2
+- Git Commit：未提交；建议提交信息 `feat(s4): 传令鸟早报落库、订阅待确认与导入恢复`
+- 修改文件：
+  - `campusmate/js/seed.js`：schemaVersion 4、`SOURCES.subscription`、`CHAT_TEXT_MAX`、`CHAT_MESSAGE_CAP`、`finance.pending`、`messenger.briefing`、`chat.messages[].kind/silent`。
+  - `campusmate/js/storage.js`：v4 归一化（pending、briefing、消息类型/静默、待确认金额与日期）、`validateImport()` 导入分流、`exportText()`、`backupOverwrite()`、`readScenarioBackup()`、`getInfo()` 扩展备份元信息。
+  - `campusmate/js/model.js`：`isSilentTime()`、`addBriefing()` / `revertBriefing()`、`addChatExchange()`、`removeMessage()`、`setChannel()`、`addPendingCharge()` / `addDuePending()` / `confirmPending()` / `dismissPending()` / `restorePending()`，扩展 6 种撤销 op。
+  - `campusmate/js/parser.js`：`answerLocal()` 本地关键词问答（余额 / 分类占比 / 续费 / 学习 / 任务）。
+  - `campusmate/js/render.js`：传令鸟页（渠道胶囊按钮、静默判定徽标、早报区块）、状态页（到期订阅按钮 + 待确认列表）、冒险日记对话输入与快捷提问、存档页导入导出区块与恢复旧档位入口、`derive()` 增加 `pendingCount` / `briefing`。
+  - `campusmate/js/app.js`：渠道切换、早报生成、本地问答、订阅待确认（加入/确认/忽略）、导入导出、恢复旧档位的事件处理；自检 16 → 20 项。
+  - `campusmate/css/styles.css`：待确认账单、静默判定、早报区块、导入导出区块、chip 可点击样式与 390px 适配。
+  - `campusmate/scripts/verify-core.cjs`：schema 断言升到 v4，追加 S4 用例。
+- 自动化复验：`node campusmate/scripts/verify-core.cjs` 为 96/96 PASS。
+- 浏览器实测（Chromium headless 1440×900 / 390×844，CDP 驱动）：
+  - `CM.debug.selfCheck()` 20/20 PASS：桌面首轮、桌面复跑、390px 移动均为 20/20，FAIL 项为空；390px 下 `scrollWidth === clientWidth === 390`，无页面级横向溢出。
+  - 人工独立复验：从仓库根目录运行 `node campusmate/scripts/verify-core.cjs` 为 96/96 PASS；通过 CDP 在真实 390px 移动模拟下复跑页面自检为 20/20 PASS，console error 为 0；已检查移动存档页、桌面自检页、导入覆盖确认卡和移动订阅待确认页。导入校验将 JSON 解析失败、必填结构缺失和可归一化合法对象分开处理，覆盖前使用独立 `overwrite_backup` Key。
+  - 传令鸟：渠道「飞书 → QQ」弹确认卡，确认后 `messenger.channel=qq` 且撤销条显示「渠道 · QQ」；早报生成弹确认卡，确认后 `chat.messages` 3 → 4 条、最后一条 `kind=briefing`、`briefing.date=2026-12-23`、`silent=true`（当时 00:10 处于 23:00—07:30 静默时段）；同日再次点击提示「今日早报已生成，已按日期去重」，不弹确认卡也不重复落库。
+  - 订阅待确认：把首个订阅扣费日改为昨天后「检查到期订阅」生成 1 笔待确认；「确认入账」二次确认后账本 6 → 7 笔、来源为 `subscription`、待确认 0 笔；撤销可同时回滚账本与待确认（Node 断言覆盖）。
+  - 导入分流：粘贴 `{"finance": ` 提示「JSON 解析失败（格式问题，不是字段缺失）」且不弹确认卡；粘贴缺 settings/ledger/subscriptions 的对象提示「结构不完整，缺少 设置 settings、账本 finance.ledger、订阅 subscriptions」；合法 JSON 弹二次确认，确认后覆盖成功并写入 `campusmate_trae_v1_state_overwrite_backup`。
+  - 档位恢复：切到「期末Boss周」生成 `campusmate_trae_v1_state_scenario_backup`（`reason=scenario-switch:saver`），存档页「恢复旧档位」由禁用变为可用并显示备份时间/档位；确认恢复后档位回到「平时省钱档」、账目 6 笔，当前存档先写入覆盖备份。
+  - 本地问答：390px 下输入「还剩多少钱？」弹确认卡，确认后新增 user + bot 两条消息（3 → 6 含前序早报），回复带出预算/已花/剩余。
+- 截图路径：
+  - 桌面 1440px 传令鸟页（渠道 + 静默判定 + 早报区块）：`campusmate/screenshots/s4-desktop-messenger.png`
+  - 桌面渠道切换确认卡：`campusmate/screenshots/s4-desktop-channel-confirm.png`
+  - 桌面早报落库确认卡：`campusmate/screenshots/s4-desktop-briefing-confirm.png`
+  - 桌面早报落库后（静默标注）：`campusmate/screenshots/s4-desktop-messenger-after.png`
+  - 桌面状态页待确认账单：`campusmate/screenshots/s4-desktop-status-pending.png`
+  - 桌面订阅确认入账确认卡：`campusmate/screenshots/s4-desktop-pending-confirm.png`
+  - 桌面存档页导入导出区块：`campusmate/screenshots/s4-desktop-save-io.png`
+  - 桌面导入覆盖确认卡：`campusmate/screenshots/s4-desktop-import-confirm.png`
+  - 桌面档位备份可恢复状态：`campusmate/screenshots/s4-desktop-save-restore.png`
+  - 桌面恢复旧档位确认卡：`campusmate/screenshots/s4-desktop-restore-confirm.png`
+  - 桌面恢复后存档页：`campusmate/screenshots/s4-desktop-save-restored.png`
+  - 桌面 20/20 自检：`campusmate/screenshots/s4-desktop-selfcheck.png`
+  - 移动 390px 传令鸟页：`campusmate/screenshots/s4-mobile-390-messenger.png`
+  - 移动 390px 状态页待确认：`campusmate/screenshots/s4-mobile-390-status-pending.png`
+  - 移动 390px 存档页：`campusmate/screenshots/s4-mobile-390-save.png`
+  - 移动 390px 20/20 自检：`campusmate/screenshots/s4-mobile-390-selfcheck.png`
+  - 移动 390px 本地问答落库：`campusmate/screenshots/s4-mobile-390-chat.png`
+- 已知问题：
+  1. 订阅「确认入账」只写账本，不自动顺延 `nextChargeDate`；同一订阅忽略后仍可在下一次「检查到期订阅」重新加入。
+  2. 早报去重只按本地日期，没有「已读 / 已推送」状态机；理论上改系统时间可绕过。
+  3. 静默时段只做判定与展示，暂不支持在 UI 内编辑 start/end（仍由 seed 提供）。
+  4. 本地规则问答是关键词匹配，未覆盖中文数字、多轮上下文与闲聊；未命中关键词时只提示支持范围。
+  5. 导入与档位恢复会整体替换 state，不进入单步撤销；回退依赖覆盖备份（存档页 KV 显示备份时间）。
+  6. 390px 下存档页 KV 已改两列，但导入导出区块仍偏长；toast 偶发遮挡底部说明（历史遗留）。
+
+## S5 交接（下一轮入口）
+
+- 先读：`PROGRESS.md`、`HANDOFF.md`、`campusmate/js/seed.js`、`campusmate/js/storage.js`、`campusmate/js/model.js`、`campusmate/js/render.js`、`campusmate/js/app.js`、`campusmate/scripts/verify-core.cjs`。
+- 数据约定：金额一律整数分；日期 ISO；HP、EXP、等级、完成数、日记摘要、剩余天数全部运行时派生；XP 只在首次完成时发放并由 `xpGranted` 去重。
+- 存储：单 Key `campusmate_trae_v1_state`，当前 `schemaVersion=4`；再改结构继续升版本并在 `normalize()` 内补迁移（v4 新增 `finance.pending`、`messenger.briefing`、`chat.messages[].kind/silent`）。
+- 统一写入管道：任何写操作仍走 `askConfirm({ mandatory })` → 模型函数 → `commitWrite({ undo, note, toast })`。
+- S5 只做可选本地后端骨架、`.env.example`、Markdown/SQLite 存储方案与 Webhook 实验接口，不接真实 OCR、大模型或第三方推送。
+- 自检基线：`CM.debug.selfCheck()` 必须继续保持 20 项全 PASS；新增功能请追加检查项而不是替换。
+- 已延后项（可评估是否并入 S5）：订阅确认后顺延扣费日期、静默时段可视化编辑、撤销历史持久化、任务 `doneAt`、移动端触控热区、toast 遮挡。
 
 ## 变更日志
 
@@ -242,3 +314,6 @@
 - 2026-12-22：完成 S3，`schemaVersion` v2→v3，新增 `preferences.confirmOptionalWrites` 与 `diary.nowNoteUpdatedAt`；新增今日冒险摘要（派生）、NOW 纸条编辑落库、手动日记增删、长期规矩增删启停，并沉淀 `askConfirm()` + `commitWrite()` 统一确认/撤销管道；自检 12 → 16 项，核心断言 29 → 57 项，新增 8 张 S3 截图。
 - 2026-12-22：S3 实测发现并修复 `model.setNowNote()` 未返回 `note` 导致保存后组装撤销配置抛异常、数据未落库的问题。
 - 2026-12-23：人工复验 S3，57 项 Node 断言与 390px 浏览器 16 项自检均通过，更新 S3 验收状态与 S4 交接。
+- 2026-12-23：完成 S4，`schemaVersion` v3→v4，新增 `finance.pending`、`messenger.briefing`、`chat.messages[].kind/silent`；实现传令鸟早报落库与按日去重、静默时段判定、渠道切换、本地规则问答、订阅待确认账单、导入三类分流与旧档位恢复；自检 16 → 20 项，核心断言 57 → 96 项，新增 17 张 S4 截图。
+- 2026-12-23：S4 实测修复两处问题——自检/截图脚本需在直接改 state 后显式 `CM.render.renderAll()` 才能刷新面板；早报元信息重复显示日期（改为只显示时间）。
+- 2026-12-23：人工复验 S4，96 项 Node 断言与真实 390px 浏览器 20 项自检均通过，检查导入覆盖备份、订阅待确认和移动端存档页，更新 S4 验收状态与 S5 交接。

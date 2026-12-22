@@ -169,7 +169,9 @@
       summary: summary,
       diaryCount: state.diary.entries.length,
       ruleTotal: state.messenger.rules.length,
-      ruleEnabled: state.messenger.rules.filter(function (rule) { return rule.enabled; }).length
+      ruleEnabled: state.messenger.rules.filter(function (rule) { return rule.enabled; }).length,
+      pendingCount: Array.isArray(state.finance.pending) ? state.finance.pending.length : 0,
+      briefing: state.messenger.briefing || { date: "", at: "", silent: false, channel: state.messenger.channel }
     };
   }
 
@@ -275,15 +277,38 @@
 
   function renderStatus(state, d) {
     var pet = MASCOTS[state.settings.skin] || MASCOTS.cat;
+    var pendingList = Array.isArray(state.finance.pending) ? state.finance.pending : [];
+    var pendingSubIds = Object.create(null);
+    pendingList.forEach(function (item) { pendingSubIds[item.subId] = true; });
 
     var renewalRows = d.subscriptions.map(function (sub) {
       var urgent = sub.daysLeft <= 3;
-      return '<li class="sub-row' + (urgent ? " is-urgent" : "") + '">' +
+      var due = sub.daysLeft <= 0;
+      var inPending = Boolean(pendingSubIds[sub.id]);
+      var tail = inPending
+        ? badge("待确认", "warn")
+        : due
+          ? '<button type="button" class="mini-btn" data-pending-add="' + esc(sub.id) + '" aria-label="把订阅加入待确认：' + esc(sub.name) + '">加入待确认</button>'
+          : badge(urgent ? "≤3天" : "已排期", urgent ? "warn" : "muted");
+      return '<li class="sub-row' + (due ? " is-due" : urgent ? " is-urgent" : "") + '">' +
         '<span class="sub-main">' +
           '<span class="sub-name">' + esc(sub.name) + "</span>" +
           '<span class="sub-meta">' + esc(money(sub.costCents)) + " · " + esc(dueText(sub.daysLeft)) + " · " + esc(shortDate(sub.nextChargeDate)) + "</span>" +
         "</span>" +
-        badge(urgent ? "≤3天" : "已排期", urgent ? "warn" : "muted") +
+        tail +
+      "</li>";
+    }).join("");
+
+    var pendingRows = pendingList.map(function (item) {
+      return '<li class="pending-row">' +
+        '<span class="pending-main">' +
+          '<span class="pending-name">' + esc(item.name) + "</span>" +
+          '<span class="pending-meta">' + esc(money(item.costCents)) + " · 到期 " + esc(shortDate(item.dueDate)) + " · 待确认</span>" +
+        "</span>" +
+        '<span class="pending-actions">' +
+          '<button type="button" class="mini-btn" data-pending-confirm="' + esc(item.id) + '" aria-label="确认入账：' + esc(item.name) + '">确认入账</button>' +
+          '<button type="button" class="row-x" data-pending-dismiss="' + esc(item.id) + '" aria-label="忽略待确认账单：' + esc(item.name) + '">×</button>' +
+        "</span>" +
       "</li>";
     }).join("");
 
@@ -333,6 +358,16 @@
       '<article class="px-card">' +
         cardHead("续费预警卷轴", urgentBadge) +
         '<ul class="renewal-list">' + (renewalRows || '<li class="empty-note">暂无订阅</li>') + "</ul>" +
+        '<div class="pending-block">' +
+          '<div class="pending-head"><span class="pending-title">订阅待确认账单</span>' +
+            badge(pendingList.length + " 笔待确认", pendingList.length ? "warn" : "muted") + "</div>" +
+          '<p class="card-note">到期订阅先进待确认流，确认后才写入账本（来源「订阅扣费」）；忽略属破坏性操作，可单步撤销。</p>' +
+          '<ul class="pending-list">' + (pendingRows || '<li class="empty-note">暂无待确认账单</li>') + "</ul>" +
+          '<div class="pending-foot">' +
+            '<button type="button" class="px-btn" id="pendingSyncBtn">检查到期订阅</button>' +
+            '<span class="pending-hint">本地规则判定，不连接真实支付。</span>' +
+          "</div>" +
+        "</div>" +
       "</article>" +
 
       '<article class="px-card">' +
@@ -469,9 +504,13 @@
 
     var bubbles = state.chat.messages.map(function (msg) {
       var isUser = msg.role === "user";
+      var marks = [];
+      if (msg.kind === "briefing") marks.push("早报");
+      if (msg.silent) marks.push("静默");
       return '<div class="bubble-row ' + (isUser ? "user" : "bot") + '">' +
         (!isUser ? '<span class="bubble-avatar" aria-hidden="true">管</span>' : "") +
-        '<div class="bubble">' + esc(msg.text) + '<div class="bubble-time">' + esc(msg.time) + "</div></div>" +
+        '<div class="bubble">' + esc(msg.text) +
+          '<div class="bubble-time">' + esc(msg.time) + (marks.length ? " · " + marks.join(" · ") : "") + "</div></div>" +
         (isUser ? '<span class="bubble-avatar" aria-hidden="true">我</span>' : "") +
       "</div>";
     }).join("");
@@ -513,19 +552,20 @@
       "</article>" +
 
       '<article class="px-card span-all">' +
-        cardHead("刚才聊的（短期对话）", badge("本地规则问答 · S4 开放", "honest")) +
-        '<div class="quick-chips" aria-label="快捷提问（S4 开放）">' +
-          '<span class="chip" aria-disabled="true">还剩多少钱？</span>' +
-          '<span class="chip" aria-disabled="true">哪项花得最多？</span>' +
-          '<span class="chip" aria-disabled="true">最近续费？</span>' +
-          '<span class="chip" aria-disabled="true">学习进度建议</span>' +
+        cardHead("刚才聊的（短期对话）", badge("本地规则问答 · 落库", "honest")) +
+        '<div class="quick-chips" aria-label="快捷提问">' +
+          '<button type="button" class="chip" data-chat-chip="还剩多少钱？">还剩多少钱？</button>' +
+          '<button type="button" class="chip" data-chat-chip="哪项花得最多？">哪项花得最多？</button>' +
+          '<button type="button" class="chip" data-chat-chip="最近续费？">最近续费？</button>' +
+          '<button type="button" class="chip" data-chat-chip="学习进度怎么样？">学习进度建议</button>' +
         "</div>" +
         '<div class="chat-window" aria-label="对话预览">' + (bubbles || '<p class="empty-note">还没有对话</p>') + "</div>" +
-        '<div class="inline-form">' +
-          '<input type="text" class="px-input" placeholder="和管家聊聊预算、任务或今天的心情…" disabled aria-label="对话输入，S4 开放">' +
-          '<button type="button" class="px-btn" disabled>发送</button>' +
-        "</div>" +
-        '<p class="disabled-hint">本地规则问答与真实回复在 S4 接入；本轮只做摘要、NOW 纸条与手动日记。</p>' +
+        '<form class="inline-form" id="chatForm" autocomplete="off">' +
+          '<input type="text" class="px-input" id="chatInput" maxlength="' + seed.CHAT_TEXT_MAX +
+            '" placeholder="问问余额、分类占比、续费或学习进度…" aria-label="本地规则问答输入">' +
+          '<button type="submit" class="px-btn primary" id="chatSendBtn">发送</button>' +
+        "</form>" +
+        '<p class="disabled-hint">本地关键词规则问答：不联网、不调用大模型；问答会追加到 chat.messages 并可撤销。</p>' +
       "</article>" +
     "</div>";
   }
@@ -533,6 +573,8 @@
   function renderMessenger(state, d) {
     var channel = seed.CHANNELS[state.messenger.channel] || "飞书";
     var firstUrgent = d.subscriptions.filter(function (sub) { return sub.daysLeft <= 3; })[0];
+    var clock = seed.nowTime();
+    var silentNow = CM.model.isSilentTime(state.messenger.dnd.start, state.messenger.dnd.end, clock);
 
     var previewLines = [
       "本月生活费剩余 " + money(d.remaining) + "（预算 " + money(d.budget) + "）",
@@ -540,7 +582,9 @@
         ? "临期扣费：" + firstUrgent.name + " " + money(firstUrgent.costCents) + "，" + dueText(firstUrgent.daysLeft)
         : "3 天内暂无订阅扣费",
       "本周学习 " + hours(d.studyHours) + "h / " + hours(d.weeklyGoal) + "h，累计完成 " + d.completed + " 项"
-    ].map(function (line) {
+    ];
+
+    var previewRows = previewLines.map(function (line) {
       return '<p class="msg-line">· ' + esc(line) + "</p>";
     }).join("");
 
@@ -559,9 +603,17 @@
     var pills = Object.keys(seed.CHANNELS).map(function (key) {
       var active = key === state.messenger.channel;
       return '<button type="button" class="channel-pill' + (active ? " is-active" : "") +
-        '" aria-disabled="' + (active ? "false" : "true") + '" title="渠道切换写入在 S4 开放">' +
+        '" data-channel="' + esc(key) + '" aria-pressed="' + (active ? "true" : "false") +
+        '" aria-label="切换到' + esc(seed.CHANNELS[key]) + '渠道">' +
         esc(seed.CHANNELS[key]) + "</button>";
     }).join("");
+
+    var briefing = d.briefing;
+    var briefingToday = briefing.date === seed.todayISO(0);
+    var briefingMeta = briefing.date
+      ? "最近：" + briefing.date + (briefing.at ? " " + formatStamp(briefing.at).slice(11) : "") + " · " +
+        (seed.CHANNELS[briefing.channel] || "飞书") + (briefing.silent ? " · 静默仅落库" : " · 允许推送")
+      : "尚无早报记录";
 
     return '<div class="split-grid">' +
       '<article class="px-card">' +
@@ -572,26 +624,39 @@
           '<div class="phone-screen">' +
             '<div class="phone-app-head"><span>' + esc(channel) + " · 校园管家</span><span>模拟</span></div>" +
             '<div class="phone-body"><div class="msg-preview-card">' +
-              '<p class="msg-preview-title">今日冒险简报</p>' + previewLines +
+              '<p class="msg-preview-title">今日冒险简报</p>' + previewRows +
             "</div></div>" +
           "</div>" +
         "</div>" +
         '<p class="phone-caption">仅本地渲染消息样式预览，不描述真实推送，也不会访问网络。</p>' +
+        '<div class="briefing-block">' +
+          '<div class="briefing-head"><span class="briefing-title">今日早报 · 落库到对话</span>' +
+            badge(briefingToday ? "今日已生成" : "待生成", briefingToday ? "ok" : "muted") + "</div>" +
+          '<p class="briefing-meta">' + esc(briefingMeta) + "</p>" +
+          '<button type="button" class="px-btn primary" id="briefingBtn">' +
+            (briefingToday ? "今日已生成（点击查看）" : "生成今日早报") + "</button>" +
+          '<p class="disabled-hint">早报按日期去重，同一天只落库一次；静默时段内只写入对话不推送（模拟）。</p>' +
+        "</div>" +
       "</article>" +
 
       '<article class="px-card">' +
         cardHead("长期规矩与静默时段", badge("启用 " + d.ruleEnabled + "/" + d.ruleTotal, d.ruleEnabled ? "ok" : "muted")) +
         '<div class="dnd-summary">' +
-          '<span class="dnd-label">静默时段（S4 判定）</span>' +
-          '<span class="dnd-time">' + esc(state.messenger.dnd.start) + " — " + esc(state.messenger.dnd.end) + "</span>" +
+          '<span class="dnd-block"><span class="dnd-label">静默时段判定</span>' +
+            '<span class="dnd-time">' + esc(state.messenger.dnd.start) + " — " + esc(state.messenger.dnd.end) + "</span></span>" +
+          '<span class="dnd-state">' + badge("当前 " + clock + " · " + (silentNow ? "静默中" : "可推送"), silentNow ? "warn" : "ok") + "</span>" +
         "</div>" +
+        '<p class="card-note">' + (silentNow
+          ? "当前处于静默时段：早报与提醒只落库到对话，不发送推送。"
+          : "当前不在静默时段：早报落库后标注为「允许推送」（仍为本地模拟）。") +
+          "跨零点的时段同样判定为静默。</p>" +
         '<form class="rule-add-form" id="ruleForm" autocomplete="off">' +
           '<input type="text" class="px-input" id="ruleText" maxlength="' + seed.RULE_TEXT_MAX +
             '" placeholder="新增长期规矩，例：每周日复盘本周支出" aria-label="新增长期规矩">' +
           '<button type="submit" class="px-btn" id="ruleAddBtn">添加</button>' +
         "</form>" +
         '<ul class="rule-list">' + (rules || '<li class="empty-note">暂无提醒规矩</li>') + "</ul>" +
-        '<p class="disabled-hint">本轮支持新增、启用/停用与删除（删除二次确认）；静默判定与早报去重仍在 S4。</p>' +
+        '<p class="disabled-hint">新增、启用/停用与删除均可撤销；删除二次确认。渠道切换与早报落库已在本轮接入。</p>' +
       "</article>" +
     "</div>";
   }
@@ -635,7 +700,13 @@
       ["今日学习 XP", state.study.xpToday + " / " + seed.STUDY_XP_DAILY_CAP],
       ["NOW 纸条更新", state.diary.nowNoteUpdatedAt ? formatStamp(state.diary.nowNoteUpdatedAt) : "未编辑"],
       ["手动日记 / 规矩", state.diary.entries.length + " 条 / " + state.messenger.rules.length + " 条"],
+      ["待确认订阅账单", state.finance.pending.length + " 笔"],
+      ["最近早报", state.messenger.briefing.date
+        ? state.messenger.briefing.date + (state.messenger.briefing.silent ? " · 静默" : " · 推送")
+        : "未生成"],
       ["损坏 JSON 备份", backupText],
+      ["导入覆盖备份", info.overwrite ? formatStamp(info.overwrite.savedAt) : "无"],
+      ["档位切换备份", info.scenarioBackup ? formatStamp(info.scenarioBackup.savedAt) : "无"],
       ["存储模式", storageMode]
     ].map(function (pair) {
       return '<div class="kv-box' + (pair[0] === "存储 Key" ? " is-wide" : "") + '"><div class="kv-k">' + esc(pair[0]) + "</div>" +
@@ -643,6 +714,7 @@
     }).join("");
 
     var confirmPref = state.preferences.confirmOptionalWrites !== false;
+    var scenarioBackup = info.scenarioBackup;
 
     return '<article class="px-card">' +
       cardHead("存档与自检", badge("schemaVersion: " + info.schemaVersion)) +
@@ -650,22 +722,38 @@
       '<div class="pref-block">' +
         '<label class="pref-label" for="prefConfirm">' +
           '<input type="checkbox" id="prefConfirm"' + (confirmPref ? " checked" : "") + ">" +
-          "<span>统一确认偏好：非账务写入（NOW 纸条 / 手动日记 / 长期规矩）先弹确认卡</span>" +
+          "<span>统一确认偏好：非账务写入（NOW 纸条 / 手动日记 / 长期规矩 / 早报 / 对话）先弹确认卡</span>" +
         "</label>" +
-        '<p class="pref-hint">账务写入（自然语言记账、小票模拟）与所有删除操作始终强制确认，不受此开关影响；每次写入都提供单步撤销。</p>' +
+        '<p class="pref-hint">账务写入（自然语言记账、小票模拟、订阅确认入账）与所有删除/忽略操作始终强制确认，不受此开关影响；每次写入都提供单步撤销。</p>' +
+      "</div>" +
+      '<div class="io-block">' +
+        '<div class="briefing-head"><span class="briefing-title">导入 / 导出 JSON</span>' +
+          badge("覆盖前自动备份", "honest") + "</div>" +
+        '<textarea class="io-input" id="ioText" rows="4" aria-label="导入导出的 JSON 文本" placeholder="点「导出到文本框」查看当前存档，或粘贴备份 JSON 后点「校验并导入」"></textarea>' +
+        '<div class="io-actions">' +
+          '<button type="button" class="px-btn" id="exportBtn">导出到文本框</button>' +
+          '<button type="button" class="px-btn" id="downloadBtn">下载 .json</button>' +
+          '<button type="button" class="px-btn" id="importBtn">校验并导入</button>' +
+        "</div>" +
+        '<p class="io-hint">导入先分流「JSON 解析失败」与「结构不完整（缺少 settings / finance.ledger / tasks / subscriptions）」，通过校验后仍需二次确认；覆盖前写入 ' +
+          esc(info.overwriteKey) + '。</p>' +
+        '<div class="io-actions">' +
+          '<button type="button" class="px-btn" id="restoreScenarioBtn"' + (scenarioBackup ? "" : " disabled") + ">恢复旧档位</button>" +
+          '<span class="io-hint">' + (scenarioBackup
+            ? "档位备份：" + esc(formatStamp(scenarioBackup.savedAt)) + " · " + esc(seed.SCENARIOS[scenarioBackup.scenario] || scenarioBackup.scenario) + "（恢复前会先备份当前存档）"
+            : "暂无档位备份：切换一次演示档位后即可恢复") + "</span>" +
+        "</div>" +
       "</div>" +
       '<div class="action-row">' +
         '<button type="button" class="px-btn primary" id="selfCheckBtn">运行自检</button>' +
-        '<button type="button" class="px-btn" disabled title="S4 开放">导出 JSON（S4）</button>' +
-        '<button type="button" class="px-btn" disabled title="S4 开放">导入 JSON（S4）</button>' +
-        '<button type="button" class="px-btn" disabled title="S4 开放">重置演示档位（S4）</button>' +
       "</div>" +
       renderSelfCheck(ctx && ctx.selfCheck) +
       '<div class="scope-list">' +
         "<div><b>S1 已完成：</b>掌机外壳、三皮肤/三档位、五页结构、单 Key 存储、损坏备份、自检。</div>" +
         "<div><b>S2 已完成：</b>自然语言确认卡、手动记账、小票模拟、A/B/Y 快捷与撤销、任务勾选与拆解、XP 幂等与每日上限。</div>" +
         "<div><b>S3 已完成：</b>今日冒险摘要（派生）、NOW 纸条编辑落库、手动日记增删、长期规矩增删启停、统一确认与撤销复用。</div>" +
-        "<div><b>S4–S5：</b>传令鸟判定、早报去重、订阅 pending 账单、导入导出完善、可选本地后端。</div>" +
+        "<div><b>S4 已完成：</b>传令鸟早报落库与按日去重、静默时段判定、渠道切换、本地规则问答、订阅待确认账单、导入分流与旧档位恢复。</div>" +
+        "<div><b>S5 未开始：</b>可选本地后端、Markdown/SQLite 与 Webhook 实验接口。</div>" +
       "</div>" +
     "</article>";
   }

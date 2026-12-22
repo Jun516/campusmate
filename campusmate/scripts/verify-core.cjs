@@ -165,7 +165,7 @@ delete migratedInput.preferences;
 delete migratedInput.diary.nowNoteUpdatedAt;
 
 const migrated = CM.storage.normalize(migratedInput);
-assert(migrated.state.schemaVersion === 3, '旧存档迁移到 schema v3');
+assert(migrated.state.schemaVersion === 4, '旧存档迁移到 schema v4');
 assert(
   migrated.state.settings.skin === 'shiba' && migrated.state.settings.activeTab === 'quests',
   '迁移保留皮肤和页签'
@@ -296,15 +296,188 @@ assert(!CM.model.setPreference(state, 'notExistPreference', true).ok, '未知偏
 
 const prefKept = CM.storage.normalize(JSON.parse(JSON.stringify(state)));
 assert(prefKept.state.preferences.confirmOptionalWrites === false, 'normalize 保留用户关闭的确认偏好');
-assert(prefKept.state.schemaVersion === 3, 'normalize 输出 schema v3');
+assert(prefKept.state.schemaVersion === 4, 'normalize 输出 schema v4');
 
 const v2State = freshState();
 delete v2State.preferences;
 v2State.schemaVersion = 2;
 const v2Norm = CM.storage.normalize(v2State);
 assert(
-  v2Norm.state.preferences.confirmOptionalWrites === true && v2Norm.state.schemaVersion === 3,
-  'v2 存档迁移时补默认确认偏好并升到 v3'
+  v2Norm.state.preferences.confirmOptionalWrites === true && v2Norm.state.schemaVersion === 4,
+  'v2 存档迁移时补默认确认偏好并升到 v4'
 );
+
+// ---------- S4：静默判定与早报落库 ----------
+state = freshState();
+assert(CM.model.isSilentTime('23:00', '07:30', '23:30'), '跨零点静默时段判定：23:30 属静默');
+assert(CM.model.isSilentTime('23:00', '07:30', '06:00'), '跨零点静默时段判定：06:00 属静默');
+assert(!CM.model.isSilentTime('23:00', '07:30', '12:00'), '跨零点静默时段判定：12:00 不静默');
+assert(!CM.model.isSilentTime('09:00', '09:00', '09:00'), '起止相同视为不静默');
+assert(!CM.model.isSilentTime('bad', '07:30', '12:00'), '非法时段格式不判静默');
+
+state.messenger.briefing = { date: '', at: '', silent: false, channel: 'feishu' };
+state.messenger.dnd = { start: '23:00', end: '07:30' };
+const msgsBefore = state.chat.messages.length;
+const brief1 = CM.model.addBriefing(state, { lines: ['余额充足', '本周学习 2h'], time: '23:30' });
+assert(brief1.ok && brief1.silent === true, '静默时段生成的早报标记为静默');
+assert(state.chat.messages.length === msgsBefore + 1, '早报追加到 chat.messages');
+assert(state.chat.messages[state.chat.messages.length - 1].kind === 'briefing', '早报消息类型为 briefing');
+assert(state.messenger.briefing.date === CM.seed.todayISO(0), '早报记录当天日期用于去重');
+
+const brief2 = CM.model.addBriefing(state, { lines: ['余额充足'], time: '23:30' });
+assert(!brief2.ok && state.chat.messages.length === msgsBefore + 1, '同日早报被去重，不重复落库');
+
+const briefUndo = CM.model.undo(state, {
+  ops: [{ kind: 'briefing-revert', id: brief1.message.id, prev: brief1.prev, trimmed: brief1.trimmed }]
+});
+assert(
+  briefUndo.ok && state.chat.messages.length === msgsBefore && state.messenger.briefing.date === '',
+  '撤销早报后消息与去重日期均回滚'
+);
+
+const briefNoon = CM.model.addBriefing(state, { lines: ['午后早报'], time: '12:00' });
+assert(briefNoon.ok && briefNoon.silent === false, '非静默时段早报标记为可推送');
+
+// ---------- S4：渠道切换 ----------
+state = freshState();
+const channelPrev = state.messenger.channel;
+const channelSet = CM.model.setChannel(state, 'qq');
+assert(channelSet.ok && channelSet.prev === channelPrev && state.messenger.channel === 'qq', '渠道切换写入并记录原渠道');
+assert(!CM.model.setChannel(state, 'telegram').ok, '未知渠道被拒绝');
+const channelSame = CM.model.setChannel(state, 'qq');
+assert(channelSame.ok && channelSame.unchanged === true, '重复切换同一渠道视为未变化');
+const channelUndo = CM.model.undo(state, { ops: [{ kind: 'channel-revert', channel: channelSet.prev }] });
+assert(channelUndo.ok && state.messenger.channel === channelPrev, '撤销后渠道回到原值');
+
+// ---------- S4：本地规则问答 ----------
+const facts = {
+  budget: '¥1,800.00',
+  spent: '¥113.90',
+  remaining: '¥1,686.10',
+  hpPct: 94,
+  hasSpend: true,
+  topCategory: '餐饮',
+  topCents: '¥35.00',
+  topPct: '30.7%',
+  urgentCount: 1,
+  urgentName: '视频平台学生会员',
+  urgentText: '¥15.00，2 天后扣款',
+  nextSubName: '视频平台学生会员',
+  nextSubText: '¥15.00，2 天后扣款',
+  studyHours: '11.5h',
+  weeklyGoal: '20h',
+  xpToday: 0,
+  xpCap: 30,
+  tasksDone: 1,
+  tasksTotal: 3,
+  stepsDone: 1,
+  stepsTotal: 2
+};
+const ansBalance = CM.parser.answerLocal('还剩多少钱？', facts);
+assert(ansBalance.ok && ansBalance.reply.indexOf('¥1,686.10') >= 0, '问答：余额命中并带出剩余金额');
+const ansCategory = CM.parser.answerLocal('哪项花得最多？', facts);
+assert(ansCategory.ok && ansCategory.reply.indexOf('餐饮') >= 0, '问答：分类占比命中');
+const ansSub = CM.parser.answerLocal('最近续费？', facts);
+assert(ansSub.ok && ansSub.reply.indexOf('1 项') >= 0, '问答：续费命中');
+const ansStudy = CM.parser.answerLocal('学习进度怎么样？', facts);
+assert(ansStudy.ok && ansStudy.reply.indexOf('11.5h') >= 0, '问答：学习进度命中');
+assert(!CM.parser.answerLocal('今天天气如何', facts).ok, '问答：未命中关键词时拒绝');
+
+const chatState = freshState();
+const chatBefore = chatState.chat.messages.length;
+const chatExchange = CM.model.addChatExchange(chatState, {
+  userText: '还剩多少钱？',
+  botText: '本月还剩 ¥1,686.10。',
+  time: '12:00'
+});
+assert(
+  chatExchange.ok && chatState.chat.messages.length === chatBefore + 2,
+  '一轮问答写入两条消息（用户 + 管家）'
+);
+const chatUndo = CM.model.undo(chatState, {
+  ops: [{ kind: 'messages-remove', ids: chatExchange.messages.map((msg) => msg.id) }]
+});
+assert(chatUndo.ok && chatState.chat.messages.length === chatBefore, '撤销对话后两条消息都被移除');
+
+// ---------- S4：订阅待确认账单 ----------
+state = freshState();
+state.finance.pending = [];
+state.subscriptions[0].nextChargeDate = CM.seed.todayISO(-1);
+const dueRes = CM.model.addDuePending(state);
+assert(dueRes.ok && dueRes.added.length === 1, '到期订阅加入待确认列表');
+const duePendingId = dueRes.added[0].id;
+assert(!CM.model.addPendingCharge(state, state.subscriptions[0].id).ok, '同一订阅不重复进入待确认');
+
+const ledgerBeforeConfirm = state.finance.ledger.length;
+const pendingConfirmed = CM.model.confirmPending(state, duePendingId);
+assert(
+  pendingConfirmed.ok && pendingConfirmed.entry.source === 'subscription' &&
+    state.finance.ledger.length === ledgerBeforeConfirm + 1 && state.finance.pending.length === 0,
+  '确认待确认账单后写入账本且来源为订阅扣费'
+);
+
+const pendingUndoAll = CM.model.undo(state, {
+  ops: [
+    { kind: 'ledger-remove', id: pendingConfirmed.entry.id },
+    { kind: 'pending-restore', pending: pendingConfirmed.pending, index: pendingConfirmed.index }
+  ]
+});
+assert(
+  pendingUndoAll.ok && state.finance.ledger.length === ledgerBeforeConfirm && state.finance.pending.length === 1,
+  '撤销订阅入账同时回滚账本与待确认列表'
+);
+
+const dismissed = CM.model.dismissPending(state, duePendingId);
+assert(dismissed.ok && state.finance.pending.length === 0, '待确认账单可忽略');
+const dismissUndo = CM.model.undo(state, {
+  ops: [{ kind: 'pending-restore', pending: dismissed.pending, index: dismissed.index }]
+});
+assert(dismissUndo.ok && state.finance.pending.length === 1, '忽略待确认账单可撤销恢复');
+
+// ---------- S4：导入分流 / 导出 / 备份 / v3 → v4 ----------
+const parseError = CM.storage.validateImport('{"finance": ');
+assert(parseError.kind === 'parse-error' && !parseError.ok, '导入分流：JSON 解析失败单独识别');
+
+const structureError = CM.storage.validateImport(JSON.stringify({
+  finance: { monthlyBudgetCents: 1000 },
+  tasks: []
+}));
+assert(
+  structureError.kind === 'structure-incomplete' && !structureError.ok && structureError.missing.length > 0,
+  '导入分流：字段结构不完整单独识别并列出缺失项'
+);
+
+const goodImport = CM.storage.validateImport(CM.storage.exportText(freshState()));
+assert(
+  goodImport.ok && goodImport.state.schemaVersion === 4 && goodImport.summary.ledger > 0,
+  '合法 JSON 可导入并输出摘要'
+);
+
+const v3State = freshState();
+delete v3State.finance.pending;
+delete v3State.messenger.briefing;
+v3State.schemaVersion = 3;
+v3State.chat.messages.forEach((msg) => { delete msg.kind; delete msg.silent; });
+const v3Norm = CM.storage.normalize(v3State);
+assert(Array.isArray(v3Norm.state.finance.pending), 'v3 存档迁移补齐待确认账单数组');
+assert(v3Norm.state.messenger.briefing.date === '', 'v3 存档迁移补齐早报去重结构');
+assert(
+  v3Norm.state.chat.messages.every((msg) => msg.kind === 'chat' && msg.silent === false),
+  'v3 对话消息补齐 kind / silent 缺省值'
+);
+assert(v3Norm.issues.length > 0, 'v3 → v4 迁移问题被记录');
+
+const scenarioSource = freshState();
+scenarioSource.settings.scenario = 'boss';
+const backupSaved = CM.storage.backupCurrent(scenarioSource, 'scenario-switch:saver');
+assert(backupSaved.ok, '切换档位前备份写入成功');
+const scenarioRestore = CM.storage.readScenarioBackup();
+assert(
+  scenarioRestore && scenarioRestore.state.settings.scenario === 'boss' && scenarioRestore.savedAt,
+  '旧档位备份可读并可用于恢复'
+);
+
+const overwriteBackup = CM.storage.backupOverwrite(freshState(), 'verify-import');
+assert(overwriteBackup.ok && CM.storage.getInfo().overwrite.savedAt, '导入覆盖前备份可写入并读取');
 
 console.log(`\n${passed} assertions passed`);
