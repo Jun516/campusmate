@@ -1,0 +1,536 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>校园管家 CampusMate（D 版像素掌机定稿）— 功能、玩法、技术栈与模块配置方案</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Google+Sans+Flex:wght,ROND,wdth@1..1000,0..100,25..151&family=Google+Sans+Code:ital,wght@0,300..700;1,300..700&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      color-scheme: light dark;
+      --ff-sans: "Google Sans Flex", "Google Sans", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", -apple-system, BlinkMacSystemFont, Roboto, sans-serif;
+      --ff-mono: "Google Sans Code", "Google Sans Mono", ui-monospace, SFMono-Regular, monospace;
+      --sp-xs: 4px; --sp-s: 8px; --sp-m: 12px; --sp-l: 16px; --sp-xl: 20px; --sp-2xl: 24px;
+      --r-sm: 12px; --r-sub: 16px; --r-well: 20px; --r-l: 24px; --r-card: 40px; --r-pill: 9999px;
+      --ease: cubic-bezier(0.2, 0, 0, 1);
+      --surface: #faf9f9;
+      --surface-bright: #ffffff;
+      --surface-dim: #f2f0f0;
+      --surface-high: #e6e6e6;
+      --on-surface: #000000;
+      --on-surface-variant: rgba(0, 0, 0, 0.58);
+      --on-surface-low: rgba(0, 0, 0, 0.08);
+      --stroke: rgba(0, 0, 0, 0.12);
+      --accent: #3186ff;     --accent-bg: #f0f5fa;
+      --positive: #008052;   --positive-bg: #eef6f0;
+      --warning: #7a5200;    --warning-bg: #f8f5ec;
+      --error: #c52824;      --error-bg: #faf1f1;
+      --data-1: #000000; --data-2: #6a64fd; --data-3: #3186ff; --data-4: #00bba4; --data-5: #9ce337;
+      --skin-matcha: #6b8e78;
+      --skin-sunset: #d97736;
+      --skin-mist: #4a7fa5;
+    }
+    @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+      color-scheme: dark; --surface: #0f0f0f; --surface-bright: #1f1f1f; --surface-dim: #171717; --surface-high: #2a2a2a;
+      --on-surface: #e6e6e6; --on-surface-variant: rgba(255,255,255,0.62); --on-surface-low: rgba(255,255,255,0.12); --stroke: rgba(255,255,255,0.14);
+      --accent: #9dd2ff; --accent-bg: #18202c; --positive: #0ebc5f; --positive-bg: #15241c; --warning: #d9b566; --warning-bg: #221f18; --error: #ff6b66; --error-bg: #29191a;
+      --data-1: #e0e0e0; --data-2: #8b87ff; --data-3: #5ea1ff; --data-4: #2dd4bf; --data-5: #b2f058;
+      --skin-matcha: #8bb39a;
+      --skin-sunset: #f09a5e;
+      --skin-mist: #7ab0d6;
+    } }
+    [data-theme="dark"] {
+      color-scheme: dark; --surface: #0f0f0f; --surface-bright: #1f1f1f; --surface-dim: #171717; --surface-high: #2a2a2a;
+      --on-surface: #e6e6e6; --on-surface-variant: rgba(255,255,255,0.62); --on-surface-low: rgba(255,255,255,0.12); --stroke: rgba(255,255,255,0.14);
+      --accent: #9dd2ff; --accent-bg: #18202c; --positive: #0ebc5f; --positive-bg: #15241c; --warning: #d9b566; --warning-bg: #221f18; --error: #ff6b66; --error-bg: #29191a;
+      --data-1: #e0e0e0; --data-2: #8b87ff; --data-3: #5ea1ff; --data-4: #2dd4bf; --data-5: #b2f058;
+      --skin-matcha: #8bb39a;
+      --skin-sunset: #f09a5e;
+      --skin-mist: #7ab0d6;
+    }
+    *, *::before, *::after { box-sizing: border-box; }
+    html, body { max-width: 100%; overflow-x: clip; }
+    figure { margin: 0; }
+    body {
+      margin: 0; background: var(--surface); color: var(--on-surface);
+      font: 400 16px/25px var(--ff-sans); -webkit-font-smoothing: antialiased;
+    }
+    main.lumi-root {
+      --page-px: 16px;
+      width: 100%; max-width: 680px; margin-inline: auto; padding: 64px var(--page-px) 48px;
+      display: flex; flex-direction: column; align-items: stretch; gap: var(--sp-2xl);
+      container-type: inline-size; container-name: lumi;
+    }
+    @media (min-width: 560px) {
+      main.lumi-root { --page-px: 24px; padding: 72px var(--page-px) 56px; }
+    }
+    main.lumi-root > section { width: 100%; }
+    main.lumi-root > :not(.pan-container), .lumi-card > *, .item > * { min-width: 0; max-width: 100%; }
+    h1 { font-size: 27px; line-height: 36px; font-weight: 350; font-variation-settings: "wght" 350, "ROND" 20; margin: 0 0 8px; text-wrap: balance; }
+    .intro { font-size: 16px; line-height: 24px; color: var(--on-surface-variant); margin: 0; }
+    h2 { font-size: 21px; line-height: 28px; font-weight: 380; font-variation-settings: "wght" 380, "ROND" 20; margin: 0 0 12px; text-wrap: balance; }
+    h3 { font-size: 17px; line-height: 24px; font-weight: 470; margin: 0 0 4px; }
+    p, ul, ol { margin: 0 0 12px; }
+    p:last-child, ul:last-child, ol:last-child { margin-bottom: 0; }
+    li { margin: 0 0 6px; }
+    strong, b { font-weight: 540; font-variation-settings: "wght" 540; }
+    code { font-family: var(--ff-mono); font-size: 0.9em; }
+    .tnum { font-variant-numeric: tabular-nums; }
+    a {
+      color: inherit;
+      text-decoration-line: underline;
+      text-decoration-style: dotted;
+      text-decoration-color: currentColor;
+      text-decoration-thickness: 0.08em;
+      text-decoration-skip-ink: none;
+      text-underline-offset: 0.23em;
+    }
+    a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+    /* Cards & Stacks */
+    .facts { width: 100%; margin: 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+    @container lumi (max-width: 520px) {
+      .facts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
+    .fact { background: var(--surface-bright); border-radius: var(--r-l); padding: 14px 16px; min-width: 0; overflow-wrap: anywhere; }
+    .fact b { display: block; font-size: 22px; line-height: 28px; font-weight: 340; font-variation-settings: "wght" 340, "ROND" 100; font-variant-numeric: tabular-nums; }
+    .fact span { font-size: 13px; line-height: 18px; color: var(--on-surface-variant); }
+
+    .dual { width: 100%; margin: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+    @container lumi (max-width: 440px) { .dual { grid-template-columns: 1fr; } }
+    .dual > div { background: var(--surface-bright); border-radius: var(--r-l); padding: 16px 18px; min-width: 0; overflow-wrap: anywhere; font-size: 14px; line-height: 21px; }
+    .dual > div > .tag:first-child { margin-inline-start: -10px; margin-bottom: 8px; }
+    .dual p { margin: 0; color: var(--on-surface-variant); }
+    .dual h3 { font-size: 17px; line-height: 24px; margin: 0 0 6px; color: var(--on-surface); }
+
+    .item-stack { width: 100%; margin: 0; display: flex; flex-direction: column; gap: 12px; }
+    .item {
+      width: 100%; margin: 0;
+      background: var(--surface-bright); border-radius: var(--r-l); padding: 16px 20px;
+      display: flex; flex-direction: column; gap: 6px;
+    }
+    .item > .tag:first-child { margin-inline-start: -10px; margin-bottom: 2px; }
+    .item h3 { font-size: 18px; line-height: 25px; font-weight: 470; margin: 0; }
+    .item p { font-size: 14px; line-height: 21px; color: var(--on-surface); margin: 0; }
+    .meta { font-size: 13px; line-height: 18px; color: var(--on-surface-variant); margin-top: 2px; }
+
+    /* Clean hairline lists */
+    .skin-list, .rule-list { list-style: none; padding: 0; margin: 4px 0 0; display: flex; flex-direction: column; }
+    .skin-list li, .rule-list li {
+      display: flex; align-items: baseline; gap: 8px;
+      padding: 8px 0; margin: 0; font-size: 14px; line-height: 20px;
+      border-top: 1px solid var(--on-surface-low);
+    }
+    .rule-list li:first-child { border-top: 0; padding-top: 0; }
+    .rule-list li:last-child, .skin-list li:last-child { padding-bottom: 0; }
+    .skin-dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; transform: translateY(-1px); }
+    .skin-dot--matcha { background: var(--skin-matcha); }
+    .skin-dot--sunset { background: var(--skin-sunset); }
+    .skin-dot--mist { background: var(--skin-mist); }
+    .rule-dot { width: 6px; height: 6px; border-radius: 50%; flex-shrink: 0; transform: translateY(-2px); background: var(--on-surface-variant); }
+    .rule-dot--warn { background: var(--warning); }
+    .rule-dot--err { background: var(--error); }
+    .rule-dot--pos { background: var(--positive); }
+
+    /* Keycap pills for A/B/Y shortcuts */
+    .key-row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px; }
+    .key-pill {
+      display: inline-flex; align-items: center; gap: 6px;
+      padding: 4px 12px; border-radius: var(--r-pill);
+      background: var(--surface-dim); font-size: 13px; line-height: 18px;
+      font-weight: 540; color: var(--on-surface);
+    }
+
+    .tag {
+      display: inline-flex; align-items: center; gap: 4px; width: fit-content;
+      font-size: 13px; line-height: 17px; font-weight: 540;
+      padding: 2px 10px; border-radius: var(--r-pill); background: var(--surface-dim); color: var(--on-surface);
+    }
+    .tag--pos { background: var(--positive-bg); color: var(--positive); }
+    .tag--warn { background: var(--warning-bg); color: var(--warning); }
+    .tag--info { background: var(--accent-bg); color: #1957b8; box-shadow: inset 0 0 0 1px rgba(49, 134, 255, 0.2); }
+    @media (prefers-color-scheme: dark) {
+      :root:not([data-theme="light"]) .tag--info { color: var(--accent); box-shadow: inset 0 0 0 1px rgba(157, 210, 255, 0.22); }
+    }
+    [data-theme="dark"] .tag--info { color: var(--accent); box-shadow: inset 0 0 0 1px rgba(157, 210, 255, 0.22); }
+
+    /* Callouts */
+    .callout {
+      width: 100%; margin: 12px 0 0;
+      background: var(--surface-dim); border-radius: var(--r-well); padding: 14px 16px;
+      font-size: 14px; line-height: 21px; display: flex; flex-direction: column; gap: 6px;
+    }
+    .callout--warn { background: var(--warning-bg); }
+    .callout--warn .callout-title { color: var(--warning); }
+    .callout--info { background: var(--accent-bg); }
+    .callout--info .callout-title { color: var(--on-surface); }
+    .callout-title { font-size: 14px; line-height: 20px; font-weight: 540; }
+
+    /* Open Uncontained Tables */
+    .pan-container {
+      overflow-x: auto; -webkit-overflow-scrolling: touch;
+      margin-inline-start: 0; margin-inline-end: calc(-1 * var(--page-px));
+      width: calc(100% + var(--page-px)); max-width: calc(100% + var(--page-px));
+    }
+    table { border-collapse: collapse; width: 100%; font-size: 14px; line-height: 20px; }
+    th, td { text-align: left; padding: 10px 12px; vertical-align: top; }
+    th:first-child, td:first-child { padding-inline-start: 0; }
+    th:last-child, td:last-child { padding-inline-end: var(--page-px); }
+    th { font-size: 13px; font-weight: 540; color: var(--on-surface-variant); border-bottom: 1px solid var(--stroke); white-space: nowrap; }
+    td { border-top: 1px solid var(--on-surface-low); }
+    tbody tr:first-child td { border-top: 0; }
+    td:first-child { font-weight: 540; min-width: 112px; }
+    td small { display: block; font-size: 13px; color: var(--on-surface-variant); margin-top: 2px; font-weight: 400; }
+    @container lumi (max-width: 480px) {
+      table { min-width: 540px; }
+      th:first-child, td:first-child { position: sticky; inset-inline-start: 0; background: var(--surface); }
+    }
+
+    /* Steps */
+    .lumi-card {
+      width: 100%; margin: 0;
+      background: var(--surface-bright); border-radius: var(--r-card); padding: var(--sp-2xl);
+      display: flex; flex-direction: column; gap: var(--sp-l);
+    }
+    @container lumi (max-width: 420px) {
+      .lumi-card { border-radius: 28px; padding: 20px 16px; gap: 14px; }
+    }
+    .steps { list-style: none; padding: 0; margin: 0; counter-reset: step; display: flex; flex-direction: column; gap: 14px; }
+    .steps li { display: flex; gap: 12px; align-items: flex-start; margin: 0; counter-increment: step; font-size: 14px; line-height: 21px; }
+    .steps li::before {
+      content: counter(step); flex-shrink: 0; width: 26px; height: 26px; border-radius: 50%;
+      background: var(--surface-dim); font-size: 13px; font-weight: 540;
+      display: inline-flex; align-items: center; justify-content: center; margin-top: 1px;
+    }
+    .steps-body strong { display: block; margin-bottom: 2px; color: var(--on-surface); }
+    .steps-body span { color: var(--on-surface-variant); }
+
+    .sources { padding-left: 20px; font-size: 13px; line-height: 20px; color: var(--on-surface-variant); }
+    .sources li { margin-bottom: 4px; overflow-wrap: anywhere; }
+  </style>
+</head>
+<body>
+  <main class="lumi-root">
+    <header>
+      <h1>校园管家 CampusMate（最新定稿版）— 功能、玩法、技术栈与模块配置方案</h1>
+      <p class="intro">定稿采用 <strong>D 版「像素掌机 RPG 风」</strong>（Cozy Retro Handheld Campus RPG），把生活费、待办、宠物养成、续费雷达和三层记忆装进一台复古小掌机里，继续用大白话一次说透。</p>
+    </header>
+
+    <section aria-label="项目概览">
+      <div class="facts">
+        <div class="fact">
+          <b class="tnum">5 枚</b>
+          <span>LCD 手柄 Tab 键</span>
+        </div>
+        <div class="fact">
+          <b class="tnum">3 套</b>
+          <span>掌机壳与宠物换皮</span>
+        </div>
+        <div class="fact">
+          <b class="tnum">3 档</b>
+          <span>内置演示存档槽位</span>
+        </div>
+        <div class="fact">
+          <b class="tnum">2 种</b>
+          <span>运行方式双轨分离</span>
+        </div>
+      </div>
+    </section>
+
+    <section>
+      <h2>D 版「像素掌机 RPG」界面架构</h2>
+      <div class="item-stack">
+        <article class="item">
+          <span class="tag tag--info">顶部卡带状态栏</span>
+          <h3>游戏名 + 3 档存档槽位 + 3 枚实体卡带换皮键</h3>
+          <p>顶部就像插卡带一样，一眼看到游戏名，并可切换 <strong>平时省钱档 / 期末Boss周 / 月初爆金币档</strong> 三种预设场景；右侧排着 <strong>猫猫 / 柴犬 / 猫头鹰</strong> 三枚实体感卡带键，点一下立刻换壳换宠换台词：</p>
+          <ul class="skin-list">
+            <li><span class="skin-dot skin-dot--matcha" aria-hidden="true"></span><span><strong>小团子猫</strong>（温柔鼓励型 · 薄荷抹茶壳）</span></li>
+            <li><span class="skin-dot skin-dot--sunset" aria-hidden="true"></span><span><strong>毒舌小柴犬</strong>（损友督促型 · 日落暖橘壳）</span></li>
+            <li><span class="skin-dot skin-dot--mist" aria-hidden="true"></span><span><strong>冷静猫头鹰</strong>（利落效率型 · 雾蓝透明壳）</span></li>
+          </ul>
+        </article>
+
+        <article class="item">
+          <span class="tag tag--pos">中央凹陷 LCD 屏</span>
+          <h3>5 枚手柄 Tab 键，一屏装下全部核心功能</h3>
+          <ul class="rule-list">
+            <li><span class="rule-dot rule-dot--pos" aria-hidden="true"></span><span><strong>状态页：</strong>HP = 本月剩余生活费、EXP = 本周学习进度、LV 与 <code>累计完成 N 项</code>、像素宠物、底部 RPG 对话框、续费预警卷轴、本周主线纸条、内联 SVG 花费图。</span></li>
+            <li><span class="rule-dot" aria-hidden="true"></span><span><strong>道具与任务：</strong>模拟拍小票识字记账，把大死线拆解成打怪式的 Boss 子任务清单。</span></li>
+            <li><span class="rule-dot" aria-hidden="true"></span><span><strong>冒险日记：</strong>三层记忆笔记本（长期规矩、每日流水、本周重点）+ 气泡式短期对话。</span></li>
+            <li><span class="rule-dot" aria-hidden="true"></span><span><strong>传令鸟：</strong>飞书 / QQ / 微信消息界面预览 + 早报防打扰检查开关。</span></li>
+            <li><span class="rule-dot" aria-hidden="true"></span><span><strong>存档设置：</strong>线上演示版 / 本地完整版双轨说明，并提供 JSON 存档导入导出。</span></li>
+          </ul>
+        </article>
+
+        <article class="item">
+          <span class="tag tag--warn">底部实体感快捷按键</span>
+          <h3>三枚高频动作键，像按掌机一样一秒记一笔</h3>
+          <p>日常最常干的三件事放在底部实体按键区，点一下就弹出录入确认卡片并同步扣 HP / 加 EXP：</p>
+          <div class="key-row">
+            <span class="key-pill">A: 食堂-15</span>
+            <span class="key-pill">B: 奶茶-14</span>
+            <span class="key-pill">Y: 学习+1h</span>
+          </div>
+        </article>
+      </div>
+    </section>
+
+    <section>
+      <h2>两种用法，先试再装</h2>
+      <div class="dual">
+        <div>
+          <span class="tag tag--info">零门槛体验</span>
+          <h3>线上静态演示版</h3>
+          <p>纯原生 HTML/CSS/JS，零构建、打开即用。只保留<strong>消息界面预览、模拟小票识别、本地预设拆解与规则问答</strong>，带 <code>模拟/预览</code> 诚实角标，数据存浏览器 localStorage。</p>
+        </div>
+        <div>
+          <span class="tag tag--pos">自己真用</span>
+          <h3>本地部署完整版</h3>
+          <p>可选接 Node / Python 小后台，真实 API Key 锁进独立 <code>.env</code> 钥匙抽屉。优先接通<strong>飞书/企微 Webhook 单向通知</strong>，QQ/微信标明为本地实验性适配。</p>
+        </div>
+      </div>
+    </section>
+
+    <section>
+      <h2>完整功能清单与体验保障</h2>
+      <div class="pan-container">
+        <table>
+          <thead>
+            <tr>
+              <th>模块 / 功能</th>
+              <th>在掌机里的样子与作用</th>
+              <th>借鉴来源</th>
+              <th>演示版 vs 本地版</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>记账与生活费看板</td>
+              <td>HP 条实时反映剩余生活费，内联 SVG 花费图 + 录入账单确认卡片</td>
+              <td><a href="https://github.com/denyherianto/expense-tracker" target="_blank" rel="noopener noreferrer">expense-tracker</a>、<a href="https://github.com/machulav/accountant24" target="_blank" rel="noopener noreferrer">accountant24</a></td>
+              <td>演示模拟小票与规则问答；本地真连 AI 账本</td>
+            </tr>
+            <tr>
+              <td>时间与任务管家</td>
+              <td>EXP 条 + Boss 子任务拆解，打完勾涨经验升级</td>
+              <td><a href="https://github.com/ashishworkacc/life-tracker" target="_blank" rel="noopener noreferrer">life-tracker</a></td>
+              <td>演示预设拆解；本地可自由增删与智能拆解</td>
+            </tr>
+            <tr>
+              <td>像素宠物养成</td>
+              <td>状态页主角：打卡/省钱升级，买贵奶茶委屈捂钱包，带 <code>xpGranted</code> 防刷</td>
+              <td><a href="https://github.com/opensourcepod/habitSync" target="_blank" rel="noopener noreferrer">habitSync</a>（MIT）</td>
+              <td>演示按存档与按键互动；本地按真实记录成长</td>
+            </tr>
+            <tr>
+              <td>自动续费预警卷轴</td>
+              <td>盯紧视频/AI/网盘扣款日，保留中且 ≤ 3 天亮黄灯并进早报</td>
+              <td><a href="https://github.com/ellite/Wallos" target="_blank" rel="noopener noreferrer">Wallos</a>（GPL-3.0 思路）</td>
+              <td>演示内置模拟会员；本地手动维护</td>
+            </tr>
+            <tr>
+              <td>三套掌机换皮</td>
+              <td>卡带一键切换薄荷抹茶猫、日落暖橘柴犬、雾蓝透明猫头鹰</td>
+              <td>本项目原创设计</td>
+              <td>两版都支持一键切换（CSS 变量 + 台词包）</td>
+            </tr>
+            <tr>
+              <td>三层记忆与主线纸条</td>
+              <td>冒险日记存三层记忆 + 气泡对话；状态页挂“本周主线纸条”</td>
+              <td><a href="https://github.com/zhayujie/CowAgent" target="_blank" rel="noopener noreferrer">CowAgent</a>、<a href="https://github.com/vellum-ai/vellum-assistant" target="_blank" rel="noopener noreferrer">Vellum</a></td>
+              <td>演示存 localStorage；本地存 Markdown 文件</td>
+            </tr>
+            <tr>
+              <td>主动提醒与传令鸟</td>
+              <td>到点先查阈值，没事闭嘴、早报不重复发；传令鸟预览消息</td>
+              <td><a href="https://github.com/nanocoai/nanoclaw" target="_blank" rel="noopener noreferrer">NanoClaw</a>、<a href="https://github.com/tballochi/daily-briefing" target="_blank" rel="noopener noreferrer">daily-briefing</a></td>
+              <td>演示模拟预览；本地优先飞书/企微 Webhook，QQ/微信为实验性适配</td>
+            </tr>
+            <tr>
+              <td>确认弹窗与钥匙抽屉</td>
+              <td>改规矩、删任务统一走三按钮确认弹窗；密钥锁在后台文件</td>
+              <td>Vellum &amp; CowAgent</td>
+              <td>演示无需填钥匙；本地锁进隐藏 <code>.env</code></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="lumi-card" style="margin-top: 12px;">
+        <h3>P0 / P1 / P2 体验与防呆保障</h3>
+        <ul class="rule-list">
+          <li><span class="rule-dot rule-dot--pos" aria-hidden="true"></span><span><strong><code>xpGranted</code> 防刷经验：</strong>同一条任务或打卡一旦发过经验就打上标记，反复取消再勾选也不会无限刷升级。</span></li>
+          <li><span class="rule-dot rule-dot--pos" aria-hidden="true"></span><span><strong>统一三按钮确认弹窗：</strong>改长期规矩、删任务、发提醒等操作统一弹窗，固定提供“仅本次 / 总是允许 / 拒绝”。</span></li>
+          <li><span class="rule-dot rule-dot--info" aria-hidden="true"></span><span><strong>录入账单确认卡片：</strong>用 A/B 快捷键、打字或模拟拍小票记账前，先弹出结构化确认卡让你核对金额与分类再落账。</span></li>
+          <li><span class="rule-dot" aria-hidden="true"></span><span><strong>JSON 存档导入导出 &amp; 诚实角标：</strong>存档设置支持随时导出备份和恢复；线上所有非真实外连功能统一标出 <code>模拟 / 预览</code> 角标。</span></li>
+        </ul>
+      </div>
+      <div class="callout callout--info">
+        <span class="callout-title">为了轻便好用，刻意砍掉了这些包袱</span>
+        <span>去掉了 <strong>多角色“AI 公司”群聊</strong>、<strong>3D 知识网图</strong>、<strong>云端多设备同步</strong>，也不做 <strong>复杂捏脸 / 上传自定义头像</strong>，先把掌机 RPG 的核心玩法和防呆细节做稳做精。</span>
+      </div>
+    </section>
+
+    <section>
+      <h2>核心数据与提醒规矩简表</h2>
+      <div class="pan-container">
+        <table>
+          <thead>
+            <tr>
+              <th>核心对象</th>
+              <th>一句话说明关键字段（括号内供 TRAE 建表参考）</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>账单<small>Expense</small></td>
+              <td>金额、分类、店名、日期、来源（手动/快捷键/小票）与备注（<code>amount</code>、<code>category</code>、<code>merchant</code>、<code>date</code>、<code>source</code>、<code>note</code>）。</td>
+            </tr>
+            <tr>
+              <td>任务与子步<small>Task / Subtask</small></td>
+              <td>标题、死线、优先级、完成状态，外加防刷标记（<code>title</code>、<code>dueDate</code>、<code>priority</code>、<code>done</code>、<code>parentId</code>、<code>xpGranted</code>）。</td>
+            </tr>
+            <tr>
+              <td>学习打卡<small>CheckIn</small></td>
+              <td>科目、时长、日期、关联任务、已发经验值与防刷标记（<code>subject</code>、<code>minutes</code>、<code>date</code>、<code>taskId</code>、<code>xpGained</code>、<code>xpGranted</code>）。</td>
+            </tr>
+            <tr>
+              <td>自动续费订阅<small>Subscription</small></td>
+              <td>服务名、金额、周期、下次扣费日与“保留中/已取消”状态（<code>name</code>、<code>price</code>、<code>cycle</code>、<code>nextBillingDate</code>、<code>status</code>）。</td>
+            </tr>
+            <tr>
+              <td>三层记忆<small>Memory</small></td>
+              <td>层级类型（短期气泡/每日流水/长期规矩）、内容和更新时间（<code>layer</code>、<code>content</code>、<code>updatedAt</code>）。</td>
+            </tr>
+            <tr>
+              <td>提醒规矩<small>ReminderRule</small></td>
+              <td>预警阈值、死线/续费提前天数、免打扰时段与开关（<code>ruleType</code>、<code>threshold</code>、<code>quietHours</code>、<code>enabled</code>）。</td>
+            </tr>
+            <tr>
+              <td>消息记录<small>MessageLog</small></td>
+              <td>发送渠道、摘要、触发原因、去重键和三按钮选择结果（<code>channel</code>、<code>summary</code>、<code>reason</code>、<code>dedupeKey</code>、<code>action</code>）。</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="lumi-card" style="margin-top: 12px;">
+        <h3>明确可判断的提醒条件</h3>
+        <ul class="rule-list">
+          <li><span class="rule-dot rule-dot--warn" aria-hidden="true"></span><span><strong>餐饮周预算 80% / 100%：</strong>达到 80% 亮黄灯提醒，达到 100% 亮红灯建议暂停非必要奶茶外卖。</span></li>
+          <li><span class="rule-dot rule-dot--err" aria-hidden="true"></span><span><strong>死线 ≤ 2 天：</strong>未完成任务距截止不足或等于 2 天时，升入紧急提醒并置顶早报。</span></li>
+          <li><span class="rule-dot rule-dot--warn" aria-hidden="true"></span><span><strong>保留中订阅 ≤ 3 天扣费：</strong>“保留中”且 3 天内扣款的会员，亮黄灯挂进续费预警卷轴。</span></li>
+          <li><span class="rule-dot rule-dot--pos" aria-hidden="true"></span><span><strong>当天早报去重：</strong>消息记录里已存在当天早报键时，不再重复重发。</span></li>
+          <li><span class="rule-dot" aria-hidden="true"></span><span><strong>全正常就“不打扰”：</strong>以上条件都未触发时默默结束，保持安静不刷屏。</span></li>
+        </ul>
+      </div>
+    </section>
+
+    <section>
+      <h2>技术栈大白话对照表（双轨分离）</h2>
+      <div class="pan-container">
+        <table>
+          <thead>
+            <tr>
+              <th>适用版本 / 模块</th>
+              <th>选用的技术（大白话组件）</th>
+              <th>解释它干嘛的</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>线上静态演示版<small>零构建打开即玩</small></td>
+              <td>纯原生 HTML / CSS / JS + localStorage + 内联 SVG 图表</td>
+              <td>零构建的掌机“门面”与浏览器“小本子”，不依赖易失效的外部链接；带 JSON 导入导出，仅做预览、模拟小票、预设拆解与规则问答。</td>
+            </tr>
+            <tr>
+              <td>本地部署完整版<small>可选小后台</small></td>
+              <td>Node / Python 小后台 + 兼容 OpenAI 接口的大模型</td>
+              <td>跑在你自己电脑上的“真大脑”，负责大模型问答、真实小票识字与外部接口转发。</td>
+            </tr>
+            <tr>
+              <td>本地数据与三层记性</td>
+              <td>SQLite 单文件小账本 + Markdown 文字本</td>
+              <td>账单、任务和订阅进单文件“小账本”；长期规矩与冒险日记用记事本打开就能改。</td>
+            </tr>
+            <tr>
+              <td>定时闹钟与防打扰</td>
+              <td>Node / Python 定时脚本</td>
+              <td>到点先对照 5 条提醒条件跑小检查，真有要紧事才唤醒大脑推消息。</td>
+            </tr>
+            <tr>
+              <td>消息推送与插件口</td>
+              <td>飞书/企微 Webhook + 可选 MCP 插口</td>
+              <td>“传令鸟”优先支持飞书和企微单向通知；QQ/微信仅作本地实验性适配。</td>
+            </tr>
+            <tr>
+              <td>掌机换皮与钥匙抽屉</td>
+              <td>CSS 变量 + 台词包；本地 <code>.env</code> 隐藏文件</td>
+              <td>点卡带键一键换壳换宠换语气；真实 API Key 只待在后台隐藏抽屉里，前端绝不直接读取或展示。</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section>
+      <h2>模块配置步骤与参赛提醒</h2>
+      <div class="callout">
+        <span class="callout-title">线上静态演示版（零配置）</span>
+        <span>打开网页 → 在顶部卡带栏选存档槽位（如“期末Boss周”）和宠物卡带 → 直接按底部 A/B/Y 体验记账与学习加经验 → 随时在“存档设置”里用 JSON 导出备份或重置。</span>
+      </div>
+      <div class="lumi-card" style="margin-top: 12px;">
+        <h3>本地部署版（4 步搞定）</h3>
+        <ol class="steps">
+          <li>
+            <div class="steps-body">
+              <strong>大模型钥匙配置</strong>
+              <span>填接口地址与模型名，钥匙锁进独立 <code>.env</code> 隐藏文件；留空也可先用离线规则模式试流程。</span>
+            </div>
+          </li>
+          <li>
+            <div class="steps-body">
+              <strong>三份文字本配置</strong>
+              <span>指定本地文件夹，自动生成“长期规矩本、每日流水账、本周主线纸条”三份纯文字本。</span>
+            </div>
+          </li>
+          <li>
+            <div class="steps-body">
+              <strong>闹钟与防打扰配置</strong>
+              <span>勾选早晚检查时间，确认 80% / 100% 餐饮阈值、死线 ≤ 2 天、续费 ≤ 3 天，以及去重与全正常不打扰。</span>
+            </div>
+          </li>
+          <li>
+            <div class="steps-body">
+              <strong>消息通道配置（如实说明）</strong>
+              <span><strong>飞书 / 企微：</strong>贴上机器人 Webhook“传话筒”链接，优先跑通单向通知。<strong>QQ / 微信：</strong>标明为本地实验性适配（受平台接口和审核限制，不承诺比赛演示时一定可用）。</span>
+            </div>
+          </li>
+        </ol>
+      </div>
+      <div class="callout callout--warn">
+        <span class="callout-title">安全底线 &amp; TRAE 0→1 参赛提醒</span>
+        <span><strong>安全底线：</strong>存储、AI 大脑、小票识字、消息通道、定时闹钟、钥匙抽屉各自独立；前端绝不读取或展示真实 API Key，<code>.env</code> 绝不上传公开仓库。</span>
+        <span><strong>TRAE 0→1 参赛提醒：</strong>截稿日期为 <strong>2026-12-25</strong>（建议 <strong>12-24 前交齐</strong>）。作品须在 TRAE 里新建开发，不要直接复制旧仓库代码；备齐 <strong>至少 3 张截图 + 3 个 Session ID + 公开链接 + 1–5 分钟演示视频</strong>。</span>
+      </div>
+    </section>
+
+    <section>
+      <h2>Sources</h2>
+      <ol class="sources">
+        <li><a href="https://github.com/opensourcepod/habitSync" target="_blank" rel="noopener noreferrer">opensourcepod/habitSync</a> — MIT 协议；经核实带像素宠物与 XP 升级的习惯养成思路参考</li>
+        <li><a href="https://github.com/ellite/Wallos" target="_blank" rel="noopener noreferrer">ellite/Wallos</a> — GPL-3.0 协议；仅参考订阅扣费与续费提醒产品思路，未复制代码</li>
+        <li><a href="https://github.com/denyherianto/expense-tracker" target="_blank" rel="noopener noreferrer">denyherianto/expense-tracker</a> — 一句话记账与支出问答参考</li>
+        <li><a href="https://github.com/machulav/accountant24" target="_blank" rel="noopener noreferrer">machulav/accountant24</a> — 拍小票识字与长期记账规矩参考</li>
+        <li><a href="https://github.com/ashishworkacc/life-tracker" target="_blank" rel="noopener noreferrer">ashishworkacc/life-tracker</a> — 聊天打卡与大任务拆小步参考</li>
+        <li><a href="https://github.com/tballochi/daily-briefing" target="_blank" rel="noopener noreferrer">tballochi/daily-briefing</a> — 每日不重复晨报参考</li>
+        <li><a href="https://github.com/zhayujie/CowAgent" target="_blank" rel="noopener noreferrer">zhayujie/CowAgent</a> — 三层记忆、主动提醒与多平台消息通道参考</li>
+        <li><a href="https://github.com/vellum-ai/vellum-assistant" target="_blank" rel="noopener noreferrer">vellum-ai/vellum-assistant</a> — “本周重点”纸条、三按钮授权确认与密钥隔离参考</li>
+        <li><a href="https://github.com/nanocoai/nanoclaw" target="_blank" rel="noopener noreferrer">nanocoai/nanoclaw</a> — 定时检查与防打扰机制参考</li>
+      </ol>
+      <p class="meta" style="margin-top: 8px;">说明：所有参考项目仅借鉴功能设计与交互思路，参赛代码全部在 TRAE 中从零生成。</p>
+    </section>
+  </main>
+</body>
+</html>

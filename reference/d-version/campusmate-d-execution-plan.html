@@ -1,0 +1,622 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>校园管家 CampusMate — TRAE 0→1 落地执行方案（D 版像素掌机 RPG 风）</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Google+Sans+Flex:wght,ROND,wdth@1..1000,0..100,25..151&family=Google+Sans+Code:ital,wght@0,300..700;1,300..700&display=swap" rel="stylesheet">
+<style>
+:root {
+  color-scheme: light dark;
+  --ff-sans: "Google Sans Flex", "Google Sans", -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", Roboto, sans-serif;
+  --ff-mono: "Google Sans Code", "Google Sans Mono", ui-monospace, SFMono-Regular, monospace;
+  --sp-xs: 4px; --sp-s: 8px; --sp-m: 12px; --sp-l: 16px; --sp-xl: 20px; --sp-2xl: 24px;
+  --r-sm: 12px; --r-sub: 16px; --r-well: 20px; --r-l: 24px; --r-card: 40px; --r-pill: 9999px;
+  --ease: cubic-bezier(0.2, 0, 0, 1);
+  --surface: #faf9f9;
+  --surface-bright: #ffffff;
+  --surface-dim: #f2f0f0;
+  --surface-high: #e6e6e6;
+  --on-surface: #000000;
+  --on-surface-variant: rgba(0, 0, 0, 0.55);
+  --on-surface-low: rgba(0, 0, 0, 0.08);
+  --stroke: rgba(0, 0, 0, 0.12);
+  --accent: #3186ff;     --accent-bg: #f0f5fa;
+  --positive: #008052;   --positive-bg: #eef6f0;
+  --warning: #7a5200;    --warning-bg: #f8f5ec;
+  --error: #c52824;      --error-bg: #faf1f1;
+  --skin-mint: #5a9e7e;
+  --skin-sunset: #e0783c;
+  --skin-mist: #5f89b0;
+  --data-1: #000000; --data-2: #6a64fd; --data-3: #3186ff; --data-4: #00bba4; --data-5: #9ce337;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --surface: #0f0f0f; --surface-bright: #1f1f1f; --surface-dim: #171717; --surface-high: #2a2a2a;
+    --on-surface: #e6e6e6; --on-surface-variant: rgba(255,255,255,0.58); --on-surface-low: rgba(255,255,255,0.12); --stroke: rgba(255,255,255,0.14);
+    --accent: #9dd2ff; --accent-bg: #18202c; --positive: #0ebc5f; --positive-bg: #15241c; --warning: #d9b566; --warning-bg: #221f18; --error: #ff6b66; --error-bg: #29191a;
+    --skin-mint: #76b898;
+    --skin-sunset: #f0955a;
+    --skin-mist: #84abcf;
+    --data-1: #e0e0e0; --data-2: #8b87ff; --data-3: #5ea1ff; --data-4: #2dd4bf; --data-5: #b2f058;
+  }
+}
+[data-theme="dark"] {
+  color-scheme: dark;
+  --surface: #0f0f0f; --surface-bright: #1f1f1f; --surface-dim: #171717; --surface-high: #2a2a2a;
+  --on-surface: #e6e6e6; --on-surface-variant: rgba(255,255,255,0.58); --on-surface-low: rgba(255,255,255,0.12); --stroke: rgba(255,255,255,0.14);
+  --accent: #9dd2ff; --accent-bg: #18202c; --positive: #0ebc5f; --positive-bg: #15241c; --warning: #d9b566; --warning-bg: #221f18; --error: #ff6b66; --error-bg: #29191a;
+  --skin-mint: #76b898;
+  --skin-sunset: #f0955a;
+  --skin-mist: #84abcf;
+  --data-1: #e0e0e0; --data-2: #8b87ff; --data-3: #5ea1ff; --data-4: #2dd4bf; --data-5: #b2f058;
+}
+*, *::before, *::after { box-sizing: border-box; }
+html, body { max-width: 100%; overflow-x: clip; }
+figure { margin: 0; }
+body {
+  margin: 0; background: var(--surface); color: var(--on-surface);
+  font: 400 17px/24px var(--ff-sans); -webkit-font-smoothing: antialiased;
+}
+main.lumi-root {
+  --page-px: 16px;
+  width: 100%; max-width: 680px; margin-inline: auto; padding: 64px var(--page-px) 48px;
+  display: flex; flex-direction: column; align-items: stretch; gap: var(--sp-2xl);
+  container-type: inline-size; container-name: lumi;
+}
+@media (min-width: 560px) {
+  main.lumi-root { --page-px: 24px; padding: 72px var(--page-px) 56px; }
+}
+main.lumi-root > section { width: 100%; }
+main.lumi-root > :not(.pan-container), .lumi-card > *, .item > * { min-width: 0; max-width: 100%; }
+h1 { font-size: 28px; line-height: 36px; font-weight: 350; font-variation-settings: "wght" 350, "ROND" 20; margin: 0 0 8px; text-wrap: balance; }
+.intro { font-size: 16px; line-height: 23px; color: var(--on-surface-variant); margin: 0; }
+h2 { font-size: 22px; line-height: 28px; font-weight: 380; font-variation-settings: "wght" 380, "ROND" 20; margin: 0 0 12px; text-wrap: balance; }
+h3 { font-size: 17px; line-height: 24px; font-weight: 470; margin: 0 0 4px; }
+p, ul, ol { margin: 0 0 12px; }
+p:last-child, ul:last-child, ol:last-child { margin-bottom: 0; }
+li { margin: 0 0 6px; }
+strong, b { font-weight: 540; font-variation-settings: "wght" 540; }
+.tnum { font-variant-numeric: tabular-nums; }
+code { font: 400 13px/18px var(--ff-mono); background: var(--surface-dim); padding: 1px 5px; border-radius: 6px; }
+a {
+  color: inherit;
+  text-decoration-line: underline;
+  text-decoration-style: dotted;
+  text-decoration-color: currentColor;
+  text-decoration-thickness: 0.08em;
+  text-decoration-skip-ink: none;
+  text-underline-offset: 0.23em;
+}
+summary:focus-visible, a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* Key Facts Strip */
+.facts { width: 100%; margin: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+@container lumi (min-width: 521px) {
+  .facts:has(> :nth-child(4):last-child) { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
+.fact { background: var(--surface-bright); border-radius: var(--r-l); padding: 14px 16px; min-width: 0; overflow-wrap: anywhere; }
+.fact b { display: block; font-size: 24px; line-height: 30px; font-weight: 340; font-variation-settings: "wght" 340, "ROND" 100; font-variant-numeric: tabular-nums; }
+.fact span { font-size: 13px; line-height: 17px; color: var(--on-surface-variant); }
+@container lumi (max-width: 420px) {
+  .fact { border-radius: 18px; padding: 12px 14px; }
+  .fact b { font-size: 20px; line-height: 26px; }
+}
+
+/* Dual Card */
+.dual { width: 100%; margin: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+@container lumi (max-width: 420px) { .dual { grid-template-columns: 1fr; } }
+.dual > div { background: var(--surface-bright); border-radius: var(--r-l); padding: 16px 18px; min-width: 0; overflow-wrap: anywhere; }
+.dual > div > .tag:first-child { margin-inline-start: -10px; margin-bottom: 8px; }
+.dual p { font-size: 14px; line-height: 21px; color: var(--on-surface); margin: 0; }
+
+/* Callout */
+.callout {
+  width: 100%; margin: 0;
+  background: var(--surface-dim); border-radius: var(--r-well); padding: 14px 16px;
+  font-size: 14px; line-height: 21px; display: flex; flex-direction: column; gap: 6px;
+}
+.callout--warn { background: var(--warning-bg); }
+.callout--warn .callout-title { color: var(--warning); }
+.callout--positive { background: var(--positive-bg); }
+.callout--positive .callout-title { color: var(--positive); }
+.callout-title { font-size: 14px; line-height: 20px; font-weight: 540; }
+
+/* Full-width Card & Dense List */
+.lumi-card {
+  width: 100%; margin: 0;
+  background: var(--surface-bright); border-radius: var(--r-card); padding: var(--sp-2xl);
+  display: flex; flex-direction: column; gap: 0;
+}
+@container lumi (max-width: 420px) {
+  .lumi-card { border-radius: 28px; padding: 20px 16px; }
+}
+.dense-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 0; }
+.dense-row:first-child { padding-top: 0; }
+.dense-row:last-child { padding-bottom: 0; }
+.dense-row + .dense-row { border-top: 1px solid var(--on-surface-low); }
+.dense-lead { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.swatch {
+  width: 40px; height: 40px; border-radius: var(--r-sm); flex-shrink: 0;
+  display: flex; align-items: center; justify-content: center;
+  font-size: 13px; font-weight: 540; color: #ffffff;
+}
+.swatch--mint { background: var(--skin-mint); }
+.swatch--sunset { background: var(--skin-sunset); }
+.swatch--mist { background: var(--skin-mist); }
+.dense-title { font-size: 15px; line-height: 21px; font-weight: 540; }
+.dense-sub { font-size: 13px; line-height: 18px; color: var(--on-surface-variant); }
+
+/* Steps */
+.steps { list-style: none; padding: 0; counter-reset: step; display: flex; flex-direction: column; gap: 12px; }
+.steps li { display: flex; gap: 12px; align-items: flex-start; margin: 0; counter-increment: step; font-size: 15px; line-height: 22px; }
+.steps li::before {
+  content: counter(step); flex-shrink: 0; width: 28px; height: 28px; border-radius: 50%;
+  background: var(--surface-dim); font-size: 13px; font-weight: 540;
+  display: inline-flex; align-items: center; justify-content: center; margin-top: 1px;
+}
+.step-body { flex: 1; min-width: 0; }
+.step-cap { display: block; font-size: 13px; line-height: 18px; color: var(--on-surface-variant); margin-top: 2px; }
+
+/* Standalone Prompt Cards (Zero Nested Boxes) */
+.item-stack { width: 100%; margin: 0; display: flex; flex-direction: column; gap: 12px; }
+.item {
+  width: 100%; margin: 0;
+  background: var(--surface-bright); border-radius: var(--r-l); padding: 18px 20px;
+  display: flex; flex-direction: column; gap: 8px;
+}
+.item > .tag:first-child { margin-inline-start: -10px; }
+.item h3 {
+  font-size: 20px; line-height: 26px; font-weight: 380;
+  font-variation-settings: "wght" 380, "ROND" 20; margin: 0;
+}
+.prompt-text {
+  margin: 4px 0 0;
+  padding-top: 10px;
+  border-top: 1px solid var(--on-surface-low);
+  font: 400 14px/22px var(--ff-sans);
+  color: var(--on-surface);
+  white-space: pre-wrap;
+  word-break: break-word;
+  user-select: all;
+}
+.accept-block {
+  margin: 4px 0 0;
+  padding-top: 10px;
+  border-top: 1px dashed var(--stroke);
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--on-surface-variant);
+}
+.accept-title {
+  display: block;
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 540;
+  color: var(--positive);
+  margin-bottom: 4px;
+}
+.accept-list {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.accept-list li { margin: 0; padding-left: 14px; position: relative; }
+.accept-list li::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 7px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--positive);
+}
+
+/* Tags */
+.tag {
+  display: inline-flex; align-items: center; gap: 4px; width: fit-content;
+  font-size: 13px; line-height: 17px; font-weight: 540;
+  padding: 2px 10px; border-radius: var(--r-pill); background: var(--surface-dim); color: var(--on-surface);
+  white-space: nowrap;
+}
+.tag--pos { background: var(--positive-bg); color: var(--positive); }
+.tag--warn { background: var(--warning-bg); color: var(--warning); }
+.tag--info { background: var(--accent-bg); color: #1957b8; }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .tag--info { color: var(--accent); }
+}
+[data-theme="dark"] .tag--info { color: var(--accent); }
+
+/* Timeline */
+.timeline .slot { display: grid; grid-template-columns: 56px minmax(0, 1fr); gap: 12px; padding: 12px 0; font-size: 15px; line-height: 22px; }
+.timeline .slot + .slot { border-top: 1px solid var(--on-surface-low); }
+.timeline time { font-size: 13px; line-height: 22px; font-weight: 540; color: var(--on-surface-variant); font-variant-numeric: tabular-nums; }
+.timeline-sub { display: block; font-size: 14px; line-height: 20px; color: var(--on-surface-variant); margin-top: 2px; }
+
+/* Open Uncontained Table */
+.pan-container {
+  overflow-x: auto; -webkit-overflow-scrolling: touch;
+  margin-inline-start: 0; margin-inline-end: calc(-1 * var(--page-px));
+  width: calc(100% + var(--page-px)); max-width: calc(100% + var(--page-px));
+}
+table { border-collapse: collapse; width: 100%; font-size: 14px; line-height: 20px; }
+th, td { text-align: left; padding: 10px 12px; vertical-align: top; }
+th:first-child, td:first-child { padding-inline-start: 0; }
+th:last-child, td:last-child { padding-inline-end: var(--page-px); }
+th { font-size: 13px; font-weight: 540; color: var(--on-surface-variant); border-bottom: 1px solid var(--stroke); }
+td { border-top: 1px solid var(--on-surface-low); }
+tbody tr:first-child td { border-top: 0; }
+td:first-child { font-weight: 540; white-space: nowrap; }
+td.num { white-space: nowrap; font-variant-numeric: tabular-nums; }
+@container lumi (max-width: 460px) {
+  th:first-child, td:first-child { position: sticky; inset-inline-start: 0; background: var(--surface); }
+}
+
+/* Checklist */
+.check { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; }
+.check li { display: flex; align-items: flex-start; gap: 10px; padding: 10px 0; margin: 0; }
+.check li + li { border-top: 1px solid var(--on-surface-low); }
+.check-box {
+  width: 20px; height: 20px; margin-top: 2px; border-radius: 50%; flex-shrink: 0;
+  border: 1.5px solid var(--stroke);
+}
+.check-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.check-top { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.check-title { font-size: 15px; line-height: 21px; font-weight: 540; }
+.check-sub { font-size: 13px; line-height: 18px; color: var(--on-surface-variant); }
+.section-note { font-size: 14px; line-height: 20px; color: var(--on-surface-variant); margin: -4px 0 12px; }
+.route-text { font-size: 14px; line-height: 22px; color: var(--on-surface); }
+</style>
+</head>
+<body>
+<main class="lumi-root">
+  <header>
+    <h1>校园管家 CampusMate：TRAE 0→1 落地指南</h1>
+    <p class="intro">定案 <strong>D 版「像素掌机 RPG 风」</strong>（Cozy Retro Handheld Campus RPG，<strong>无左侧边栏</strong>）：分 5 次对话从零搭出双轨校园管家，赶在 12 月 24 日前稳妥交稿。</p>
+  </header>
+
+  <div class="facts" aria-label="关键信息">
+    <div class="fact"><b>5 次</b><span>TRAE 对话（稳留 3+ ID）</span></div>
+    <div class="fact"><b>12/24</b><span>建议交稿（12/25 截稿）</span></div>
+    <div class="fact"><b>2分30秒</b><span>推荐视频时长（1–5 分）</span></div>
+    <div class="fact"><b>3 壳</b><span>掌机卡带一键换皮</span></div>
+  </div>
+
+  <div class="dual" aria-label="双轨技术栈">
+    <div>
+      <span class="tag tag--info">线上静态演示版</span>
+      <p><strong>纯原生 HTML / CSS / JS + localStorage</strong>（<code>schemaVersion: 2</code>），零构建、免钥匙、支持 JSON 导出导入。</p>
+    </div>
+    <div>
+      <span class="tag">本地完整版（Session 5 可选）</span>
+      <p><strong>Node / Python + SQLite 或 Markdown + <code>.env</code> + Webhook</strong>；推送优先飞书/企微，QQ/微信标为实验口。</p>
+    </div>
+  </div>
+
+  <div class="callout callout--warn">
+    <span class="callout-title">参赛合规提醒：别直接整份贴代码</span>
+    <span>个人参赛必须<strong>全程在 TRAE 从 0 到 1 新建开发</strong>。<strong>不要把整份 <code>campusmate_v4_pixel.html</code> 演示代码直接粘贴给 TRAE 照抄</strong>；最稳妥的做法是用下面 5 步大白话提示词让它从零生成，哪块像素质感没画准时，再截 1～2 张 D 版截图丢给 TRAE 当视觉参考。交稿必带：至少 3 张开发截图、3 个以上 Session ID、公开可打开的演示链接、1–5 分钟视频。</span>
+  </div>
+
+  <section>
+    <h2>D 版像素掌机布局与三套卡带换皮</h2>
+    <p class="section-note">取消左侧边栏，改成一台复古掌机：顶部插卡带切存档档位（<code>平时省钱档 / 期末Boss周 / 月初爆金币档</code>）与换壳，中间凹陷 LCD 屏配 5 颗实体手柄键（<code>状态页 / 道具与任务 / 冒险日记 / 传令鸟 / 存档设置</code>），底部放 RPG 对话框和实体 <code>A / B / Y</code> 快捷键。</p>
+    <div class="lumi-card">
+      <div class="dense-row">
+        <div class="dense-lead">
+          <span class="swatch swatch--mint">猫</span>
+          <div>
+            <div class="dense-title">猫猫 · 薄荷抹茶壳</div>
+            <div class="dense-sub">温柔鼓励型 · 整机换薄荷抹茶配色 + 软糯暖心台词</div>
+          </div>
+        </div>
+        <span class="tag">卡带 1</span>
+      </div>
+      <div class="dense-row">
+        <div class="dense-lead">
+          <span class="swatch swatch--sunset">柴</span>
+          <div>
+            <div class="dense-title">柴犬 · 日落暖橘壳</div>
+            <div class="dense-sub">损友督促型 · 整机换日落暖橘配色 + 犀利吐槽台词</div>
+          </div>
+        </div>
+        <span class="tag">卡带 2</span>
+      </div>
+      <div class="dense-row">
+        <div class="dense-lead">
+          <span class="swatch swatch--mist">鸮</span>
+          <div>
+            <div class="dense-title">猫头鹰 · 雾蓝透明壳</div>
+            <div class="dense-sub">利落效率型 · 整机换雾蓝透明配色 + 结论先行台词</div>
+          </div>
+        </div>
+        <span class="tag">卡带 3</span>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <h2>总体开发节奏</h2>
+    <p class="section-note">按“先搭掌机外壳 → 再做玩法联动 → 再上日记和确认锁 → 最后接提醒与本地真后台”分 5 个新对话推进，每次对话结束顺手截 1 张图并存好 Session ID。</p>
+    <ol class="steps">
+      <li>
+        <div class="step-body"><strong>搭出掌机外壳与 5 颗手柄键</strong>（Session 1）<span class="step-cap">无侧栏像素掌机框架、顶部卡带槽（3 档位 + 3 壳换皮）、凹陷 LCD 屏与 5 个页签、RPG 血条/经验条/底栏对话框、续费预警卷轴和 <code>A/B/Y</code> 实体键。截图 1：掌机初版与换壳效果。</span></div>
+      </li>
+      <li>
+        <div class="step-body"><strong>做活记账、拆任务和实体按键</strong>（Session 2）<span class="step-cap"><code>A: 食堂-15 / B: 奶茶-14 / Y: 学习+1h</code> 快捷操作、手打记账校验+确认卡、拍小票模拟、期末 Boss 拆子任务与 <code>xpGranted</code> 防刷经验。截图 2：按手柄键与任务联动画面。</span></div>
+      </li>
+      <li>
+        <div class="step-body"><strong>补上冒险日记与统一确认弹窗</strong>（Session 3）<span class="step-cap">短期对话气泡（<code>冒险日记 → 刚才聊的</code>）/ 每日 / 长期三层记忆、可编辑<code>本周主线纸条（NOW.md）</code>、全链路统一确认弹窗。截图 3：对话气泡与确认弹窗。</span></div>
+      </li>
+      <li>
+        <div class="step-body"><strong>接上「传令鸟」与存档导出导入</strong>（Session 4）<span class="step-cap">飞书/QQ/微信风格预览窗（诚实标 <code>模拟/预览</code>）、防打扰检查（预算 80%/100%、死线 ≤ 2 天、保留订阅 ≤ 3 天）、<code>schemaVersion: 2</code> 与 JSON 导出/导入。截图 4：传令鸟检查画面。</span></div>
+      </li>
+      <li>
+        <div class="step-body"><strong>可选加分：极简本地真后台</strong>（Session 5）<span class="step-cap">Node/Python 独立小后台、<code>.env</code> 钥匙抽屉、SQLite/Markdown 记忆、飞书/企微 Webhook 优先与 QQ/微信实验口。截图 5：本地目录与 <code>.gitignore</code> 配置。</span></div>
+      </li>
+    </ol>
+  </section>
+
+  <section>
+    <h2>五步大白话提示词与验收标准</h2>
+    <p class="section-note">每一步都<strong>新开一个 TRAE 对话</strong>，整段复制粘贴进去就行（轻点提示词可全选）。如果某块像素质感没画准，再附 1～2 张 D 版截图当视觉参考，不要贴整份演示代码。</p>
+    <div class="item-stack">
+      <article class="item">
+        <span class="tag tag--info">第 1 步 · Session 1</span>
+        <h3>像素掌机外壳 + 卡带换壳 + 5 个手柄键</h3>
+        <p class="prompt-text">帮我从零新建一个叫「校园管家 CampusMate」的纯前端网页应用，只用纯原生 HTML、CSS、JavaScript 和 localStorage（预留 schemaVersion: 2），零构建、不用登录、不用后端。
+整体做成 D 版「像素掌机 RPG 风（Cozy Retro Handheld Campus RPG）」，注意【不要左侧边栏】，居中就是一台复古掌机：
+1. 顶部做「卡带槽」工具条：切换 3 个预设档位（平时省钱档 / 期末Boss周 / 月初爆金币档）和 3 套卡带外壳皮肤（不要做上传头像或捏脸）：
+   - 猫猫：温柔鼓励型，薄荷抹茶壳配色
+   - 柴犬：损友督促型，日落暖橘壳配色
+   - 猫头鹰：利落效率型，雾蓝透明壳配色
+   点一下卡带皮肤，整个掌机外壳颜色、角色像素形象和底部对话框语气同步切换。
+2. 中间做凹陷 LCD 屏幕，下面配 5 颗厚实的实体手柄页签键：状态页 / 道具与任务 / 冒险日记 / 传令鸟 / 存档设置。
+3. 「状态页」用 RPG 属性展示校园日常：HP = 本月剩余生活费、EXP = 本周学习进度、LV + 累计完成 N 项；放一条「续费预警卷轴」和一张可编辑的「本周主线纸条（NOW.md）」。
+4. 掌机底部放一条 RPG 对话框，以及三颗可点击的实体快捷键：A: 食堂-15 / B: 奶茶-14 / Y: 学习+1h。
+5. 所有数据和当前皮肤存 localStorage，桌面和 390px 手机端都不能横滑溢出。做完告诉我怎么预览。</p>
+        <div class="accept-block">
+          <span class="accept-title">做完怎么算过关</span>
+          <ul class="accept-list">
+            <li>无左侧边栏，5 个掌机页面切换顺畅</li>
+            <li>三套卡带壳皮肤刷新仍保留</li>
+            <li>桌面和 390px 手机端不横滑溢出</li>
+            <li>浏览器控制台无红字报错</li>
+          </ul>
+        </div>
+      </article>
+
+      <article class="item">
+        <span class="tag tag--info">第 2 步 · Session 2</span>
+        <h3>记账确认卡 + A/B/Y 实体键 + Boss 拆子任务</h3>
+        <p class="prompt-text">继续在「校园管家 CampusMate」掌机里把玩法做活，先用前端本地规则模拟，不接大模型钥匙：
+1. 打通三颗实体快捷键：点「A: 食堂-15」或「B: 奶茶-14」立刻扣 HP（剩余生活费）并写入流水；点「Y: 学习+1h」直接涨 EXP（学习进度），同时刷新底部 RPG 对话框的当前角色台词。
+2. 「道具与任务」页加上手打一句话记账和学习打卡输入框：金额 ≤ 0 或非数字必须拦住提示；有效账单先弹一张「确认记账卡片」，点确认后再入账，并同步更新流水、图表和 HP 血条。
+3. 加上「模拟拍小票」按钮（诚实标上 模拟/预览 标签）：0.8 秒扫描动画后生成一条模拟消费（同样走确认或提示）。
+4. 大任务一键拆小步：输入类似“期末 Boss：复习计算机网络”的任务，拆成 3–5 个可勾选的子任务（Subquests）。
+5. 严格防刷经验：给每个任务/子任务加 xpGranted 标记，首次完成涨 EXP、加「累计完成 N 项」并可能升 LV；取消勾选再重新勾选【不能重复加经验】。超支时角色切委屈捂钱包状态并换一句吐槽。</p>
+        <div class="accept-block">
+          <span class="accept-title">做完怎么算过关</span>
+          <ul class="accept-list">
+            <li>新增账单后流水、图表、HP 剩余预算同步变</li>
+            <li>完成任务涨经验，且取消再勾不能重复刷（xpGranted 生效）</li>
+            <li>刷新页面后数据还在</li>
+            <li>手打记账先弹确认卡再入账；金额 ≤ 0 或非数字拦住</li>
+          </ul>
+        </div>
+      </article>
+
+      <article class="item">
+        <span class="tag tag--info">第 3 步 · Session 3</span>
+        <h3>冒险日记气泡 + NOW.md 纸条 + 统一确认弹窗</h3>
+        <p class="prompt-text">接着帮我在掌机的「冒险日记」页和全局交互里补上记忆分层与统一确认锁：
+1. 三层记忆互不串数据，刷新不丢：
+   - 刚才聊的（短期对话）：保留微信/聊天风格的【聊天气泡样式】展示最近互动和管家回应。
+   - 每日记忆：今天的记账、学习打卡和子任务记录。
+   - 长期规矩本：一直遵守的个人规矩（如“每天生活费别超 50 元”“晚 11 点后别吵我”）。
+2. 确保「本周主线纸条（NOW.md）」在状态页和日记页都能方便看到并直接编辑，改完自动保存。
+3. 做一个【全局统一的确认弹窗】组件：在以下操作前必须先弹窗拦住——新增长期规矩、删账单、删任务、删规矩、删订阅、重置存档、切换顶部卡带预设档位。弹窗提供「只准这一次 / 以后这类事都直接办 / 拒绝」三个按钮（高危重置/删除保留提醒，并留一个“恢复每次确认”开关）。</p>
+        <div class="accept-block">
+          <span class="accept-title">做完怎么算过关</span>
+          <ul class="accept-list">
+            <li>短期（聊天气泡）、每日、长期三层数据互不串</li>
+            <li>新增长期规矩及删账单/删任务/删规矩/删订阅/重置/切档位前都有统一确认弹窗</li>
+            <li>刷新页面后规矩、纸条和改动不丢</li>
+          </ul>
+        </div>
+      </article>
+
+      <article class="item">
+        <span class="tag tag--info">第 4 步 · Session 4</span>
+        <h3>传令鸟防打扰 + 消息预览 + 存档导出导入</h3>
+        <p class="prompt-text">现在帮我把掌机的「传令鸟」页和「存档设置」页收尾做好：
+1. 「传令鸟」页做消息外观预览窗，可切换「飞书 / QQ / 微信」三种气泡样式，【只换样式不改底层数据】，并在界面上诚实标注 模拟/预览 标签。
+2. 加上「值不值得吵你」手动检查按钮（参考 NanoClaw 思路）：按下面规则判断——预算用到 80% / 100%、死线 ≤ 2 天、标记保留的订阅 ≤ 3 天要扣钱；同时做早报去重，同一天连点【绝不重复发早报】。用大白话写清“为什么吵你”或“为什么闭嘴”。
+3. 「存档设置」页做好 schemaVersion: 2 数据校验，提供「导出 JSON」和「导入 JSON」按钮，导入前做格式校验避免脏数据搞崩页面。
+4. 在存档设置页附上「线上静态演示版 vs 本地完整版」简洁对照说明，写清线上版免钥匙即玩，本地版接后台与真实 Webhook。</p>
+        <div class="accept-block">
+          <span class="accept-title">做完怎么算过关</span>
+          <ul class="accept-list">
+            <li>手动跑检查能按预算 80%/100%、死线 ≤ 2 天、保留订阅 ≤ 3 天判断</li>
+            <li>同一天连点不重复发早报</li>
+            <li>切飞书/QQ/微信只换样式不改数据，且带 模拟/预览 标签</li>
+          </ul>
+        </div>
+      </article>
+
+      <article class="item">
+        <span class="tag tag--pos">第 5 步 · Session 5（可选加分）</span>
+        <h3>极简本地完整版后台 + 隐藏钥匙抽屉</h3>
+        <p class="prompt-text">帮我在项目里新增一个「本地完整版」文件夹（不影响前面纯静态的线上掌机演示版），用最简单的 Node.js 或 Python 写一个能独立启动的本地小后台：
+1. 独立钥匙小抽屉：只提供 .env.example 模板（绝不带真钥匙），列出兼容 OpenAI 的大模型地址、API Key、模型名、Webhook 地址（优先飞书和企业微信，QQ/微信明确标为实验性扩展口）。同步更新 .gitignore 把 .env 忽略掉。
+2. 本地存储：支持用 SQLite 或三个 Markdown 文件（短期/每日/长期，外加 NOW.md）保存记忆，记事本打开就能改。
+3. 容错降级：没填大模型 Key 时自动降级回本地规则解析；读写文件或 Webhook 推送失败时只给友好提示，前端掌机页面绝不白屏。
+4. 写一份一页纸中文 README，教我复制 .env、启动本地后台，以及怎么接飞书/企微真实推送。</p>
+        <div class="accept-block">
+          <span class="accept-title">做完怎么算过关</span>
+          <ul class="accept-list">
+            <li>只带 <code>.env.example</code> 不带真钥匙</li>
+            <li>后端能独立启动运行</li>
+            <li>没填 Key 自动降级本地规则解析</li>
+            <li>读写或推送失败时页面不白屏</li>
+          </ul>
+        </div>
+      </article>
+    </div>
+  </section>
+
+  <section>
+    <div class="callout callout--positive">
+      <span class="callout-title">终验路线（1 条走到底）</span>
+      <span class="route-text">载入期末Boss周档位 → 手打记一笔账并确认 → 完成任务和子任务（再取消重勾确认不重复加经验）→ 新增长期规则 → 跑防打扰检查 → 切换卡带皮肤换壳 → 刷新确认还在 → 导出 JSON</span>
+    </div>
+  </section>
+
+  <section>
+    <h2>三天冲刺时间表</h2>
+    <div class="timeline">
+      <div class="slot">
+        <time>12/22</time>
+        <div><strong>Day 1：跑完第 1–3 步</strong><span class="timeline-sub">把无侧栏像素掌机框架、三套卡带换壳、A/B/Y 键、Boss 拆任务、冒险日记气泡与统一确认弹窗跑通；截至少 2 张过程图并存好 Session ID。</span></div>
+      </div>
+      <div class="slot">
+        <time>12/23</time>
+        <div><strong>Day 2：收尾 + 部署 + 录视频</strong><span class="timeline-sub">跑完第 4 步（有余力补上第 5 步），按终验路线走一遍，部署公开静态链接，手机（390px）和电脑各点一遍查 bug，录好 2 分 30 秒视频。</span></div>
+      </div>
+      <div class="slot">
+        <time>12/24</time>
+        <div><strong>Day 3：按清单核对并提前交稿</strong><span class="timeline-sub">核对截图、Session ID、公开链接权限、GitHub 隐私检查与报名信息，提前一天稳妥提交，留出容错时间。</span></div>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <h2>演示视频怎么拍（RPG 掌机感拉满）</h2>
+    <p class="section-note">推荐拍 <strong>2 分 30 秒</strong>（稳落在 1–5 分钟要求内），录屏配清晰人声，把掌机手感、换壳变色和打 Boss 拆任务拍爽。</p>
+    <div class="pan-container">
+      <table>
+        <thead>
+          <tr>
+            <th>时间</th>
+            <th>画面拍什么</th>
+            <th>解说重点</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td class="num">0:00–0:20</td>
+            <td>痛点开场 + 掌机开机画面</td>
+            <td>把大学生活费、死线、续费做成一台能玩进手心的像素掌机</td>
+          </tr>
+          <tr>
+            <td class="num">0:20–0:45</td>
+            <td>展示 HP/EXP 血条、LV 等级与连按 A/B/Y 实体键</td>
+            <td>HP 是生活费、EXP 是学习进度；连按食堂/奶茶/学习，血条和对话实时动</td>
+          </tr>
+          <tr>
+            <td class="num">0:45–0:55</td>
+            <td>10 秒高光：插拔切换 3 张卡带外壳</td>
+            <td>薄荷抹茶猫猫 / 日落暖橘柴犬 / 雾蓝透明猫头鹰，整机配色和台词一键变</td>
+          </tr>
+          <tr>
+            <td class="num">0:55–1:25</td>
+            <td>载入「期末Boss周」+ 拆解 Boss 子任务 + 续费预警卷轴</td>
+            <td>大作业拆成小任务打怪涨 EXP（演示防刷经验），卷轴提前盯住自动续费</td>
+          </tr>
+          <tr>
+            <td class="num">1:25–1:55</td>
+            <td>冒险日记气泡 + 改 NOW.md 主线纸条 + 统一确认弹窗</td>
+            <td>重点讲「可控不乱改」：加规矩、删数据、重置或切档位都要先弹窗点头</td>
+          </tr>
+          <tr>
+            <td class="num">1:55–2:20</td>
+            <td>传令鸟切飞书/QQ/微信预览 + 跑防打扰检查</td>
+            <td>预算 80%/100%、死线与续费才叫你，早报不重复；坦诚标明模拟/预览</td>
+          </tr>
+          <tr>
+            <td class="num">2:20–2:30</td>
+            <td>存档设置页导出 JSON + 双轨收尾</td>
+            <td>零构建线上版点开即玩，本地完整版接后端和 Webhook 真能当私人管家</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section>
+    <h2>提交前自检清单</h2>
+    <ul class="check">
+      <li>
+        <span class="check-box" aria-hidden="true"></span>
+        <div class="check-main">
+          <div class="check-top"><span class="check-title">全程在 TRAE 从 0 到 1 生成</span><span class="tag">合规</span></div>
+          <span class="check-sub">未直接粘贴整份 <code>campusmate_v4_pixel.html</code> 照抄，仅用提示词生成并按需附截图参考</span>
+        </div>
+      </li>
+      <li>
+        <span class="check-box" aria-hidden="true"></span>
+        <div class="check-main">
+          <div class="check-top"><span class="check-title">开发截图与 Session ID 齐备</span><span class="tag">材料</span></div>
+          <span class="check-sub">至少 3 张开发截图（建议 5 张）+ 至少 3 个 Session ID 已保存</span>
+        </div>
+      </li>
+      <li>
+        <span class="check-box" aria-hidden="true"></span>
+        <div class="check-main">
+          <div class="check-top"><span class="check-title">公开演示链接能正常打开</span><span class="tag">链接</span></div>
+          <span class="check-sub">无密码限制，手机（390px）和电脑浏览器各点开测试一遍</span>
+        </div>
+      </li>
+      <li>
+        <span class="check-box" aria-hidden="true"></span>
+        <div class="check-main">
+          <div class="check-top"><span class="check-title">钥匙文件没泄漏到 GitHub</span><span class="tag tag--warn">隐私</span></div>
+          <span class="check-sub">确认 <code>.env</code> 已加入 <code>.gitignore</code>，聊天记录与仓库里无真实密钥</span>
+        </div>
+      </li>
+      <li>
+        <span class="check-box" aria-hidden="true"></span>
+        <div class="check-main">
+          <div class="check-top"><span class="check-title">演示视频音画过关</span><span class="tag">视频</span></div>
+          <span class="check-sub">时长在 1–5 分钟内（推荐 2 分 30 秒），声音清楚、画面不糊</span>
+        </div>
+      </li>
+      <li>
+        <span class="check-box" aria-hidden="true"></span>
+        <div class="check-main">
+          <div class="check-top"><span class="check-title">报名与认证信息无误</span><span class="tag">报名</span></div>
+          <span class="check-sub">学生身份认证、同手机号与飞书群状态均已确认</span>
+        </div>
+      </li>
+    </ul>
+  </section>
+
+  <section>
+    <h2>开源思路致谢</h2>
+    <div class="lumi-card">
+      <div class="dense-row">
+        <div>
+          <div class="dense-title">ellite/Wallos</div>
+          <div class="dense-sub">仅参考续费预警卷轴的产品思路，未搬运源码</div>
+        </div>
+        <span class="tag">GPL-3.0</span>
+      </div>
+      <div class="dense-row">
+        <div>
+          <div class="dense-title">opensourcepod/habitSync</div>
+          <div class="dense-sub">参考习惯打卡与连续进度反馈思路</div>
+        </div>
+        <span class="tag">MIT</span>
+      </div>
+    </div>
+  </section>
+</main>
+</body>
+</html>

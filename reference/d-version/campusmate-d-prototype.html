@@ -1,0 +1,3032 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>校园管家 CampusMate · D版 像素掌机RPG风</title>
+<style>
+/* ===== CSS Variables & 3 Handheld Cartridge Skins ===== */
+:root {
+  --shell-bg: #C8E4D6;
+  --shell-light: #E2F3EA;
+  --shell-dark: #8CB6A1;
+  --shell-border: #3E6654;
+  --screen-bg: #EFF8F2;
+  --screen-panel: #FFFFFF;
+  --screen-tint: #D7EFE2;
+  --accent: #1D634C;
+  --accent-bright: #2B8A6B;
+  --accent-soft: #BFE6D4;
+  --ink: #1B2B24;
+  --ink-muted: #4C6358;
+  --desk-bg: #DCE6E0;
+  --desk-dot: rgba(29, 99, 76, 0.14);
+  --warn-bg: #FFF3D1;
+  --warn-border: #C47F17;
+  --warn-ink: #7A4B00;
+  --danger-bg: #FFE4E1;
+  --danger-border: #B83A2D;
+  --danger-ink: #7D1D14;
+  --ok-bg: #DFF5E8;
+  --ok-border: #1D634C;
+  --ok-ink: #134736;
+  --btn-a: #D9534F;
+  --btn-b: #E0A422;
+  --btn-y: #2F78A8;
+  --font-px: "SFMono-Regular", "JetBrains Mono", Consolas, "Liberation Mono", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", monospace, sans-serif;
+  --px-shadow: 3px 3px 0 rgba(27, 43, 36, 0.22);
+  --px-shadow-sm: 2px 2px 0 rgba(27, 43, 36, 0.2);
+}
+
+body[data-skin="shiba"] {
+  --shell-bg: #F6D8BE;
+  --shell-light: #FDECE0;
+  --shell-dark: #CFA37F;
+  --shell-border: #7A4929;
+  --screen-bg: #FFF6EE;
+  --screen-panel: #FFFFFF;
+  --screen-tint: #FDE2CC;
+  --accent: #C2511B;
+  --accent-bright: #DF6B32;
+  --accent-soft: #F9D1B3;
+  --ink: #2B1F19;
+  --ink-muted: #6A4D3E;
+  --desk-bg: #EFE2D6;
+  --desk-dot: rgba(194, 81, 27, 0.14);
+  --ok-bg: #FCE9DC;
+  --ok-border: #C2511B;
+  --ok-ink: #82320D;
+}
+
+body[data-skin="owl"] {
+  --shell-bg: #CBE0EE;
+  --shell-light: #E4F0F8;
+  --shell-dark: #8EB2C9;
+  --shell-border: #33546C;
+  --screen-bg: #EEF6FB;
+  --screen-panel: #FFFFFF;
+  --screen-tint: #D2E7F4;
+  --accent: #1D4F6E;
+  --accent-bright: #2B7099;
+  --accent-soft: #BDD9EA;
+  --ink: #182530;
+  --ink-muted: #466073;
+  --desk-bg: #D9E5ED;
+  --desk-dot: rgba(29, 79, 110, 0.14);
+  --ok-bg: #DCEBF5;
+  --ok-border: #1D4F6E;
+  --ok-ink: #123449;
+}
+
+/* ===== Reset & Base ===== */
+*, *::before, *::after { box-sizing: border-box; }
+html, body {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  max-width: 100%;
+  overflow-x: hidden;
+  font-family: var(--font-px);
+  color: var(--ink);
+  background-color: var(--desk-bg);
+  background-image: radial-gradient(var(--desk-dot) 1.5px, transparent 1.5px);
+  background-size: 16px 16px;
+  line-height: 1.48;
+  -webkit-font-smoothing: antialiased;
+}
+button, input, select, textarea {
+  font-family: inherit;
+  color: inherit;
+}
+button {
+  cursor: pointer;
+}
+button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible {
+  outline: 2px dashed var(--accent);
+  outline-offset: 2px;
+}
+
+/* ===== App Shell: Handheld Console ===== */
+.console-wrap {
+  max-width: 1040px;
+  margin: 0 auto;
+  padding: 16px 12px 28px;
+}
+
+.handheld {
+  background: linear-gradient(180deg, var(--shell-light) 0%, var(--shell-bg) 14%, var(--shell-bg) 88%, var(--shell-dark) 100%);
+  border: 3px solid var(--shell-border);
+  border-radius: 20px 20px 36px 20px;
+  box-shadow:
+    inset 0 3px 0 rgba(255,255,255,0.65),
+    inset 0 -5px 0 rgba(0,0,0,0.08),
+    0 10px 0 rgba(27,43,36,0.16),
+    0 18px 34px rgba(0,0,0,0.12);
+  padding: 14px 16px 18px;
+  transition: background 0.25s ease, border-color 0.25s ease;
+}
+
+/* ===== Top Compact Cartridge / Status Bar ===== */
+.cartridge-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px 12px;
+  border-bottom: 2px dashed rgba(0,0,0,0.14);
+  margin-bottom: 12px;
+}
+.brand-cluster {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.power-led {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: #36D369;
+  border: 2px solid var(--shell-border);
+  box-shadow: 0 0 6px #36D369;
+  flex-shrink: 0;
+}
+.brand-title {
+  font-size: 15px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  color: var(--ink);
+  white-space: nowrap;
+}
+.brand-sub {
+  font-size: 10px;
+  font-weight: 700;
+  padding: 2px 6px;
+  background: var(--accent);
+  color: #fff;
+  border-radius: 3px;
+  letter-spacing: 0.04em;
+}
+
+.cartridge-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.slot-pill-wrap {
+  display: inline-flex;
+  align-items: center;
+  background: var(--screen-panel);
+  border: 2px solid var(--shell-border);
+  border-radius: 6px;
+  padding: 2px 6px;
+  gap: 4px;
+  box-shadow: var(--px-shadow-sm);
+}
+.slot-pill-label {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--ink-muted);
+}
+.slot-select {
+  border: none;
+  background: transparent;
+  font-size: 12px;
+  font-weight: 800;
+  color: var(--accent);
+  cursor: pointer;
+  padding: 2px 0;
+}
+
+.skin-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.cart-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 9px;
+  font-size: 11px;
+  font-weight: 800;
+  border: 2px solid var(--shell-border);
+  border-radius: 5px 5px 2px 2px;
+  box-shadow: 0 3px 0 var(--shell-border);
+  transition: transform 0.08s ease, box-shadow 0.08s ease;
+  background: #F4F7F5;
+  color: var(--ink);
+}
+.cart-btn[data-skin-btn="cat"] { background: #CBE8D9; color: #164B39; }
+.cart-btn[data-skin-btn="shiba"] { background: #FADAC0; color: #8B340E; }
+.cart-btn[data-skin-btn="owl"] { background: #CFE3F0; color: #173F58; }
+.cart-btn.active {
+  transform: translateY(2px);
+  box-shadow: 0 1px 0 var(--shell-border);
+  outline: 2px solid var(--ink);
+  outline-offset: 1px;
+}
+.cart-btn:active {
+  transform: translateY(3px);
+  box-shadow: 0 0 0 var(--shell-border);
+}
+
+/* ===== Main Recessed LCD Screen Bezel ===== */
+.lcd-bezel {
+  background: #2C3531;
+  border: 3px solid var(--shell-border);
+  border-radius: 14px 14px 26px 14px;
+  padding: 10px 10px 12px;
+  box-shadow: inset 0 4px 10px rgba(0,0,0,0.45);
+}
+
+.lcd-screen {
+  position: relative;
+  background: var(--screen-bg);
+  border: 2px solid #161C19;
+  border-radius: 6px;
+  min-height: 410px;
+  overflow: hidden;
+  padding: 10px 12px 14px;
+}
+/* Very subtle retro scanlines */
+.lcd-screen::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: repeating-linear-gradient(
+    0deg,
+    rgba(0,0,0,0.018) 0px,
+    rgba(0,0,0,0.018) 1px,
+    transparent 1px,
+    transparent 3px
+  );
+  z-index: 2;
+}
+.lcd-inner {
+  position: relative;
+  z-index: 3;
+}
+
+/* Mini LCD Top HUD */
+.lcd-hud {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--ink-muted);
+  padding-bottom: 8px;
+  border-bottom: 2px solid var(--screen-tint);
+  margin-bottom: 10px;
+}
+.hud-badges {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.px-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 10px;
+  font-weight: 800;
+  padding: 2px 6px;
+  border: 1.5px solid var(--accent);
+  background: var(--screen-panel);
+  color: var(--accent);
+  border-radius: 3px;
+  white-space: nowrap;
+}
+.px-badge.honest {
+  border-color: #7D5BA6;
+  color: #55357A;
+  background: #F4EEFA;
+}
+.px-badge.warn {
+  border-color: var(--warn-border);
+  color: var(--warn-ink);
+  background: var(--warn-bg);
+}
+.px-badge.danger {
+  border-color: var(--danger-border);
+  color: var(--danger-ink);
+  background: var(--danger-bg);
+}
+.px-badge.ok {
+  border-color: var(--ok-border);
+  color: var(--ok-ink);
+  background: var(--ok-bg);
+}
+
+/* 5 Chunky Controller Tab Keys */
+.tab-keys {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 6px;
+  margin-bottom: 12px;
+}
+.tab-key {
+  padding: 7px 4px;
+  font-size: 12px;
+  font-weight: 800;
+  text-align: center;
+  background: var(--screen-panel);
+  border: 2px solid var(--shell-border);
+  border-radius: 5px;
+  color: var(--ink);
+  box-shadow: 0 3px 0 var(--shell-border);
+  transition: transform 0.08s ease, box-shadow 0.08s ease, background 0.15s ease;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.tab-key:hover {
+  background: var(--screen-tint);
+}
+.tab-key.active {
+  background: var(--accent);
+  color: #FFFFFF;
+  transform: translateY(2px);
+  box-shadow: 0 1px 0 var(--shell-border);
+}
+.tab-key:active {
+  transform: translateY(3px);
+  box-shadow: 0 0 0 var(--shell-border);
+}
+
+/* View Panels */
+.view-panel { display: none; }
+.view-panel.active { display: block; animation: pxFade 0.16s ease; }
+@keyframes pxFade {
+  from { opacity: 0.4; transform: translateY(3px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+/* ===== Pixel Cards & Boxes ===== */
+.px-card {
+  background: var(--screen-panel);
+  border: 2px solid var(--shell-border);
+  border-radius: 6px;
+  padding: 12px;
+  box-shadow: var(--px-shadow-sm);
+}
+.px-card-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 800;
+  margin: 0 0 8px;
+  padding-bottom: 6px;
+  border-bottom: 2px dashed var(--screen-tint);
+  color: var(--ink);
+}
+
+/* ===== View 1: 状态页 (RPG Party Hero) ===== */
+.status-grid {
+  display: grid;
+  grid-template-columns: 1.2fr 1fr;
+  gap: 10px;
+}
+.hero-card {
+  grid-column: 1 / -1;
+  background: linear-gradient(135deg, var(--screen-panel) 0%, var(--screen-tint) 100%);
+  border: 2px solid var(--shell-border);
+  border-radius: 8px;
+  padding: 12px;
+  box-shadow: var(--px-shadow);
+}
+.hero-top {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+.mascot-frame {
+  width: 96px;
+  height: 96px;
+  flex-shrink: 0;
+  background: var(--screen-panel);
+  border: 3px solid var(--shell-border);
+  border-radius: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: inset 0 -4px 0 rgba(0,0,0,0.08), var(--px-shadow-sm);
+  position: relative;
+}
+.mascot-frame svg {
+  width: 80px;
+  height: 80px;
+  image-rendering: pixelated;
+  animation: bob 2.4s steps(2, end) infinite;
+}
+@keyframes bob {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-3px); }
+}
+
+.hero-stats {
+  flex: 1;
+  min-width: 0;
+}
+.hero-name-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+.hero-name {
+  font-size: 16px;
+  font-weight: 900;
+  color: var(--ink);
+}
+.lv-badge {
+  font-size: 11px;
+  font-weight: 900;
+  padding: 2px 7px;
+  background: var(--accent);
+  color: #fff;
+  border-radius: 4px;
+  border: 1.5px solid var(--ink);
+}
+.done-count {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--ink-muted);
+  background: var(--screen-panel);
+  padding: 2px 6px;
+  border: 1.5px solid var(--shell-border);
+  border-radius: 4px;
+}
+
+.stat-bar-row {
+  margin-bottom: 7px;
+}
+.stat-bar-label {
+  display: flex;
+  justify-content: space-between;
+  font-size: 11px;
+  font-weight: 800;
+  margin-bottom: 3px;
+}
+.bar-track {
+  height: 14px;
+  background: #E2E7E4;
+  border: 2px solid var(--shell-border);
+  border-radius: 3px;
+  overflow: hidden;
+  position: relative;
+}
+.bar-fill {
+  height: 100%;
+  transition: width 0.25s ease, background 0.25s ease;
+  background: repeating-linear-gradient(
+    90deg,
+    var(--accent) 0px,
+    var(--accent) 10px,
+    var(--accent-bright) 10px,
+    var(--accent-bright) 12px
+  );
+}
+.bar-fill.hp-warn {
+  background: repeating-linear-gradient(90deg, #D18412 0, #D18412 10px, #EAA42F 10px, #EAA42F 12px);
+}
+.bar-fill.hp-low {
+  background: repeating-linear-gradient(90deg, #B83A2D 0, #B83A2D 10px, #DA5345 10px, #DA5345 12px);
+}
+.bar-fill.exp {
+  background: repeating-linear-gradient(90deg, #2D75B6 0, #2D75B6 10px, #4C95D6 10px, #4C95D6 12px);
+}
+
+/* RPG Dialogue Box */
+.rpg-dialogue {
+  margin-top: 10px;
+  background: var(--screen-panel);
+  border: 2.5px solid var(--ink);
+  border-radius: 6px;
+  padding: 8px 10px;
+  font-size: 12.5px;
+  font-weight: 600;
+  position: relative;
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  box-shadow: 2px 2px 0 rgba(0,0,0,0.16);
+}
+.dialogue-speaker {
+  font-size: 10px;
+  font-weight: 900;
+  background: var(--ink);
+  color: #fff;
+  padding: 2px 6px;
+  border-radius: 3px;
+  white-space: nowrap;
+  flex-shrink: 0;
+  margin-top: 1px;
+}
+.dialogue-text {
+  flex: 1;
+  min-width: 0;
+  color: var(--ink);
+}
+.dialogue-cursor {
+  display: inline-block;
+  margin-left: 4px;
+  color: var(--accent);
+  animation: blink 1s steps(1, end) infinite;
+}
+@keyframes blink {
+  0%, 49% { opacity: 1; }
+  50%, 100% { opacity: 0; }
+}
+
+/* Renewal Radar Scroll */
+.sub-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.sub-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 6px 8px;
+  background: var(--screen-bg);
+  border: 1.5px solid var(--shell-border);
+  border-radius: 4px;
+  font-size: 12px;
+}
+.sub-item.urgent {
+  background: var(--warn-bg);
+  border-color: var(--warn-border);
+}
+.sub-info { min-width: 0; flex: 1; }
+.sub-name { font-weight: 800; }
+.sub-meta { font-size: 11px; color: var(--ink-muted); }
+
+/* NOW.md Note */
+.now-textarea {
+  width: 100%;
+  min-height: 82px;
+  resize: vertical;
+  border: 2px solid var(--shell-border);
+  border-radius: 4px;
+  padding: 8px;
+  font-size: 12px;
+  background: #FFFEF7;
+  color: var(--ink);
+  line-height: 1.5;
+}
+
+/* Donut Chart Layout */
+.chart-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.donut-wrap {
+  width: 116px;
+  height: 116px;
+  flex-shrink: 0;
+}
+.legend-list {
+  flex: 1;
+  min-width: 140px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 11px;
+}
+.legend-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.legend-left {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-weight: 700;
+}
+.legend-dot {
+  width: 9px;
+  height: 9px;
+  border: 1.5px solid var(--ink);
+  flex-shrink: 0;
+}
+
+/* ===== Lower Console Deck (Tactile Shortcuts + Quick NL Bar) ===== */
+.console-deck {
+  margin-top: 12px;
+  display: grid;
+  grid-template-columns: 1.35fr 1fr;
+  gap: 12px;
+  align-items: center;
+}
+.nl-command-box {
+  background: rgba(255,255,255,0.58);
+  border: 2px solid var(--shell-border);
+  border-radius: 10px;
+  padding: 8px;
+}
+.nl-row {
+  display: flex;
+  gap: 6px;
+  align-items: stretch;
+}
+.nl-input {
+  flex: 1;
+  min-width: 0;
+  border: 2px solid var(--shell-border);
+  border-radius: 5px;
+  padding: 7px 9px;
+  font-size: 12.5px;
+  background: var(--screen-panel);
+}
+.nl-submit {
+  padding: 7px 12px;
+  background: var(--accent);
+  color: #fff;
+  border: 2px solid var(--ink);
+  border-radius: 5px;
+  font-size: 12px;
+  font-weight: 900;
+  box-shadow: 0 3px 0 var(--ink);
+  white-space: nowrap;
+  transition: transform 0.08s ease, box-shadow 0.08s ease;
+}
+.nl-submit:active {
+  transform: translateY(3px);
+  box-shadow: 0 0 0 var(--ink);
+}
+.nl-hint {
+  font-size: 10.5px;
+  color: var(--ink-muted);
+  margin-top: 5px;
+}
+.nl-error {
+  margin-top: 6px;
+  font-size: 11px;
+  font-weight: 800;
+  color: var(--danger-ink);
+  background: var(--danger-bg);
+  border: 1.5px solid var(--danger-border);
+  padding: 4px 8px;
+  border-radius: 4px;
+}
+
+/* Editable Inline NL Confirmation Card */
+.nl-confirm-card {
+  margin-top: 8px;
+  background: var(--screen-panel);
+  border: 2px solid var(--accent);
+  border-radius: 6px;
+  padding: 9px;
+  box-shadow: var(--px-shadow-sm);
+}
+.nl-confirm-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1.2fr;
+  gap: 6px;
+  margin: 6px 0 8px;
+}
+.nl-confirm-grid label {
+  display: flex;
+  flex-direction: column;
+  font-size: 10px;
+  font-weight: 800;
+  color: var(--ink-muted);
+  gap: 2px;
+}
+.nl-confirm-grid input, .nl-confirm-grid select {
+  padding: 4px 6px;
+  font-size: 12px;
+  border: 1.5px solid var(--shell-border);
+  border-radius: 4px;
+  background: var(--screen-bg);
+}
+
+/* Physical Tactile Shortcut Buttons (A / B / Y) */
+.aby-deck {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.aby-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 12px;
+  border: 2.5px solid var(--ink);
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 900;
+  color: #fff;
+  box-shadow: 0 4px 0 var(--ink);
+  transition: transform 0.08s ease, box-shadow 0.08s ease;
+  white-space: nowrap;
+}
+.aby-btn .keycap {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: rgba(255,255,255,0.28);
+  border: 1.5px solid rgba(255,255,255,0.8);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+}
+.aby-btn.btn-a { background: var(--btn-a); }
+.aby-btn.btn-b { background: var(--btn-b); color: #2A1D00; }
+.aby-btn.btn-b .keycap { border-color: rgba(42,29,0,0.55); background: rgba(255,255,255,0.5); }
+.aby-btn.btn-y { background: var(--btn-y); }
+.aby-btn:active, .aby-btn.pressed {
+  transform: translateY(4px);
+  box-shadow: 0 0 0 var(--ink);
+}
+
+/* ===== Shared Buttons & Forms ===== */
+.px-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 5px 10px;
+  font-size: 11.5px;
+  font-weight: 800;
+  border: 2px solid var(--shell-border);
+  border-radius: 4px;
+  background: var(--screen-panel);
+  color: var(--ink);
+  box-shadow: 0 2px 0 var(--shell-border);
+  transition: transform 0.07s ease, box-shadow 0.07s ease;
+}
+.px-btn:hover { background: var(--screen-tint); }
+.px-btn:active { transform: translateY(2px); box-shadow: 0 0 0 var(--shell-border); }
+.px-btn.primary { background: var(--accent); color: #fff; border-color: var(--ink); box-shadow: 0 2px 0 var(--ink); }
+.px-btn.primary:hover { background: var(--accent-bright); }
+.px-btn.danger { background: var(--danger-bg); color: var(--danger-ink); border-color: var(--danger-border); box-shadow: 0 2px 0 var(--danger-border); }
+.px-btn.sm { padding: 3px 7px; font-size: 11px; }
+
+.px-input, .px-select {
+  border: 2px solid var(--shell-border);
+  border-radius: 4px;
+  padding: 5px 7px;
+  font-size: 12px;
+  background: var(--screen-panel);
+  color: var(--ink);
+  min-width: 0;
+}
+
+.form-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+/* ===== View 2: 道具与任务 ===== */
+.split-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+.item-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 310px;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+.ledger-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px;
+  background: var(--screen-bg);
+  border: 1.5px solid var(--shell-border);
+  border-radius: 4px;
+  font-size: 12px;
+}
+.ledger-left { min-width: 0; flex: 1; }
+.ledger-note { font-weight: 800; word-break: break-word; }
+.ledger-meta { font-size: 10.5px; color: var(--ink-muted); }
+.ledger-amt { font-weight: 900; color: var(--danger-ink); white-space: nowrap; }
+
+.filter-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-bottom: 8px;
+}
+.filter-pill {
+  padding: 2px 7px;
+  font-size: 11px;
+  font-weight: 800;
+  border: 1.5px solid var(--shell-border);
+  background: var(--screen-bg);
+  border-radius: 999px;
+}
+.filter-pill.active {
+  background: var(--accent);
+  color: #fff;
+  border-color: var(--ink);
+}
+
+.task-card {
+  background: var(--screen-bg);
+  border: 1.5px solid var(--shell-border);
+  border-radius: 5px;
+  padding: 7px 8px;
+}
+.task-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 6px;
+}
+.task-check-label {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  cursor: pointer;
+  flex: 1;
+  min-width: 0;
+  font-size: 12px;
+  font-weight: 800;
+}
+.task-check-label input[type="checkbox"] {
+  width: 15px;
+  height: 15px;
+  margin-top: 2px;
+  accent-color: var(--accent);
+  flex-shrink: 0;
+}
+.task-done {
+  text-decoration: line-through;
+  color: var(--ink-muted);
+}
+.substep-list {
+  margin: 6px 0 0 20px;
+  padding-left: 8px;
+  border-left: 2px dashed var(--shell-border);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.substep-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 11.5px;
+}
+.receipt-box {
+  background: var(--screen-bg);
+  border: 1.5px dashed var(--shell-border);
+  border-radius: 5px;
+  padding: 8px;
+  margin-bottom: 10px;
+}
+
+/* ===== View 3: 冒险日记 (Chat Bubbles) ===== */
+.chat-window {
+  background: var(--screen-bg);
+  border: 2px solid var(--shell-border);
+  border-radius: 6px;
+  padding: 10px;
+  height: 250px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.bubble-row {
+  display: flex;
+  gap: 6px;
+  align-items: flex-end;
+}
+.bubble-row.user {
+  justify-content: flex-end;
+}
+.bubble-row.bot {
+  justify-content: flex-start;
+}
+.bubble-avatar {
+  width: 26px;
+  height: 26px;
+  border-radius: 4px;
+  border: 1.5px solid var(--shell-border);
+  background: var(--screen-panel);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 13px;
+  flex-shrink: 0;
+}
+.bubble {
+  max-width: 78%;
+  padding: 7px 10px;
+  font-size: 12px;
+  line-height: 1.45;
+  border: 2px solid var(--shell-border);
+  border-radius: 8px;
+  word-break: break-word;
+}
+.bubble-row.bot .bubble {
+  background: var(--screen-panel);
+  border-bottom-left-radius: 2px;
+}
+.bubble-row.user .bubble {
+  background: var(--accent);
+  color: #fff;
+  border-color: var(--ink);
+  border-bottom-right-radius: 2px;
+}
+.bubble-time {
+  font-size: 9.5px;
+  opacity: 0.7;
+  margin-top: 2px;
+}
+.quick-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-bottom: 8px;
+}
+
+/* ===== View 4: 传令鸟 (Phone Preview & Anti-Disturb) ===== */
+.phone-mock {
+  background: #1E2422;
+  border: 3px solid var(--ink);
+  border-radius: 18px;
+  padding: 10px 8px 12px;
+  max-width: 340px;
+  margin: 0 auto;
+  box-shadow: var(--px-shadow);
+}
+.phone-notch {
+  width: 64px;
+  height: 6px;
+  border-radius: 99px;
+  background: #44504B;
+  margin: 0 auto 8px;
+}
+.phone-screen {
+  border-radius: 10px;
+  overflow: hidden;
+  background: #F4F6F7;
+  color: #1F2329;
+  font-size: 12px;
+}
+.phone-app-head {
+  padding: 8px 10px;
+  font-weight: 800;
+  font-size: 12px;
+  color: #fff;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+.phone-app-head.feishu { background: #3370FF; }
+.phone-app-head.qq { background: #12B7F5; }
+.phone-app-head.wechat { background: #07C160; }
+.phone-body {
+  padding: 10px;
+}
+.msg-preview-card {
+  background: #FFFFFF;
+  border: 1px solid #DDE1E6;
+  border-radius: 6px;
+  padding: 9px;
+  box-shadow: 0 1px 3px rgba(0,0,0,0.06);
+}
+.msg-preview-title {
+  font-weight: 800;
+  font-size: 12.5px;
+  margin-bottom: 4px;
+  color: #111827;
+}
+
+/* ===== View 5: 存档设置 ===== */
+.kv-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 8px;
+  margin-bottom: 10px;
+}
+.kv-box {
+  background: var(--screen-bg);
+  border: 1.5px solid var(--shell-border);
+  border-radius: 4px;
+  padding: 7px 9px;
+}
+.kv-k { font-size: 10px; font-weight: 800; color: var(--ink-muted); }
+.kv-v { font-size: 12.5px; font-weight: 900; word-break: break-all; margin-top: 2px; }
+.json-area {
+  width: 100%;
+  min-height: 92px;
+  border: 2px solid var(--shell-border);
+  border-radius: 4px;
+  padding: 6px 8px;
+  font-size: 11px;
+  background: #FAFDFB;
+}
+
+/* ===== Unified Confirmation Modal & Toast ===== */
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(20, 30, 26, 0.58);
+  display: none;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  z-index: 999;
+}
+.modal-backdrop.open { display: flex; }
+.modal-box {
+  width: 100%;
+  max-width: 390px;
+  background: var(--screen-panel);
+  border: 3px solid var(--ink);
+  border-radius: 8px;
+  box-shadow: 6px 6px 0 rgba(0,0,0,0.3);
+  overflow: hidden;
+}
+.modal-head {
+  background: var(--accent);
+  color: #fff;
+  padding: 9px 12px;
+  font-size: 13px;
+  font-weight: 900;
+  border-bottom: 2px solid var(--ink);
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+.modal-body {
+  padding: 12px;
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+.modal-actions {
+  padding: 0 12px 12px;
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.toast {
+  position: fixed;
+  bottom: 18px;
+  left: 50%;
+  transform: translateX(-50%) translateY(20px);
+  background: var(--ink);
+  color: #fff;
+  padding: 7px 14px;
+  border-radius: 6px;
+  border: 2px solid var(--screen-tint);
+  font-size: 12px;
+  font-weight: 800;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.18s ease, transform 0.18s ease;
+  z-index: 1000;
+  max-width: 92vw;
+  text-align: center;
+}
+.toast.show {
+  opacity: 1;
+  transform: translateX(-50%) translateY(0);
+}
+
+/* Decorative Console Speaker Grille */
+.console-footer {
+  margin-top: 12px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 10px;
+  font-weight: 800;
+  color: var(--ink-muted);
+  letter-spacing: 0.05em;
+}
+.speaker-slots {
+  display: flex;
+  gap: 5px;
+}
+.speaker-slots span {
+  display: inline-block;
+  width: 5px;
+  height: 14px;
+  background: rgba(0,0,0,0.22);
+  border-radius: 99px;
+  transform: rotate(-18deg);
+}
+
+/* ===== Mobile Responsive (down to 390px, zero horizontal overflow) ===== */
+@media (max-width: 760px) {
+  .console-wrap { padding: 8px 6px 20px; }
+  .handheld { padding: 10px 10px 14px; border-radius: 16px 16px 28px 16px; }
+  .status-grid, .split-grid, .console-deck {
+    grid-template-columns: 1fr;
+  }
+  .hero-top { gap: 10px; }
+  .mascot-frame { width: 76px; height: 76px; }
+  .mascot-frame svg { width: 64px; height: 64px; }
+  .tab-keys { gap: 4px; }
+  .tab-key { font-size: 11px; padding: 6px 2px; }
+  .aby-deck { justify-content: stretch; }
+  .aby-btn { flex: 1; justify-content: center; padding: 8px 6px; font-size: 11px; }
+  .nl-confirm-grid { grid-template-columns: 1fr; }
+}
+@media (max-width: 420px) {
+  .brand-title { font-size: 13.5px; }
+  .cartridge-controls { width: 100%; justify-content: space-between; }
+  .tab-key { font-size: 10.5px; }
+  .aby-btn { font-size: 10.5px; gap: 4px; }
+  .aby-btn .keycap { width: 18px; height: 18px; font-size: 10px; }
+}
+</style>
+</head>
+<body data-skin="cat">
+<div class="console-wrap">
+  <div class="handheld" id="handheld">
+    <!-- Top Compact Cartridge / Status Bar -->
+    <header class="cartridge-bar">
+      <div class="brand-cluster">
+        <span class="power-led" aria-hidden="true"></span>
+        <span class="brand-title">CAMPUSMATE RPG</span>
+        <span class="brand-sub">D版·掌机</span>
+      </div>
+
+      <div class="cartridge-controls">
+        <div class="slot-pill-wrap">
+          <span class="slot-pill-label">档位</span>
+          <select id="scenarioSelect" class="slot-select" aria-label="切换场景存档">
+            <option value="saver">平时省钱档</option>
+            <option value="boss">期末Boss周</option>
+            <option value="rich">月初爆金币档</option>
+          </select>
+        </div>
+
+        <div class="skin-group" role="group" aria-label="切换掌机壳与伙伴">
+          <button type="button" class="cart-btn active" data-skin-btn="cat">猫猫</button>
+          <button type="button" class="cart-btn" data-skin-btn="shiba">柴犬</button>
+          <button type="button" class="cart-btn" data-skin-btn="owl">猫头鹰</button>
+        </div>
+      </div>
+    </header>
+
+    <!-- Main Recessed LCD Screen -->
+    <main class="lcd-bezel">
+      <div class="lcd-screen">
+        <div class="lcd-inner">
+          <div class="lcd-hud">
+            <div class="hud-badges">
+              <span class="px-badge" id="hudSlotLabel">SLOT 1 · 平时省钱档</span>
+              <span class="px-badge ok" id="hudStorageBadge">本地存档</span>
+            </div>
+            <div class="hud-badges">
+              <span id="hudDirtyFlag" class="px-badge warn" style="display:none;">未重置改动</span>
+              <span id="hudClock">今日冒险</span>
+            </div>
+          </div>
+
+          <!-- 5 Chunky Controller Tab Keys -->
+          <nav class="tab-keys" role="tablist" aria-label="主功能导航">
+            <button type="button" class="tab-key active" role="tab" aria-selected="true" data-tab="status">状态页</button>
+            <button type="button" class="tab-key" role="tab" aria-selected="false" data-tab="quests">道具与任务</button>
+            <button type="button" class="tab-key" role="tab" aria-selected="false" data-tab="diary">冒险日记</button>
+            <button type="button" class="tab-key" role="tab" aria-selected="false" data-tab="messenger">传令鸟</button>
+            <button type="button" class="tab-key" role="tab" aria-selected="false" data-tab="save">存档设置</button>
+          </nav>
+
+          <!-- View 1: 状态页 -->
+          <section class="view-panel active" id="view-status">
+            <div class="status-grid">
+              <!-- RPG Party Hero Card -->
+              <div class="hero-card">
+                <div class="hero-top">
+                  <div class="mascot-frame" id="mascotFrame" aria-hidden="true"></div>
+                  <div class="hero-stats">
+                    <div class="hero-name-row">
+                      <span class="hero-name" id="mascotName">小团子猫</span>
+                      <span class="lv-badge" id="heroLvBadge">LV.1</span>
+                      <span class="done-count" id="heroDoneBadge">累计完成 0 项</span>
+                    </div>
+
+                    <div class="stat-bar-row">
+                      <div class="stat-bar-label">
+                        <span>HP · 本月剩余生活费</span>
+                        <span id="hpText">¥0 / ¥0</span>
+                      </div>
+                      <div class="bar-track">
+                        <div class="bar-fill" id="hpBar" style="width:100%;"></div>
+                      </div>
+                    </div>
+
+                    <div class="stat-bar-row" style="margin-bottom:0;">
+                      <div class="stat-bar-label">
+                        <span>EXP · 本周学习进度</span>
+                        <span id="expText">0h / 20h</span>
+                      </div>
+                      <div class="bar-track">
+                        <div class="bar-fill exp" id="expBar" style="width:0%;"></div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="rpg-dialogue">
+                  <span class="dialogue-speaker" id="dialogueSpeaker">小团子猫</span>
+                  <div class="dialogue-text">
+                    <span id="dialogueText">欢迎回来喵～今天也要稳住生活费和学习进度！</span><span class="dialogue-cursor">▼</span>
+                  </div>
+                </div>
+              </div>
+
+              <!-- 续费预警卷轴 (自动续费雷达) -->
+              <div class="px-card">
+                <div class="px-card-title">
+                  <span>📜 续费预警卷轴</span>
+                  <span class="px-badge warn" id="urgentSubCount">0 项 ≤3天</span>
+                </div>
+                <div class="sub-list" id="renewalList"></div>
+                <form id="addSubForm" style="margin-top:8px; display:flex; flex-wrap:wrap; gap:5px;">
+                  <input type="text" id="subNameInput" class="px-input" placeholder="订阅名(如视频会员)" style="flex:1.4; min-width:100px;">
+                  <input type="number" id="subCostInput" class="px-input" placeholder="¥" step="0.01" min="0.01" style="width:62px;">
+                  <input type="number" id="subDaysInput" class="px-input" placeholder="天后" min="0" max="365" style="width:58px;">
+                  <button type="submit" class="px-btn sm primary">+添加</button>
+                </form>
+              </div>
+
+              <!-- Spending Donut & Breakdown -->
+              <div class="px-card">
+                <div class="px-card-title">
+                  <span>🪙 本月支出分布</span>
+                  <span class="px-badge" id="totalSpentBadge">已花 ¥0</span>
+                </div>
+                <div class="chart-row">
+                  <div class="donut-wrap" id="spendingDonut"></div>
+                  <div class="legend-list" id="spendingLegend"></div>
+                </div>
+              </div>
+
+              <!-- 本周主线纸条 (NOW.md) -->
+              <div class="px-card" style="grid-column: 1 / -1;">
+                <div class="px-card-title">
+                  <span>📝 本周主线纸条（NOW.md）</span>
+                  <span class="px-badge ok" id="nowSavedHint">自动保存</span>
+                </div>
+                <textarea id="nowTextarea" class="now-textarea" placeholder="写下这周最想打通的 1~3 件主线任务..."></textarea>
+              </div>
+            </div>
+          </section>
+
+          <!-- View 2: 道具与任务 -->
+          <section class="view-panel" id="view-quests">
+            <div class="split-grid">
+              <!-- Left: 道具账本 + 模拟小票识别 -->
+              <div class="px-card">
+                <div class="px-card-title">
+                  <span>🎒 道具账本</span>
+                  <span class="px-badge honest">模拟识别</span>
+                </div>
+
+                <div class="receipt-box">
+                  <div style="font-size:11px; font-weight:800; margin-bottom:5px;">
+                    小票文本解析（纯本地模拟，不上传图片）
+                  </div>
+                  <div style="display:flex; flex-wrap:wrap; gap:4px; margin-bottom:6px;">
+                    <button type="button" class="px-btn sm" data-receipt-preset="canteen">填入食堂小票</button>
+                    <button type="button" class="px-btn sm" data-receipt-preset="mart">填入便利店小票</button>
+                    <button type="button" class="px-btn sm" data-receipt-preset="book">填入教材小票</button>
+                  </div>
+                  <div style="display:flex; gap:5px;">
+                    <input type="text" id="receiptInput" class="px-input" style="flex:1;" placeholder="例：黄焖鸡米饭 18.5 / 矿泉水 2">
+                    <button type="button" id="parseReceiptBtn" class="px-btn sm primary">模拟识别</button>
+                  </div>
+                  <div id="receiptPreview" style="margin-top:6px;"></div>
+                </div>
+
+                <form id="manualLedgerForm" class="form-grid">
+                  <input type="text" id="ledgerNote" class="px-input" placeholder="消费项目（如晚饭）">
+                  <input type="number" id="ledgerAmount" class="px-input" placeholder="金额 ¥" step="0.01">
+                  <select id="ledgerCat" class="px-select">
+                    <option value="餐饮">餐饮</option>
+                    <option value="饮品零食">饮品零食</option>
+                    <option value="学习书本">学习书本</option>
+                    <option value="交通社交">交通社交</option>
+                    <option value="订阅其他">订阅其他</option>
+                  </select>
+                  <button type="submit" class="px-btn primary">记一笔</button>
+                </form>
+                <div id="manualLedgerError" class="nl-error" style="display:none; margin-bottom:8px;"></div>
+
+                <div class="filter-pills" id="ledgerFilters"></div>
+                <div class="item-list" id="ledgerList"></div>
+              </div>
+
+              <!-- Right: 任务与 Boss 拆解 -->
+              <div class="px-card">
+                <div class="px-card-title">
+                  <span>⚔️ 任务与Boss拆解</span>
+                  <span class="px-badge honest">本地预设拆解</span>
+                </div>
+
+                <form id="addTaskForm" style="display:flex; flex-wrap:wrap; gap:5px; margin-bottom:8px;">
+                  <input type="text" id="taskTitleInput" class="px-input" placeholder="新任务（含“复习/实验/论文/考试”可拆解）" style="flex:1; min-width:140px;">
+                  <select id="taskXpInput" class="px-select" style="width:76px;">
+                    <option value="20">+20XP</option>
+                    <option value="35" selected>+35XP</option>
+                    <option value="60">+60XP</option>
+                  </select>
+                  <button type="submit" class="px-btn primary">发布</button>
+                </form>
+
+                <div style="font-size:10.5px; color:var(--ink-muted); margin-bottom:8px;">
+                  每个任务/子步骤仅首次勾选发放 XP（<code>xpGranted</code> 防刷），反复取消再勾不重复加分。
+                </div>
+
+                <div class="item-list" id="taskList"></div>
+              </div>
+            </div>
+          </section>
+
+          <!-- View 3: 冒险日记 -->
+          <section class="view-panel" id="view-diary">
+            <div class="px-card">
+              <div class="px-card-title">
+                <span>💬 刚才聊的（短期对话）</span>
+                <span class="px-badge honest">本地规则问答</span>
+              </div>
+
+              <div class="quick-chips">
+                <button type="button" class="px-btn sm" data-chat-q="这个月还剩多少钱？">还剩多少钱？</button>
+                <button type="button" class="px-btn sm" data-chat-q="哪项花得最多？">哪项花得最多？</button>
+                <button type="button" class="px-btn sm" data-chat-q="最近有要续费的吗？">最近续费？</button>
+                <button type="button" class="px-btn sm" data-chat-q="给我学习进度建议">学习进度建议</button>
+              </div>
+
+              <div class="chat-window" id="chatWindow"></div>
+
+              <form id="chatForm" style="display:flex; gap:6px;">
+                <input type="text" id="chatInput" class="px-input" style="flex:1;" placeholder="和管家聊聊预算、任务或今天的心情...">
+                <button type="submit" class="px-btn primary">发送</button>
+                <button type="button" id="clearChatBtn" class="px-btn sm">清屏</button>
+              </form>
+            </div>
+          </section>
+
+          <!-- View 4: 传令鸟 -->
+          <section class="view-panel" id="view-messenger">
+            <div class="split-grid">
+              <div class="px-card">
+                <div class="px-card-title">
+                  <span>🕊️ 传令鸟预览</span>
+                  <span class="px-badge honest">消息界面预览</span>
+                </div>
+                <div class="filter-pills" style="justify-content:center;">
+                  <button type="button" class="filter-pill active" data-channel="feishu">飞书</button>
+                  <button type="button" class="filter-pill" data-channel="qq">QQ</button>
+                  <button type="button" class="filter-pill" data-channel="wechat">微信</button>
+                </div>
+                <div class="phone-mock">
+                  <div class="phone-notch"></div>
+                  <div class="phone-screen" id="phonePreview"></div>
+                </div>
+                <div style="font-size:10.5px; color:var(--ink-muted); text-align:center; margin-top:8px;">
+                  仅本地渲染消息样式预览，不会发送任何外部网络通知。
+                </div>
+              </div>
+
+              <div class="px-card">
+                <div class="px-card-title">
+                  <span>🔕 防打扰规则检查</span>
+                  <span class="px-badge" id="dndStatusBadge">检测中</span>
+                </div>
+                <div class="form-grid">
+                  <label style="display:flex;flex-direction:column;font-size:11px;font-weight:800;gap:3px;">
+                    静默开始
+                    <input type="time" id="dndStart" class="px-input">
+                  </label>
+                  <label style="display:flex;flex-direction:column;font-size:11px;font-weight:800;gap:3px;">
+                    静默结束
+                    <input type="time" id="dndEnd" class="px-input">
+                  </label>
+                  <label style="display:flex;flex-direction:column;font-size:11px;font-weight:800;gap:3px;">
+                    测试时刻
+                    <input type="time" id="dndTestTime" class="px-input">
+                  </label>
+                </div>
+                <div id="dndResultBox" class="sub-item" style="margin-bottom:8px;"></div>
+
+                <div style="font-size:12px; font-weight:800; margin-bottom:6px;">提醒规则清单</div>
+                <form id="addRuleForm" style="display:flex; gap:5px; margin-bottom:8px;">
+                  <input type="text" id="ruleTextInput" class="px-input" style="flex:1;" placeholder="如：余额低于 300 时提醒">
+                  <button type="submit" class="px-btn sm primary">+规则</button>
+                </form>
+                <div class="sub-list" id="ruleList"></div>
+              </div>
+            </div>
+          </section>
+
+          <!-- View 5: 存档设置 -->
+          <section class="view-panel" id="view-save">
+            <div class="px-card">
+              <div class="px-card-title">
+                <span>💾 双轨存档与诊断</span>
+                <span class="px-badge">schemaVersion: 2</span>
+              </div>
+
+              <div class="kv-grid" id="storageSummaryGrid"></div>
+
+              <div style="display:flex; flex-wrap:wrap; gap:8px; margin-bottom:12px;">
+                <button type="button" id="exportJsonBtn" class="px-btn primary">导出 JSON 存档</button>
+                <button type="button" id="copyJsonBtn" class="px-btn">复制 JSON</button>
+                <button type="button" id="resetDemoBtn" class="px-btn danger">重置当前演示存档</button>
+              </div>
+
+              <div style="font-size:12px; font-weight:800; margin-bottom:4px;">JSON 存档导入 / 手动备份</div>
+              <textarea id="jsonIoArea" class="json-area" placeholder="点击“导出 JSON 存档”生成，或在此粘贴 JSON 后点击导入..."></textarea>
+              <div style="display:flex; flex-wrap:wrap; gap:8px; margin-top:6px;">
+                <button type="button" id="importJsonBtn" class="px-btn primary">校验并导入 JSON</button>
+                <span id="jsonIoMsg" style="font-size:11.5px; font-weight:700; color:var(--accent); align-self:center;"></span>
+              </div>
+            </div>
+          </section>
+        </div>
+      </div>
+    </main>
+
+    <!-- Lower Console Deck: Quick Natural Language Bar + Physical A/B/Y Buttons -->
+    <section class="console-deck" aria-label="快捷操作台">
+      <div class="nl-command-box">
+        <form id="nlCommandForm" class="nl-row">
+          <input type="text" id="nlCommandInput" class="nl-input" placeholder="自然语言指令：例「食堂晚饭 18」「奶茶 14」「学习 1.5h」">
+          <button type="submit" class="nl-submit">START ↵</button>
+        </form>
+        <div class="nl-hint">输入消费会弹出可编辑确认卡；A / B / Y 实体键立即记账/加时长。</div>
+        <div id="nlError" class="nl-error" style="display:none;"></div>
+        <div id="nlConfirmSlot"></div>
+      </div>
+
+      <div class="aby-deck">
+        <button type="button" class="aby-btn btn-a" id="quickBtnA" title="立即记录食堂消费 15 元">
+          <span class="keycap">A</span><span>食堂-15</span>
+        </button>
+        <button type="button" class="aby-btn btn-b" id="quickBtnB" title="立即记录奶茶消费 14 元">
+          <span class="keycap">B</span><span>奶茶-14</span>
+        </button>
+        <button type="button" class="aby-btn btn-y" id="quickBtnY" title="立即增加本周学习 1 小时">
+          <span class="keycap">Y</span><span>学习+1h</span>
+        </button>
+      </div>
+    </section>
+
+    <footer class="console-footer">
+      <span>PURE INLINE · ZERO CDN · SAFE STORAGE</span>
+      <div class="speaker-slots" aria-hidden="true">
+        <span></span><span></span><span></span><span></span><span></span>
+      </div>
+    </footer>
+  </div>
+</div>
+
+<!-- Unified Confirmation Modal: 管家的确认请求 -->
+<div class="modal-backdrop" id="confirmModal" role="dialog" aria-modal="true" aria-labelledby="confirmModalTitle">
+  <div class="modal-box">
+    <div class="modal-head">
+      <span id="confirmModalTitle">管家的确认请求</span>
+      <button type="button" id="confirmCloseX" class="px-btn sm" style="padding:1px 6px;">×</button>
+    </div>
+    <div class="modal-body" id="confirmModalBody">确定执行此操作吗？</div>
+    <div class="modal-actions">
+      <button type="button" class="px-btn" id="confirmCancelBtn">取消</button>
+      <button type="button" class="px-btn danger" id="confirmOkBtn">确认执行</button>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<script>
+(function () {
+  "use strict";
+
+  var STORAGE_KEY = "campusmate_v4_pixel_state";
+  var BACKUP_KEY = "campusmate_v4_pixel_corrupt_backup";
+  var SCHEMA_VERSION = 2;
+
+  /* ===== safeStorage with SecurityError In-Memory Fallback ===== */
+  function createSafeStorage(backend) {
+    var mem = Object.create(null);
+    var usingMemory = false;
+    var lastError = "";
+    function probe() {
+      try {
+        var store = backend || (typeof window !== "undefined" ? window.localStorage : null);
+        if (!store) { usingMemory = true; return null; }
+        var k = "__cm_probe__";
+        store.setItem(k, "1");
+        store.removeItem(k);
+        usingMemory = false;
+        return store;
+      } catch (err) {
+        usingMemory = true;
+        lastError = (err && err.name) ? err.name : "SecurityError";
+        return null;
+      }
+    }
+    var activeStore = probe();
+    return {
+      getItem: function (key) {
+        if (activeStore) {
+          try { return activeStore.getItem(key); } catch (err) {
+            usingMemory = true;
+            lastError = (err && err.name) ? err.name : "SecurityError";
+            activeStore = null;
+          }
+        }
+        return Object.prototype.hasOwnProperty.call(mem, key) ? mem[key] : null;
+      },
+      setItem: function (key, val) {
+        var str = String(val);
+        if (activeStore) {
+          try { activeStore.setItem(key, str); return; } catch (err) {
+            usingMemory = true;
+            lastError = (err && err.name) ? err.name : "SecurityError";
+            activeStore = null;
+          }
+        }
+        mem[key] = str;
+      },
+      removeItem: function (key) {
+        if (activeStore) {
+          try { activeStore.removeItem(key); return; } catch (err) {
+            usingMemory = true;
+            lastError = (err && err.name) ? err.name : "SecurityError";
+            activeStore = null;
+          }
+        }
+        delete mem[key];
+      },
+      status: function () {
+        return {
+          mode: usingMemory ? "memory" : "localStorage",
+          error: lastError
+        };
+      }
+    };
+  }
+
+  var safeStorage = createSafeStorage();
+
+  /* ===== Mascot Pixel SVG Sprites & Persona Tones ===== */
+  var MASCOTS = {
+    cat: {
+      name: "小团子猫",
+      shellLabel: "薄荷抹茶掌机",
+      tone: "cozy",
+      avatarEmoji: "🐱",
+      svg: '<svg viewBox="0 0 16 16" shape-rendering="crispEdges" xmlns="http://www.w3.org/2000/svg">' +
+        '<rect x="3" y="2" width="2" height="2" fill="#2E5E4B"/><rect x="11" y="2" width="2" height="2" fill="#2E5E4B"/>' +
+        '<rect x="3" y="3" width="1" height="1" fill="#F6B8B8"/><rect x="12" y="3" width="1" height="1" fill="#F6B8B8"/>' +
+        '<rect x="2" y="4" width="12" height="9" fill="#FFFFFF"/><rect x="2" y="4" width="1" height="9" fill="#2E5E4B"/>' +
+        '<rect x="13" y="4" width="1" height="9" fill="#2E5E4B"/><rect x="3" y="13" width="10" height="1" fill="#2E5E4B"/>' +
+        '<rect x="5" y="3" width="6" height="1" fill="#2E5E4B"/>' +
+        '<rect x="6" y="4" width="4" height="2" fill="#78B89C"/>' +
+        '<rect x="5" y="8" width="2" height="2" fill="#1B2B24"/><rect x="9" y="8" width="2" height="2" fill="#1B2B24"/>' +
+        '<rect x="5" y="8" width="1" height="1" fill="#FFFFFF"/><rect x="9" y="8" width="1" height="1" fill="#FFFFFF"/>' +
+        '<rect x="4" y="10" width="1" height="1" fill="#F7B2B2"/><rect x="11" y="10" width="1" height="1" fill="#F7B2B2"/>' +
+        '<rect x="7" y="10" width="2" height="1" fill="#E67E8A"/>' +
+        '<rect x="4" y="13" width="8" height="2" fill="#1D634C"/>' +
+        '<rect x="7" y="13" width="2" height="1" fill="#FFD166"/>' +
+      '</svg>'
+    },
+    shiba: {
+      name: "毒舌小柴犬",
+      shellLabel: "日落暖橘掌机",
+      tone: "sassy",
+      avatarEmoji: "🐕",
+      svg: '<svg viewBox="0 0 16 16" shape-rendering="crispEdges" xmlns="http://www.w3.org/2000/svg">' +
+        '<rect x="2" y="2" width="3" height="2" fill="#7A4929"/><rect x="11" y="2" width="3" height="2" fill="#7A4929"/>' +
+        '<rect x="3" y="3" width="1" height="1" fill="#FCE2CC"/><rect x="12" y="3" width="1" height="1" fill="#FCE2CC"/>' +
+        '<rect x="2" y="4" width="12" height="9" fill="#E48B41"/><rect x="2" y="4" width="1" height="9" fill="#7A4929"/>' +
+        '<rect x="13" y="4" width="1" height="9" fill="#7A4929"/><rect x="3" y="13" width="10" height="1" fill="#7A4929"/>' +
+        '<rect x="5" y="3" width="6" height="1" fill="#7A4929"/>' +
+        '<rect x="5" y="6" width="2" height="1" fill="#FFF3E6"/><rect x="9" y="6" width="2" height="1" fill="#FFF3E6"/>' +
+        '<rect x="4" y="9" width="8" height="4" fill="#FFF3E6"/>' +
+        '<rect x="5" y="8" width="2" height="1" fill="#2B1F19"/><rect x="9" y="8" width="2" height="1" fill="#2B1F19"/>' +
+        '<rect x="7" y="10" width="2" height="1" fill="#2B1F19"/>' +
+        '<rect x="6" y="11" width="4" height="1" fill="#C2511B"/>' +
+        '<rect x="4" y="13" width="8" height="2" fill="#C2511B"/>' +
+        '<rect x="7" y="13" width="2" height="1" fill="#FFFFFF"/>' +
+      '</svg>'
+    },
+    owl: {
+      name: "冷静猫头鹰",
+      shellLabel: "雾蓝透明掌机",
+      tone: "calm",
+      avatarEmoji: "🦉",
+      svg: '<svg viewBox="0 0 16 16" shape-rendering="crispEdges" xmlns="http://www.w3.org/2000/svg">' +
+        '<rect x="3" y="2" width="2" height="2" fill="#1D4F6E"/><rect x="11" y="2" width="2" height="2" fill="#1D4F6E"/>' +
+        '<rect x="2" y="4" width="12" height="10" fill="#4A7796"/><rect x="2" y="4" width="1" height="10" fill="#182530"/>' +
+        '<rect x="13" y="4" width="1" height="10" fill="#182530"/><rect x="5" y="3" width="6" height="1" fill="#182530"/>' +
+        '<rect x="3" y="14" width="10" height="1" fill="#182530"/>' +
+        '<rect x="4" y="6" width="3" height="3" fill="#FFFFFF"/><rect x="9" y="6" width="3" height="3" fill="#FFFFFF"/>' +
+        '<rect x="5" y="7" width="1" height="1" fill="#182530"/><rect x="10" y="7" width="1" height="1" fill="#182530"/>' +
+        '<rect x="7" y="8" width="2" height="2" fill="#F0B429"/>' +
+        '<rect x="5" y="11" width="6" height="3" fill="#D5E8F4"/>' +
+        '<rect x="6" y="12" width="1" height="1" fill="#4A7796"/><rect x="9" y="12" width="1" height="1" fill="#4A7796"/>' +
+        '<rect x="4" y="6" width="8" height="1" fill="#1D4F6E"/>' +
+      '</svg>'
+    }
+  };
+
+  var CAT_COLORS = {
+    "餐饮": "#2B8A6B",
+    "饮品零食": "#E0A422",
+    "学习书本": "#2F78A8",
+    "交通社交": "#8A63B8",
+    "订阅其他": "#D9534F"
+  };
+
+  var CATEGORIES = ["餐饮", "饮品零食", "学习书本", "交通社交", "订阅其他"];
+
+  var SCENARIO_LABELS = {
+    saver: "平时省钱档",
+    boss: "期末Boss周",
+    rich: "月初爆金币档"
+  };
+
+  /* ===== Deterministic Presets (Boss Subquests & Scenarios) ===== */
+  var RECEIPT_PRESETS = {
+    canteen: "黄焖鸡米饭 18.5 / 紫菜蛋花汤 3 / 豆奶 4",
+    mart: "饭团 6.5 / 冰美式 9.9 / 纸巾 5",
+    book: "计算机网络习题集 42 / 活页笔记本 16.5"
+  };
+
+  function getPresetSubsteps(title) {
+    if (/复习|考试|期末|高数|操作系统|网络|微机|英语/.test(title)) {
+      return [
+        "梳理本章核心考点与公式清单",
+        "完成 5 道历年真题/课后重点题",
+        "整理错题卡并口头复述 1 遍"
+      ];
+    }
+    if (/实验|代码|作业|课程设计|报告/.test(title)) {
+      return [
+        "搭好基础目录与环境并跑通示例",
+        "完成核心功能实现与边界测试",
+        "补充实验截图、结果说明并检查格式"
+      ];
+    }
+    if (/论文|阅读|文献|答辩|PPT/.test(title)) {
+      return [
+        "列出 3~5 条核心提纲与论据",
+        "收集并标注至少 2 篇参考资料",
+        "输出初稿并通读压缩冗余段落"
+      ];
+    }
+    return [
+      "明确完成标准（10分钟拆解）",
+      "专注推进 25 分钟番茄钟",
+      "复盘收尾并勾选完成"
+    ];
+  }
+
+  function makeUid(prefix) {
+    return prefix + "_" + Date.now().toString(36) + "_" + Math.random().toString(36).slice(2, 6);
+  }
+
+  function todayStr() {
+    var d = new Date();
+    var mm = String(d.getMonth() + 1).padStart(2, "0");
+    var dd = String(d.getDate()).padStart(2, "0");
+    return d.getFullYear() + "-" + mm + "-" + dd;
+  }
+
+  function nowTimeStr() {
+    var d = new Date();
+    return String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0");
+  }
+
+  function buildScenarioData(scenario) {
+    var t = todayStr();
+    if (scenario === "boss") {
+      return {
+        scenario: "boss",
+        monthlyBudget: 1600,
+        weeklyStudyGoal: 28,
+        studyHours: 16.5,
+        xp: 120,
+        completedCount: 3,
+        nowNote: "【期末Boss周】主攻操作系统 PV 同步题与计网 TCP 拥塞控制，晚间少点外卖多喝水，冲刺全科高分！",
+        ledger: [
+          { id: "l_b1", note: "图书馆咖啡续命", amount: 16, category: "饮品零食", date: t },
+          { id: "l_b2", note: "打印往年真题套卷", amount: 24.5, category: "学习书本", date: t },
+          { id: "l_b3", note: "夜宵馄饨加蛋", amount: 19, category: "餐饮", date: t },
+          { id: "l_b4", note: "食堂套餐两份", amount: 31, category: "餐饮", date: t },
+          { id: "l_b5", note: "云盘扩容月费", amount: 12, category: "订阅其他", date: t }
+        ],
+        tasks: [
+          {
+            id: "t_b1", title: "操作系统期末复习：进程同步", xp: 60, done: false, xpGranted: false,
+            substeps: [
+              { id: "s_b1", text: "梳理互斥与同步 PV 模板", done: true, xp: 10, xpGranted: true },
+              { id: "s_b2", text: "手写生产者-消费者完整代码", done: false, xp: 10, xpGranted: false }
+            ]
+          },
+          { id: "t_b2", title: "计算机网络实验报告终稿", xp: 35, done: true, xpGranted: true, substeps: [] },
+          { id: "t_b3", title: "微机原理中断向量表速记", xp: 35, done: false, xpGranted: false, substeps: [] }
+        ],
+        subscriptions: [
+          { id: "sub_b1", name: "AI 辅助工具月卡", cost: 39, daysLeft: 2 },
+          { id: "sub_b2", name: "音乐会员学生包", cost: 8, daysLeft: 14 },
+          { id: "sub_b3", name: "网盘备份空间", cost: 12, daysLeft: 3 }
+        ]
+      };
+    }
+    if (scenario === "rich") {
+      return {
+        scenario: "rich",
+        monthlyBudget: 2500,
+        weeklyStudyGoal: 18,
+        studyHours: 5.5,
+        xp: 65,
+        completedCount: 1,
+        nowNote: "【月初爆金币档】刚到生活费，先锁死储蓄底线！买两本刚需书，其余克制消费，别月初富翁月末吃土。",
+        ledger: [
+          { id: "l_r1", note: "舍友聚餐火锅AA", amount: 128, category: "交通社交", date: t },
+          { id: "l_r2", note: "算法图解新版教材", amount: 68, category: "学习书本", date: t },
+          { id: "l_r3", note: "果茶加小料", amount: 18, category: "饮品零食", date: t },
+          { id: "l_r4", note: "校园一卡通食堂", amount: 45, category: "餐饮", date: t }
+        ],
+        tasks: [
+          { id: "t_r1", title: "规划本月预算封顶线（餐饮/娱乐）", xp: 20, done: true, xpGranted: true, substeps: [] },
+          { id: "t_r2", title: "整理本周课堂笔记", xp: 35, done: false, xpGranted: false, substeps: [] }
+        ],
+        subscriptions: [
+          { id: "sub_r1", name: "视频平台学生会员", cost: 15, daysLeft: 1 },
+          { id: "sub_r2", name: "运动健身校园卡", cost: 49, daysLeft: 22 }
+        ]
+      };
+    }
+    // default: saver
+    return {
+      scenario: "saver",
+      monthlyBudget: 1800,
+      weeklyStudyGoal: 20,
+      studyHours: 11.5,
+      xp: 80,
+      completedCount: 2,
+      nowNote: "【平时省钱档】每日餐饮控制在 35 元内，这周稳步刷完 2 套阅读真题并完成课程小作业。",
+      ledger: [
+        { id: "l_s1", note: "一食堂快餐两荤一素", amount: 14, category: "餐饮", date: t },
+        { id: "l_s2", note: "瑞幸生椰拿铁券后", amount: 9.9, category: "饮品零食", date: t },
+        { id: "l_s3", note: "公交地铁返校充值", amount: 25, category: "交通社交", date: t },
+        { id: "l_s4", note: "二手专业参考书", amount: 32, category: "学习书本", date: t },
+        { id: "l_s5", note: "食堂早午饭合计", amount: 21, category: "餐饮", date: t },
+        { id: "l_s6", note: "云笔记会员学生版", amount: 12, category: "订阅其他", date: t }
+      ],
+      tasks: [
+        {
+          id: "t_s1", title: "操作系统第2章课后题", xp: 35, done: false, xpGranted: false,
+          substeps: [
+            { id: "s_s1", text: "回顾线程与进程区别笔记", done: true, xp: 10, xpGranted: true },
+            { id: "s_s2", text: "完成 3 道调度算法手算", done: false, xp: 10, xpGranted: false }
+          ]
+        },
+        { id: "t_s2", title: "英语六级阅读精练 2 篇", xp: 35, done: true, xpGranted: true, substeps: [] },
+        { id: "t_s3", title: "整理本周零花钱账单", xp: 20, done: false, xpGranted: false, substeps: [] }
+      ],
+      subscriptions: [
+        { id: "sub_s1", name: "视频平台学生会员", cost: 15, daysLeft: 2 },
+        { id: "sub_s2", name: "云笔记空间续费", cost: 12, daysLeft: 3 },
+        { id: "sub_s3", name: "校园洗衣包月", cost: 28, daysLeft: 18 }
+      ]
+    };
+  }
+
+  function createDefaultState(scenario) {
+    var base = buildScenarioData(scenario || "saver");
+    return {
+      schemaVersion: SCHEMA_VERSION,
+      skin: "cat",
+      activeTab: "status",
+      scenario: base.scenario,
+      dirty: false,
+      monthlyBudget: base.monthlyBudget,
+      weeklyStudyGoal: base.weeklyStudyGoal,
+      studyHours: base.studyHours,
+      xp: base.xp,
+      completedCount: base.completedCount,
+      nowNote: base.nowNote,
+      ledger: base.ledger,
+      tasks: base.tasks,
+      subscriptions: base.subscriptions,
+      ledgerFilter: "全部",
+      chatMessages: [
+        { id: "m_1", role: "bot", text: "滴！掌机已开机～今天想查生活费、拆解任务，还是先记一笔账？", time: nowTimeStr() }
+      ],
+      messenger: {
+        channel: "feishu",
+        dndStart: "23:00",
+        dndEnd: "07:30",
+        dndTestTime: "23:30",
+        rules: [
+          { id: "r_1", text: "每月生活费余额低于 ¥300 时高优提醒", enabled: true },
+          { id: "r_2", text: "自动续费 ≤3 天触发琥珀色预警", enabled: true },
+          { id: "r_3", text: "静默时段仅保留紧急账单通知", enabled: true }
+        ]
+      }
+    };
+  }
+
+  /* ===== normalizeState() for Schema Version 2 ===== */
+  function toFiniteNum(v, fallback) {
+    var n = Number(v);
+    return Number.isFinite(n) ? n : fallback;
+  }
+
+  function normalizeState(raw) {
+    var def = createDefaultState("saver");
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return def;
+
+    var skin = (raw.skin === "shiba" || raw.skin === "owl" || raw.skin === "cat") ? raw.skin : def.skin;
+    var tabs = ["status", "quests", "diary", "messenger", "save"];
+    var activeTab = tabs.indexOf(raw.activeTab) >= 0 ? raw.activeTab : "status";
+    var scenario = SCENARIO_LABELS[raw.scenario] ? raw.scenario : "saver";
+
+    var ledger = Array.isArray(raw.ledger) ? raw.ledger.map(function (it, idx) {
+      var amt = toFiniteNum(it && it.amount, 0);
+      if (amt <= 0) return null;
+      return {
+        id: (it && typeof it.id === "string" && it.id) ? it.id : ("l_norm_" + idx),
+        note: (it && typeof it.note === "string" && it.note.trim()) ? it.note.trim() : "未命名支出",
+        amount: Math.round(amt * 100) / 100,
+        category: (it && CATEGORIES.indexOf(it.category) >= 0) ? it.category : "订阅其他",
+        date: (it && typeof it.date === "string" && it.date) ? it.date : todayStr()
+      };
+    }).filter(Boolean) : def.ledger;
+
+    var tasks = Array.isArray(raw.tasks) ? raw.tasks.map(function (tk, idx) {
+      var done = Boolean(tk && tk.done);
+      var xpGranted = Boolean(tk && tk.xpGranted);
+      var substeps = Array.isArray(tk && tk.substeps) ? tk.substeps.map(function (st, sIdx) {
+        return {
+          id: (st && typeof st.id === "string" && st.id) ? st.id : ("s_norm_" + idx + "_" + sIdx),
+          text: (st && typeof st.text === "string" && st.text.trim()) ? st.text.trim() : "子步骤",
+          done: Boolean(st && st.done),
+          xp: Math.max(1, Math.round(toFiniteNum(st && st.xp, 10))),
+          xpGranted: Boolean(st && st.xpGranted)
+        };
+      }) : [];
+      return {
+        id: (tk && typeof tk.id === "string" && tk.id) ? tk.id : ("t_norm_" + idx),
+        title: (tk && typeof tk.title === "string" && tk.title.trim()) ? tk.title.trim() : "待办任务",
+        xp: Math.max(5, Math.round(toFiniteNum(tk && tk.xp, 35))),
+        done: done,
+        xpGranted: xpGranted,
+        substeps: substeps
+      };
+    }) : def.tasks;
+
+    var subscriptions = Array.isArray(raw.subscriptions) ? raw.subscriptions.map(function (sb, idx) {
+      var cost = toFiniteNum(sb && sb.cost, 0);
+      if (cost <= 0) return null;
+      return {
+        id: (sb && typeof sb.id === "string" && sb.id) ? sb.id : ("sub_norm_" + idx),
+        name: (sb && typeof sb.name === "string" && sb.name.trim()) ? sb.name.trim() : "订阅项",
+        cost: Math.round(cost * 100) / 100,
+        daysLeft: Math.max(0, Math.round(toFiniteNum(sb && sb.daysLeft, 7)))
+      };
+    }).filter(Boolean) : def.subscriptions;
+
+    var chatMessages = Array.isArray(raw.chatMessages) ? raw.chatMessages.slice(-40).map(function (m, idx) {
+      return {
+        id: (m && typeof m.id === "string" && m.id) ? m.id : ("m_norm_" + idx),
+        role: (m && m.role === "user") ? "user" : "bot",
+        text: (m && typeof m.text === "string") ? m.text : "",
+        time: (m && typeof m.time === "string") ? m.time : nowTimeStr()
+      };
+    }) : def.chatMessages;
+
+    var rawMsg = (raw.messenger && typeof raw.messenger === "object") ? raw.messenger : {};
+    var channel = (rawMsg.channel === "qq" || rawMsg.channel === "wechat" || rawMsg.channel === "feishu") ? rawMsg.channel : "feishu";
+    var rules = Array.isArray(rawMsg.rules) ? rawMsg.rules.map(function (r, idx) {
+      return {
+        id: (r && typeof r.id === "string" && r.id) ? r.id : ("r_norm_" + idx),
+        text: (r && typeof r.text === "string" && r.text.trim()) ? r.text.trim() : "自定义规则",
+        enabled: r && typeof r.enabled === "boolean" ? r.enabled : true
+      };
+    }) : def.messenger.rules;
+
+    return {
+      schemaVersion: SCHEMA_VERSION,
+      skin: skin,
+      activeTab: activeTab,
+      scenario: scenario,
+      dirty: Boolean(raw.dirty),
+      monthlyBudget: Math.max(100, toFiniteNum(raw.monthlyBudget, def.monthlyBudget)),
+      weeklyStudyGoal: Math.max(1, toFiniteNum(raw.weeklyStudyGoal, def.weeklyStudyGoal)),
+      studyHours: Math.max(0, toFiniteNum(raw.studyHours, def.studyHours)),
+      xp: Math.max(0, Math.round(toFiniteNum(raw.xp, def.xp))),
+      completedCount: Math.max(0, Math.round(toFiniteNum(raw.completedCount, def.completedCount))),
+      nowNote: typeof raw.nowNote === "string" ? raw.nowNote : def.nowNote,
+      ledger: ledger,
+      tasks: tasks,
+      subscriptions: subscriptions,
+      ledgerFilter: (typeof raw.ledgerFilter === "string" && (raw.ledgerFilter === "全部" || CATEGORIES.indexOf(raw.ledgerFilter) >= 0)) ? raw.ledgerFilter : "全部",
+      chatMessages: chatMessages,
+      messenger: {
+        channel: channel,
+        dndStart: (typeof rawMsg.dndStart === "string" && /^\d{2}:\d{2}$/.test(rawMsg.dndStart)) ? rawMsg.dndStart : "23:00",
+        dndEnd: (typeof rawMsg.dndEnd === "string" && /^\d{2}:\d{2}$/.test(rawMsg.dndEnd)) ? rawMsg.dndEnd : "07:30",
+        dndTestTime: (typeof rawMsg.dndTestTime === "string" && /^\d{2}:\d{2}$/.test(rawMsg.dndTestTime)) ? rawMsg.dndTestTime : "23:30",
+        rules: rules
+      }
+    };
+  }
+
+  /* ===== Load State with Corrupt JSON Backup ===== */
+  function loadState() {
+    var rawStr = safeStorage.getItem(STORAGE_KEY);
+    if (!rawStr) return createDefaultState("saver");
+    try {
+      var parsed = JSON.parse(rawStr);
+      return normalizeState(parsed);
+    } catch (err) {
+      safeStorage.setItem(BACKUP_KEY, rawStr);
+      return createDefaultState("saver");
+    }
+  }
+
+  function saveState() {
+    try {
+      safeStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    } catch (err) {
+      // handled inside safeStorage
+    }
+  }
+
+  var state = loadState();
+  var pendingConfirmAction = null;
+  var pendingNlDraft = null;
+  var pendingReceiptItems = [];
+
+  /* ===== Pure Logic Helpers ===== */
+  function validatePositiveAmount(raw) {
+    if (raw === null || raw === undefined) return null;
+    var s = String(raw).trim();
+    if (!s) return null;
+    var n = Number(s);
+    if (!Number.isFinite(n) || n <= 0) return null;
+    return Math.round(n * 100) / 100;
+  }
+
+  function inferCategory(text) {
+    if (/奶茶|咖啡|拿铁|果茶|零食|薯片|饮料|冰淇淋|蛋糕|面包/.test(text)) return "饮品零食";
+    if (/书|教材|打印|真题|笔|笔记本|试卷|文具|资料/.test(text)) return "学习书本";
+    if (/打车|地铁|公交|聚餐|火锅|电影|礼物|外卖配送|车票|社交/.test(text)) return "交通社交";
+    if (/会员|订阅|云盘|话费|流量|续费|月卡/.test(text)) return "订阅其他";
+    return "餐饮";
+  }
+
+  function parseNaturalInput(input) {
+    var text = String(input || "").trim();
+    if (!text) return { error: "请输入指令或金额，例如：食堂午饭 18 或 学习 1.5h" };
+
+    var studyMatch = text.match(/(?:学习|复习|自习|刷题)\s*([+-]?\d+(?:\.\d+)?)\s*(?:h|小时)?/i);
+    if (studyMatch) {
+      var hrs = validatePositiveAmount(studyMatch[1]);
+      if (hrs === null) return { error: "学习时长必须大于 0。" };
+      return { type: "study", hours: hrs, note: text };
+    }
+
+    var numMatches = text.match(/-?\d+(?:\.\d+)?/g);
+    if (!numMatches || numMatches.length === 0) {
+      return { error: "未检测到有效金额。请输入大于 0 的数字，例如：黄焖鸡 18.5" };
+    }
+    var rawAmt = numMatches[numMatches.length - 1];
+    var amt = validatePositiveAmount(rawAmt);
+    if (amt === null) {
+      return { error: "金额必须为大于 0 的有效数字，已拒绝入账。" };
+    }
+    var note = text.replace(rawAmt, "").replace(/[元￥¥块]/g, "").trim() || "快捷记账";
+    return {
+      type: "expense",
+      note: note,
+      amount: amt,
+      category: inferCategory(note),
+      date: todayStr()
+    };
+  }
+
+  function totalSpent(st) {
+    return st.ledger.reduce(function (acc, it) { return acc + Number(it.amount || 0); }, 0);
+  }
+
+  function computeCategoryTotals(st) {
+    var map = {};
+    CATEGORIES.forEach(function (c) { map[c] = 0; });
+    st.ledger.forEach(function (it) {
+      var k = CATEGORIES.indexOf(it.category) >= 0 ? it.category : "订阅其他";
+      map[k] += Number(it.amount || 0);
+    });
+    return map;
+  }
+
+  function countCompletedItems(st) {
+    var n = 0;
+    st.tasks.forEach(function (tk) {
+      if (tk.done) n += 1;
+      (tk.substeps || []).forEach(function (sb) {
+        if (sb.done) n += 1;
+      });
+    });
+    return n;
+  }
+
+  function toggleTaskDone(st, taskId) {
+    var tk = st.tasks.find(function (t) { return t.id === taskId; });
+    if (!tk) return null;
+    tk.done = !tk.done;
+    var granted = 0;
+    if (tk.done && !tk.xpGranted) {
+      tk.xpGranted = true;
+      st.xp += tk.xp;
+      granted = tk.xp;
+    }
+    st.completedCount = countCompletedItems(st);
+    st.dirty = true;
+    return { task: tk, granted: granted };
+  }
+
+  function toggleSubstepDone(st, taskId, subId) {
+    var tk = st.tasks.find(function (t) { return t.id === taskId; });
+    if (!tk) return null;
+    var sb = (tk.substeps || []).find(function (s) { return s.id === subId; });
+    if (!sb) return null;
+    sb.done = !sb.done;
+    var granted = 0;
+    if (sb.done && !sb.xpGranted) {
+      sb.xpGranted = true;
+      st.xp += sb.xp;
+      granted = sb.xp;
+    }
+    st.completedCount = countCompletedItems(st);
+    st.dirty = true;
+    return { substep: sb, granted: granted };
+  }
+
+  function getLevel(xp) {
+    return Math.floor(Math.max(0, xp) / 100) + 1;
+  }
+
+  function escapeHtml(str) {
+    return String(str || "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
+  }
+
+  function fmtMoney(n) {
+    var val = Number(n || 0);
+    return "¥" + (Math.round(val * 100) / 100).toFixed(val % 1 === 0 ? 0 : 2);
+  }
+
+  function getButlerLine(eventHint) {
+    var spent = totalSpent(state);
+    var remain = state.monthlyBudget - spent;
+    var pct = remain / state.monthlyBudget;
+    var urgent = state.subscriptions.filter(function (s) { return s.daysLeft <= 3; }).length;
+    var skin = state.skin;
+
+    if (eventHint) {
+      if (skin === "cat") return eventHint + " 喵～继续加油！";
+      if (skin === "shiba") return eventHint + " 行吧，算你没摸鱼。";
+      return eventHint + " 状态已同步。";
+    }
+    if (remain < 0) {
+      if (skin === "cat") return "警报喵！生活费超支 " + fmtMoney(-remain) + " 啦，快暂停非刚需支出！";
+      if (skin === "shiba") return "好家伙，超支 " + fmtMoney(-remain) + " 了，月底准备喝西北风吗？";
+      return "预算已透支 " + fmtMoney(-remain) + "，建议立即冻结弹性消费。";
+    }
+    if (pct < 0.25) {
+      if (skin === "cat") return "HP 有点低喵（剩 " + fmtMoney(remain) + "），最近优先吃食堂哦～";
+      if (skin === "shiba") return "HP 见底预警！剩 " + fmtMoney(remain) + "，奶茶就先别碰了吧。";
+      return "当前剩余生活费占比低于 25%（" + fmtMoney(remain) + "），建议收缩支出。";
+    }
+    if (urgent > 0) {
+      if (skin === "cat") return "还有 " + urgent + " 项续费 3 天内扣款喵，记得去卷轴里看看要不要关掉～";
+      if (skin === "shiba") return "盯紧了！有 " + urgent + " 个自动续费快偷袭你钱包了。";
+      return "检测到 " + urgent + " 项自动续费将于 3 天内触发，请核查去留。";
+    }
+    if (skin === "cat") return "生活费很稳喵（剩 " + fmtMoney(remain) + "），本周已学 " + state.studyHours + "h，摸摸头～";
+    if (skin === "shiba") return "剩余 " + fmtMoney(remain) + "，学习 " + state.studyHours + "h。勉强给你个及格评价。";
+    return "当前预算余量 " + fmtMoney(remain) + "，本周学习时长 " + state.studyHours + "h，节奏健康。";
+  }
+
+  function showToast(msg) {
+    var el = document.getElementById("toast");
+    el.textContent = msg;
+    el.classList.add("show");
+    clearTimeout(showToast._t);
+    showToast._t = setTimeout(function () {
+      el.classList.remove("show");
+    }, 2200);
+  }
+
+  /* ===== Unified Confirmation Modal: 管家的确认请求 ===== */
+  function openConfirmModal(message, onConfirm) {
+    pendingConfirmAction = onConfirm;
+    document.getElementById("confirmModalBody").textContent = message;
+    document.getElementById("confirmModal").classList.add("open");
+  }
+  function closeConfirmModal() {
+    pendingConfirmAction = null;
+    document.getElementById("confirmModal").classList.remove("open");
+  }
+
+  /* ===== Anti-Disturb Check ===== */
+  function parseMinutes(hhmm) {
+    var parts = String(hhmm || "00:00").split(":");
+    return (Number(parts[0]) || 0) * 60 + (Number(parts[1]) || 0);
+  }
+  function isInQuietWindow(startStr, endStr, testStr) {
+    var s = parseMinutes(startStr);
+    var e = parseMinutes(endStr);
+    var t = parseMinutes(testStr);
+    if (s === e) return false;
+    if (s < e) return t >= s && t < e;
+    return t >= s || t < e;
+  }
+
+  /* ===== Rendering Functions ===== */
+  function renderDonutChart() {
+    var map = computeCategoryTotals(state);
+    var total = totalSpent(state);
+    var donutEl = document.getElementById("spendingDonut");
+    var legendEl = document.getElementById("spendingLegend");
+
+    if (total <= 0) {
+      donutEl.innerHTML = '<svg viewBox="0 0 100 100"><circle cx="50" cy="50" r="36" fill="none" stroke="#DCE5E0" stroke-width="18"/><text x="50" y="54" text-anchor="middle" font-size="11" font-weight="800" fill="#4C6358">暂无支出</text></svg>';
+      legendEl.innerHTML = '<div style="color:var(--ink-muted);">还没有记账记录</div>';
+      return;
+    }
+
+    var r = 38;
+    var circ = 2 * Math.PI * r;
+    var offset = 0;
+    var arcs = [];
+    CATEGORIES.forEach(function (cat) {
+      var v = map[cat];
+      if (v <= 0) return;
+      var frac = v / total;
+      var dash = frac * circ;
+      arcs.push(
+        '<circle cx="50" cy="50" r="' + r + '" fill="none" stroke="' + CAT_COLORS[cat] + '" stroke-width="15" ' +
+        'stroke-dasharray="' + dash.toFixed(2) + ' ' + circ.toFixed(2) + '" ' +
+        'stroke-dashoffset="' + (-offset).toFixed(2) + '" transform="rotate(-90 50 50)"/>'
+      );
+      offset += dash;
+    });
+    donutEl.innerHTML =
+      '<svg viewBox="0 0 100 100" aria-label="本月支出分布环形图">' +
+      arcs.join("") +
+      '<text x="50" y="46" text-anchor="middle" font-size="8" font-weight="700" fill="#4C6358">总支出</text>' +
+      '<text x="50" y="58" text-anchor="middle" font-size="9.8" font-weight="900" fill="#1B2B24">' + escapeHtml(fmtMoney(total)) + '</text>' +
+      '</svg>';
+
+    legendEl.innerHTML = CATEGORIES.map(function (cat) {
+      var v = map[cat];
+      var pct = total > 0 ? Math.round((v / total) * 100) : 0;
+      return '<div class="legend-item">' +
+        '<span class="legend-left"><span class="legend-dot" style="background:' + CAT_COLORS[cat] + ';"></span>' + escapeHtml(cat) + '</span>' +
+        '<span><b>' + fmtMoney(v) + '</b> <span style="color:var(--ink-muted);">(' + pct + '%)</span></span>' +
+      '</div>';
+    }).join("");
+  }
+
+  function renderStatusView(dialogueHint) {
+    var mascot = MASCOTS[state.skin] || MASCOTS.cat;
+    document.getElementById("mascotFrame").innerHTML = mascot.svg;
+    document.getElementById("mascotName").textContent = mascot.name;
+    document.getElementById("dialogueSpeaker").textContent = mascot.name;
+    document.getElementById("dialogueText").textContent = getButlerLine(dialogueHint);
+
+    var lv = getLevel(state.xp);
+    var doneTotal = countCompletedItems(state);
+    state.completedCount = doneTotal;
+    document.getElementById("heroLvBadge").textContent = "LV." + lv + " · " + state.xp + "XP";
+    document.getElementById("heroDoneBadge").textContent = "累计完成 " + doneTotal + " 项";
+
+    var spent = totalSpent(state);
+    var remain = state.monthlyBudget - spent;
+    var hpPct = Math.max(0, Math.min(100, (remain / state.monthlyBudget) * 100));
+    var hpBar = document.getElementById("hpBar");
+    hpBar.style.width = hpPct.toFixed(1) + "%";
+    hpBar.classList.remove("hp-warn", "hp-low");
+    if (hpPct < 20) hpBar.classList.add("hp-low");
+    else if (hpPct < 45) hpBar.classList.add("hp-warn");
+    document.getElementById("hpText").textContent = fmtMoney(remain) + " / " + fmtMoney(state.monthlyBudget);
+
+    var expPct = Math.max(0, Math.min(100, (state.studyHours / state.weeklyStudyGoal) * 100));
+    document.getElementById("expBar").style.width = expPct.toFixed(1) + "%";
+    document.getElementById("expText").textContent = state.studyHours + "h / " + state.weeklyStudyGoal + "h";
+
+    document.getElementById("totalSpentBadge").textContent = "已花 " + fmtMoney(spent);
+    renderDonutChart();
+
+    var urgentCount = state.subscriptions.filter(function (s) { return s.daysLeft <= 3; }).length;
+    var urgentBadge = document.getElementById("urgentSubCount");
+    urgentBadge.textContent = urgentCount + " 项 ≤3天";
+    urgentBadge.className = "px-badge " + (urgentCount > 0 ? "warn" : "ok");
+
+    var renewalList = document.getElementById("renewalList");
+    if (state.subscriptions.length === 0) {
+      renewalList.innerHTML = '<div style="font-size:12px;color:var(--ink-muted);">暂无续费项目</div>';
+    } else {
+      renewalList.innerHTML = state.subscriptions.map(function (sb) {
+        var isUrgent = sb.daysLeft <= 3;
+        return '<div class="sub-item ' + (isUrgent ? 'urgent' : '') + '">' +
+          '<div class="sub-info">' +
+            '<div class="sub-name">' + escapeHtml(sb.name) + ' ' +
+              (isUrgent ? '<span class="px-badge warn" style="padding:0 4px;">⚠ 预警</span>' : '') +
+            '</div>' +
+            '<div class="sub-meta">' + fmtMoney(sb.cost) + ' · ' + sb.daysLeft + ' 天后扣款</div>' +
+          '</div>' +
+          '<button type="button" class="px-btn sm danger" data-del-sub="' + escapeHtml(sb.id) + '">删</button>' +
+        '</div>';
+      }).join("");
+    }
+
+    var nowEl = document.getElementById("nowTextarea");
+    if (document.activeElement !== nowEl) {
+      nowEl.value = state.nowNote;
+    }
+  }
+
+  function renderQuestsView() {
+    var filtersEl = document.getElementById("ledgerFilters");
+    var allCats = ["全部"].concat(CATEGORIES);
+    filtersEl.innerHTML = allCats.map(function (cat) {
+      return '<button type="button" class="filter-pill ' + (state.ledgerFilter === cat ? 'active' : '') + '" data-ledger-filter="' + escapeHtml(cat) + '">' + escapeHtml(cat) + '</button>';
+    }).join("");
+
+    var filtered = state.ledger.filter(function (it) {
+      return state.ledgerFilter === "全部" || it.category === state.ledgerFilter;
+    });
+
+    var ledgerEl = document.getElementById("ledgerList");
+    if (filtered.length === 0) {
+      ledgerEl.innerHTML = '<div style="font-size:12px;color:var(--ink-muted);">当前分类下暂无账单</div>';
+    } else {
+      ledgerEl.innerHTML = filtered.map(function (it) {
+        return '<div class="ledger-row">' +
+          '<div class="ledger-left">' +
+            '<div class="ledger-note">' + escapeHtml(it.note) + '</div>' +
+            '<div class="ledger-meta">' + escapeHtml(it.category) + ' · ' + escapeHtml(it.date) + '</div>' +
+          '</div>' +
+          '<div style="display:flex;align-items:center;gap:6px;">' +
+            '<span class="ledger-amt">-' + fmtMoney(it.amount) + '</span>' +
+            '<button type="button" class="px-btn sm danger" data-del-ledger="' + escapeHtml(it.id) + '">删</button>' +
+          '</div>' +
+        '</div>';
+      }).join("");
+    }
+
+    var receiptPreview = document.getElementById("receiptPreview");
+    if (pendingReceiptItems.length === 0) {
+      receiptPreview.innerHTML = "";
+    } else {
+      receiptPreview.innerHTML = '<div style="background:var(--screen-panel);border:1.5px solid var(--accent);border-radius:4px;padding:6px;">' +
+        '<div style="font-size:11px;font-weight:800;margin-bottom:4px;">识别结果预览（' + pendingReceiptItems.length + ' 项）</div>' +
+        pendingReceiptItems.map(function (it, idx) {
+          return '<div style="display:flex;justify-content:space-between;font-size:11.5px;padding:2px 0;">' +
+            '<span>' + escapeHtml(it.note) + ' <span class="px-badge" style="padding:0 4px;">' + escapeHtml(it.category) + '</span></span>' +
+            '<b>' + fmtMoney(it.amount) + '</b>' +
+          '</div>';
+        }).join("") +
+        '<div style="display:flex;gap:6px;margin-top:6px;">' +
+          '<button type="button" id="confirmReceiptBtn" class="px-btn sm primary">确认批量入账</button>' +
+          '<button type="button" id="cancelReceiptBtn" class="px-btn sm">取消</button>' +
+        '</div>' +
+      '</div>';
+    }
+
+    var taskList = document.getElementById("taskList");
+    if (state.tasks.length === 0) {
+      taskList.innerHTML = '<div style="font-size:12px;color:var(--ink-muted);">暂无待办任务</div>';
+    } else {
+      taskList.innerHTML = state.tasks.map(function (tk) {
+        var subsHtml = (tk.substeps && tk.substeps.length > 0) ? (
+          '<div class="substep-list">' +
+            tk.substeps.map(function (sb) {
+              return '<div class="substep-row">' +
+                '<label class="task-check-label" style="font-size:11.5px;font-weight:700;">' +
+                  '<input type="checkbox" data-toggle-sub="' + escapeHtml(tk.id) + '|' + escapeHtml(sb.id) + '" ' + (sb.done ? 'checked' : '') + '>' +
+                  '<span class="' + (sb.done ? 'task-done' : '') + '">' + escapeHtml(sb.text) + '</span>' +
+                '</label>' +
+                '<span class="px-badge ' + (sb.xpGranted ? 'ok' : '') + '" style="font-size:9.5px;">' +
+                  (sb.xpGranted ? '已领XP' : ('+' + sb.xp + 'XP')) +
+                '</span>' +
+              '</div>';
+            }).join("") +
+          '</div>'
+        ) : '';
+
+        return '<div class="task-card">' +
+          '<div class="task-head">' +
+            '<label class="task-check-label">' +
+              '<input type="checkbox" data-toggle-task="' + escapeHtml(tk.id) + '" ' + (tk.done ? 'checked' : '') + '>' +
+              '<span class="' + (tk.done ? 'task-done' : '') + '">' + escapeHtml(tk.title) + '</span>' +
+            '</label>' +
+            '<div style="display:flex;gap:4px;flex-shrink:0;">' +
+              '<span class="px-badge ' + (tk.xpGranted ? 'ok' : '') + '">' + (tk.xpGranted ? '已领XP' : ('+' + tk.xp + 'XP')) + '</span>' +
+              '<button type="button" class="px-btn sm" data-split-task="' + escapeHtml(tk.id) + '" title="按本地预设拆解子步骤">拆解</button>' +
+              '<button type="button" class="px-btn sm danger" data-del-task="' + escapeHtml(tk.id) + '">删</button>' +
+            '</div>' +
+          '</div>' +
+          subsHtml +
+        '</div>';
+      }).join("");
+    }
+  }
+
+  function renderDiaryView() {
+    var win = document.getElementById("chatWindow");
+    var mascot = MASCOTS[state.skin] || MASCOTS.cat;
+    win.innerHTML = state.chatMessages.map(function (m) {
+      var isUser = m.role === "user";
+      return '<div class="bubble-row ' + (isUser ? 'user' : 'bot') + '">' +
+        (!isUser ? '<div class="bubble-avatar">' + mascot.avatarEmoji + '</div>' : '') +
+        '<div class="bubble">' +
+          '<div>' + escapeHtml(m.text) + '</div>' +
+          '<div class="bubble-time">' + escapeHtml(m.time) + '</div>' +
+        '</div>' +
+        (isUser ? '<div class="bubble-avatar">🧑‍🎓</div>' : '') +
+      '</div>';
+    }).join("");
+    win.scrollTop = win.scrollHeight;
+  }
+
+  function renderMessengerView() {
+    var m = state.messenger;
+    document.querySelectorAll("[data-channel]").forEach(function (btn) {
+      btn.classList.toggle("active", btn.getAttribute("data-channel") === m.channel);
+    });
+
+    var spent = totalSpent(state);
+    var remain = state.monthlyBudget - spent;
+    var urgent = state.subscriptions.filter(function (s) { return s.daysLeft <= 3; });
+    var chName = m.channel === "feishu" ? "飞书 · 校园管家机器人" : (m.channel === "qq" ? "QQ · 校园管家小助手" : "微信 · 校园管家服务号");
+    var mascot = MASCOTS[state.skin] || MASCOTS.cat;
+
+    document.getElementById("phonePreview").innerHTML =
+      '<div class="phone-app-head ' + m.channel + '">' +
+        '<span>' + chName + '</span><span>' + nowTimeStr() + '</span>' +
+      '</div>' +
+      '<div class="phone-body">' +
+        '<div class="msg-preview-card">' +
+          '<div class="msg-preview-title">' + mascot.avatarEmoji + ' 校园管家 · 今日简报</div>' +
+          '<div style="line-height:1.6;">' +
+            '档位：<b>' + escapeHtml(SCENARIO_LABELS[state.scenario]) + '</b><br>' +
+            '本月剩余生活费：<b>' + fmtMoney(remain) + '</b><br>' +
+            '本周学习进度：<b>' + state.studyHours + 'h / ' + state.weeklyStudyGoal + 'h</b><br>' +
+            '累计完成：<b>' + countCompletedItems(state) + ' 项</b><br>' +
+            '续费预警：<b>' + (urgent.length > 0 ? (urgent.map(function (u) { return u.name; }).join("、") + "（≤3天）") : "暂无紧急续费") + '</b>' +
+          '</div>' +
+        '</div>' +
+      '</div>';
+
+    document.getElementById("dndStart").value = m.dndStart;
+    document.getElementById("dndEnd").value = m.dndEnd;
+    document.getElementById("dndTestTime").value = m.dndTestTime;
+
+    var quiet = isInQuietWindow(m.dndStart, m.dndEnd, m.dndTestTime);
+    var badge = document.getElementById("dndStatusBadge");
+    badge.textContent = quiet ? "静默拦截中" : "允许推送";
+    badge.className = "px-badge " + (quiet ? "warn" : "ok");
+    document.getElementById("dndResultBox").innerHTML = quiet
+      ? '<span>测试时刻 <b>' + escapeHtml(m.dndTestTime) + '</b> 处于静默时段（' + escapeHtml(m.dndStart) + ' - ' + escapeHtml(m.dndEnd) + '），普通消息已拦截。</span>'
+      : '<span>测试时刻 <b>' + escapeHtml(m.dndTestTime) + '</b> 不在静默时段内，可正常投递简报。</span>';
+
+    var ruleList = document.getElementById("ruleList");
+    if (m.rules.length === 0) {
+      ruleList.innerHTML = '<div style="font-size:12px;color:var(--ink-muted);">暂无自定义规则</div>';
+    } else {
+      ruleList.innerHTML = m.rules.map(function (r) {
+        return '<div class="sub-item">' +
+          '<label class="task-check-label" style="font-weight:700;font-size:11.5px;">' +
+            '<input type="checkbox" data-toggle-rule="' + escapeHtml(r.id) + '" ' + (r.enabled ? 'checked' : '') + '>' +
+            '<span class="' + (!r.enabled ? 'task-done' : '') + '">' + escapeHtml(r.text) + '</span>' +
+          '</label>' +
+          '<button type="button" class="px-btn sm danger" data-del-rule="' + escapeHtml(r.id) + '">删</button>' +
+        '</div>';
+      }).join("");
+    }
+  }
+
+  function renderSaveView() {
+    var st = safeStorage.status();
+    var rawJson = JSON.stringify(state);
+    var hasBackup = Boolean(safeStorage.getItem(BACKUP_KEY));
+    document.getElementById("storageSummaryGrid").innerHTML =
+      '<div class="kv-box"><div class="kv-k">存储模式</div><div class="kv-v">' +
+        (st.mode === "localStorage" ? "localStorage 持久" : ("内存回退 (" + escapeHtml(st.error || "SecurityError") + ")")) +
+      '</div></div>' +
+      '<div class="kv-box"><div class="kv-k">主存储 Key</div><div class="kv-v">' + STORAGE_KEY + '</div></div>' +
+      '<div class="kv-box"><div class="kv-k">损坏备份 Key</div><div class="kv-v">' + BACKUP_KEY + (hasBackup ? " (有记录)" : " (无)") + '</div></div>' +
+      '<div class="kv-box"><div class="kv-k">当前体积 / 版本</div><div class="kv-v">' + rawJson.length + ' chars · v' + SCHEMA_VERSION + '</div></div>';
+  }
+
+  function renderNlConfirmCard() {
+    var slot = document.getElementById("nlConfirmSlot");
+    if (!pendingNlDraft) { slot.innerHTML = ""; return; }
+    var d = pendingNlDraft;
+    slot.innerHTML =
+      '<div class="nl-confirm-card">' +
+        '<div style="font-size:11.5px;font-weight:900;color:var(--accent);">请确认这笔自然语言入账（可修改）</div>' +
+        '<div class="nl-confirm-grid">' +
+          '<label>项目名称<input type="text" id="nlEditNote" value="' + escapeHtml(d.note) + '"></label>' +
+          '<label>金额 (¥)<input type="number" id="nlEditAmount" step="0.01" value="' + escapeHtml(String(d.amount)) + '"></label>' +
+          '<label>分类<select id="nlEditCat">' +
+            CATEGORIES.map(function (c) {
+              return '<option value="' + c + '" ' + (c === d.category ? 'selected' : '') + '>' + c + '</option>';
+            }).join("") +
+          '</select></label>' +
+        '</div>' +
+        '<div style="display:flex;gap:6px;justify-content:flex-end;">' +
+          '<button type="button" class="px-btn sm" id="nlCancelBtn">取消</button>' +
+          '<button type="button" class="px-btn sm primary" id="nlApproveBtn">确认入账</button>' +
+        '</div>' +
+      '</div>';
+  }
+
+  function renderAll(dialogueHint) {
+    document.body.setAttribute("data-skin", state.skin);
+    document.querySelectorAll("[data-skin-btn]").forEach(function (btn) {
+      btn.classList.toggle("active", btn.getAttribute("data-skin-btn") === state.skin);
+    });
+    document.getElementById("scenarioSelect").value = state.scenario;
+    document.getElementById("hudSlotLabel").textContent = "SLOT · " + SCENARIO_LABELS[state.scenario];
+
+    var st = safeStorage.status();
+    var storageBadge = document.getElementById("hudStorageBadge");
+    storageBadge.textContent = st.mode === "localStorage" ? "本地存档" : "内存回退";
+    storageBadge.className = "px-badge " + (st.mode === "localStorage" ? "ok" : "warn");
+
+    document.getElementById("hudDirtyFlag").style.display = state.dirty ? "inline-flex" : "none";
+    document.getElementById("hudClock").textContent = todayStr();
+
+    document.querySelectorAll(".tab-key").forEach(function (tab) {
+      var active = tab.getAttribute("data-tab") === state.activeTab;
+      tab.classList.toggle("active", active);
+      tab.setAttribute("aria-selected", active ? "true" : "false");
+    });
+    document.querySelectorAll(".view-panel").forEach(function (p) {
+      p.classList.toggle("active", p.id === "view-" + state.activeTab);
+    });
+
+    renderStatusView(dialogueHint);
+    renderQuestsView();
+    renderDiaryView();
+    renderMessengerView();
+    renderSaveView();
+    renderNlConfirmCard();
+    saveState();
+  }
+
+  /* ===== Local Rule-Based Chat Reply ===== */
+  function generateLocalChatReply(q) {
+    var text = String(q || "").trim();
+    var spent = totalSpent(state);
+    var remain = state.monthlyBudget - spent;
+    var map = computeCategoryTotals(state);
+    var topCat = "暂无";
+    var topVal = -1;
+    CATEGORIES.forEach(function (c) {
+      if (map[c] > topVal) { topVal = map[c]; topCat = c; }
+    });
+    var urgent = state.subscriptions.filter(function (s) { return s.daysLeft <= 3; });
+    var prefix = state.skin === "cat" ? "喵～" : (state.skin === "shiba" ? "听好了：" : "数据汇报：");
+
+    if (/剩|余额|预算|多少钱/.test(text)) {
+      return prefix + "本月预算 " + fmtMoney(state.monthlyBudget) + "，已花 " + fmtMoney(spent) + "，还剩 " + fmtMoney(remain) + "。";
+    }
+    if (/最多|大头|分类|花在哪/.test(text)) {
+      return prefix + "目前花最多的是「" + topCat + "」，共 " + fmtMoney(Math.max(0, topVal)) + "。";
+    }
+    if (/续费|订阅|扣款/.test(text)) {
+      if (urgent.length === 0) return prefix + "未来 3 天内没有紧迫续费，钱包暂时安全！";
+      return prefix + "3 天内即将扣款：" + urgent.map(function (u) { return u.name + "(" + fmtMoney(u.cost) + "," + u.daysLeft + "天后)"; }).join("、") + "。";
+    }
+    if (/学习|进度|任务|复习/.test(text)) {
+      var gap = Math.max(0, Math.round((state.weeklyStudyGoal - state.studyHours) * 10) / 10);
+      return prefix + "本周已学 " + state.studyHours + "h / " + state.weeklyStudyGoal + "h，还差 " + gap + "h。已累计完成 " + countCompletedItems(state) + " 项！";
+    }
+    return prefix + "收到你的心情/记录啦！目前余额 " + fmtMoney(remain) + "、学习 " + state.studyHours + "h，有需要随时按下方 A/B/Y 键。";
+  }
+
+  /* ===== Event Wiring ===== */
+  // Skin buttons
+  document.querySelectorAll("[data-skin-btn]").forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      state.skin = btn.getAttribute("data-skin-btn");
+      renderAll("已换上「" + MASCOTS[state.skin].shellLabel + "」！我是" + MASCOTS[state.skin].name + "。");
+      showToast("已切换至 " + MASCOTS[state.skin].name);
+    });
+  });
+
+  // Scenario switcher with dirty confirmation modal
+  document.getElementById("scenarioSelect").addEventListener("change", function (e) {
+    var nextScenario = e.target.value;
+    if (nextScenario === state.scenario) return;
+    if (state.dirty) {
+      e.target.value = state.scenario;
+      openConfirmModal(
+        "当前存档有未重置的个人修改。确认切换到「" + SCENARIO_LABELS[nextScenario] + "」并覆盖演示数据吗？",
+        function () {
+          var fresh = createDefaultState(nextScenario);
+          fresh.skin = state.skin;
+          fresh.activeTab = state.activeTab;
+          state = fresh;
+          renderAll("已读取「" + SCENARIO_LABELS[nextScenario] + "」存档。");
+          showToast("已切换至 " + SCENARIO_LABELS[nextScenario]);
+        }
+      );
+    } else {
+      var fresh = createDefaultState(nextScenario);
+      fresh.skin = state.skin;
+      fresh.activeTab = state.activeTab;
+      state = fresh;
+      renderAll("已读取「" + SCENARIO_LABELS[nextScenario] + "」存档。");
+      showToast("已切换至 " + SCENARIO_LABELS[nextScenario]);
+    }
+  });
+
+  // 5 Controller Tab Keys
+  document.querySelectorAll(".tab-key").forEach(function (tab) {
+    tab.addEventListener("click", function () {
+      state.activeTab = tab.getAttribute("data-tab");
+      renderAll();
+    });
+  });
+
+  // Tactile A / B / Y Physical Buttons (log immediately)
+  document.getElementById("quickBtnA").addEventListener("click", function () {
+    state.ledger.unshift({ id: makeUid("l"), note: "食堂快餐", amount: 15, category: "餐饮", date: todayStr() });
+    state.dirty = true;
+    renderAll("A键触发：食堂消费 -¥15 已记账！");
+    showToast("食堂 -¥15 已入账");
+  });
+  document.getElementById("quickBtnB").addEventListener("click", function () {
+    state.ledger.unshift({ id: makeUid("l"), note: "奶茶加料", amount: 14, category: "饮品零食", date: todayStr() });
+    state.dirty = true;
+    renderAll("B键触发：奶茶 -¥14 已入账！");
+    showToast("奶茶 -¥14 已入账");
+  });
+  document.getElementById("quickBtnY").addEventListener("click", function () {
+    state.studyHours = Math.round((state.studyHours + 1) * 10) / 10;
+    state.xp += 15;
+    state.dirty = true;
+    renderAll("Y键触发：本周学习 +1h，额外 +15XP！");
+    showToast("学习 +1h（+15XP）");
+  });
+
+  // Natural Language Command Bar (with editable confirmation card)
+  document.getElementById("nlCommandForm").addEventListener("submit", function (e) {
+    e.preventDefault();
+    var errEl = document.getElementById("nlError");
+    var val = document.getElementById("nlCommandInput").value;
+    var parsed = parseNaturalInput(val);
+    if (parsed.error) {
+      errEl.textContent = parsed.error;
+      errEl.style.display = "block";
+      return;
+    }
+    errEl.style.display = "none";
+    if (parsed.type === "study") {
+      state.studyHours = Math.round((state.studyHours + parsed.hours) * 10) / 10;
+      state.dirty = true;
+      document.getElementById("nlCommandInput").value = "";
+      renderAll("已记录学习 +" + parsed.hours + "h！");
+      showToast("学习 +" + parsed.hours + "h");
+      return;
+    }
+    pendingNlDraft = parsed;
+    renderNlConfirmCard();
+  });
+
+  document.getElementById("nlConfirmSlot").addEventListener("click", function (e) {
+    if (e.target.id === "nlCancelBtn") {
+      pendingNlDraft = null;
+      document.getElementById("nlError").style.display = "none";
+      renderNlConfirmCard();
+    } else if (e.target.id === "nlApproveBtn") {
+      var noteVal = document.getElementById("nlEditNote").value.trim() || "快捷记账";
+      var amtVal = validatePositiveAmount(document.getElementById("nlEditAmount").value);
+      var catVal = document.getElementById("nlEditCat").value;
+      var errEl = document.getElementById("nlError");
+      if (amtVal === null) {
+        errEl.textContent = "确认失败：金额必须为大于 0 的数字。";
+        errEl.style.display = "block";
+        return;
+      }
+      errEl.style.display = "none";
+      state.ledger.unshift({ id: makeUid("l"), note: noteVal, amount: amtVal, category: catVal, date: todayStr() });
+      state.dirty = true;
+      pendingNlDraft = null;
+      document.getElementById("nlCommandInput").value = "";
+      renderAll("已确认入账：" + noteVal + " -" + fmtMoney(amtVal));
+      showToast("已入账 " + noteVal + " " + fmtMoney(amtVal));
+    }
+  });
+
+  // NOW.md autosave
+  document.getElementById("nowTextarea").addEventListener("input", function (e) {
+    state.nowNote = e.target.value;
+    state.dirty = true;
+    saveState();
+    document.getElementById("nowSavedHint").textContent = "已保存 " + nowTimeStr();
+    document.getElementById("hudDirtyFlag").style.display = "inline-flex";
+  });
+
+  // Add subscription
+  document.getElementById("addSubForm").addEventListener("submit", function (e) {
+    e.preventDefault();
+    var name = document.getElementById("subNameInput").value.trim();
+    var cost = validatePositiveAmount(document.getElementById("subCostInput").value);
+    var daysRaw = document.getElementById("subDaysInput").value.trim();
+    var days = daysRaw === "" ? 7 : Math.max(0, Math.round(Number(daysRaw)));
+    if (!name || cost === null || !Number.isFinite(days)) {
+      showToast("请填写订阅名与大于 0 的金额");
+      return;
+    }
+    state.subscriptions.push({ id: makeUid("sub"), name: name, cost: cost, daysLeft: days });
+    state.dirty = true;
+    e.target.reset();
+    renderAll("已加入续费卷轴：" + name + "（" + days + " 天后）。");
+  });
+
+  // Receipt simulation
+  document.querySelectorAll("[data-receipt-preset]").forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      var key = btn.getAttribute("data-receipt-preset");
+      document.getElementById("receiptInput").value = RECEIPT_PRESETS[key] || "";
+    });
+  });
+  document.getElementById("parseReceiptBtn").addEventListener("click", function () {
+    var raw = document.getElementById("receiptInput").value.trim();
+    if (!raw) { showToast("请先输入或选择一条小票文本"); return; }
+    var parts = raw.split(/[\/／,，;；\n]+/);
+    var out = [];
+    parts.forEach(function (p) {
+      var res = parseNaturalInput(p);
+      if (res && res.type === "expense") out.push(res);
+    });
+    if (out.length === 0) {
+      showToast("未解析出大于 0 的消费条目");
+      return;
+    }
+    pendingReceiptItems = out;
+    renderQuestsView();
+  });
+
+  // Manual Ledger Form
+  document.getElementById("manualLedgerForm").addEventListener("submit", function (e) {
+    e.preventDefault();
+    var errEl = document.getElementById("manualLedgerError");
+    var note = document.getElementById("ledgerNote").value.trim() || "手动记账";
+    var amt = validatePositiveAmount(document.getElementById("ledgerAmount").value);
+    var cat = document.getElementById("ledgerCat").value;
+    if (amt === null) {
+      errEl.textContent = "金额无效：请输入大于 0 的数字。";
+      errEl.style.display = "block";
+      return;
+    }
+    errEl.style.display = "none";
+    state.ledger.unshift({ id: makeUid("l"), note: note, amount: amt, category: cat, date: todayStr() });
+    state.dirty = true;
+    e.target.reset();
+    renderAll("手动入账：" + note + " -" + fmtMoney(amt));
+    showToast("已记一笔 " + fmtMoney(amt));
+  });
+
+  // Add Task Form
+  document.getElementById("addTaskForm").addEventListener("submit", function (e) {
+    e.preventDefault();
+    var title = document.getElementById("taskTitleInput").value.trim();
+    var xp = Number(document.getElementById("taskXpInput").value) || 35;
+    if (!title) { showToast("请输入任务标题"); return; }
+    state.tasks.unshift({ id: makeUid("t"), title: title, xp: xp, done: false, xpGranted: false, substeps: [] });
+    state.dirty = true;
+    document.getElementById("taskTitleInput").value = "";
+    renderAll("新任务已发布：" + title + "！");
+  });
+
+  // Delegated clicks inside LCD screen (deletes, filters, receipt confirm, task split, rules, messenger)
+  document.querySelector(".lcd-screen").addEventListener("click", function (e) {
+    var t = e.target;
+    if (t.id === "confirmReceiptBtn") {
+      pendingReceiptItems.forEach(function (it) {
+        state.ledger.unshift({ id: makeUid("l"), note: it.note, amount: it.amount, category: it.category, date: todayStr() });
+      });
+      var count = pendingReceiptItems.length;
+      pendingReceiptItems = [];
+      state.dirty = true;
+      renderAll("模拟识别入账 " + count + " 笔道具支出！");
+      showToast("已入账 " + count + " 笔");
+      return;
+    }
+    if (t.id === "cancelReceiptBtn") {
+      pendingReceiptItems = [];
+      renderQuestsView();
+      return;
+    }
+
+    var filterCat = t.getAttribute("data-ledger-filter");
+    if (filterCat) {
+      state.ledgerFilter = filterCat;
+      renderQuestsView();
+      saveState();
+      return;
+    }
+
+    var delSubId = t.getAttribute("data-del-sub");
+    if (delSubId) {
+      var sb = state.subscriptions.find(function (s) { return s.id === delSubId; });
+      openConfirmModal("确认从续费卷轴中删除「" + (sb ? sb.name : "") + "」吗？", function () {
+        state.subscriptions = state.subscriptions.filter(function (s) { return s.id !== delSubId; });
+        state.dirty = true;
+        renderAll("已移除续费提醒项。");
+      });
+      return;
+    }
+
+    var delLedgerId = t.getAttribute("data-del-ledger");
+    if (delLedgerId) {
+      var li = state.ledger.find(function (x) { return x.id === delLedgerId; });
+      openConfirmModal("确认删除账单「" + (li ? li.note + " " + fmtMoney(li.amount) : "") + "」吗？", function () {
+        state.ledger = state.ledger.filter(function (x) { return x.id !== delLedgerId; });
+        state.dirty = true;
+        renderAll("账单已删除，HP 已重新计算。");
+      });
+      return;
+    }
+
+    var delTaskId = t.getAttribute("data-del-task");
+    if (delTaskId) {
+      var tk = state.tasks.find(function (x) { return x.id === delTaskId; });
+      openConfirmModal("确认删除任务「" + (tk ? tk.title : "") + "」吗？", function () {
+        state.tasks = state.tasks.filter(function (x) { return x.id !== delTaskId; });
+        state.dirty = true;
+        renderAll("任务已移除。");
+      });
+      return;
+    }
+
+    var splitTaskId = t.getAttribute("data-split-task");
+    if (splitTaskId) {
+      var target = state.tasks.find(function (x) { return x.id === splitTaskId; });
+      if (!target) return;
+      if (target.substeps && target.substeps.length > 0) {
+        showToast("该任务已有拆解子步骤");
+        return;
+      }
+      var steps = getPresetSubsteps(target.title);
+      target.substeps = steps.map(function (txt) {
+        return { id: makeUid("s"), text: txt, done: false, xp: 10, xpGranted: false };
+      });
+      state.dirty = true;
+      renderAll("已按本地预设为「" + target.title + "」拆解 " + steps.length + " 步！");
+      return;
+    }
+
+    var delRuleId = t.getAttribute("data-del-rule");
+    if (delRuleId) {
+      var rl = state.messenger.rules.find(function (x) { return x.id === delRuleId; });
+      openConfirmModal("确认删除防打扰规则「" + (rl ? rl.text : "") + "」吗？", function () {
+        state.messenger.rules = state.messenger.rules.filter(function (x) { return x.id !== delRuleId; });
+        state.dirty = true;
+        renderAll("已删除一条提醒规则。");
+      });
+      return;
+    }
+
+    var ch = t.getAttribute("data-channel");
+    if (ch) {
+      state.messenger.channel = ch;
+      renderMessengerView();
+      saveState();
+      return;
+    }
+
+    var chatQ = t.getAttribute("data-chat-q");
+    if (chatQ) {
+      pushChat(chatQ);
+    }
+  });
+
+  // Delegated checkboxes (xpGranted protected!)
+  document.querySelector(".lcd-screen").addEventListener("change", function (e) {
+    var t = e.target;
+    var taskId = t.getAttribute("data-toggle-task");
+    if (taskId) {
+      var res = toggleTaskDone(state, taskId);
+      if (res) {
+        var hint = res.task.done
+          ? (res.granted > 0 ? ("完成任务 +" + res.granted + "XP！") : "已重新勾选（此前已领XP，不重复发放）。")
+          : "已取消勾选（已领XP不会重复刷取）。";
+        renderAll(hint);
+      }
+      return;
+    }
+    var subKey = t.getAttribute("data-toggle-sub");
+    if (subKey) {
+      var parts = subKey.split("|");
+      var sres = toggleSubstepDone(state, parts[0], parts[1]);
+      if (sres) {
+        var shint = sres.substep.done
+          ? (sres.granted > 0 ? ("子步骤通关 +" + sres.granted + "XP！") : "已重新勾选（XP不重复发放）。")
+          : "已取消勾选子步骤。";
+        renderAll(shint);
+      }
+      return;
+    }
+    var ruleId = t.getAttribute("data-toggle-rule");
+    if (ruleId) {
+      var rl = state.messenger.rules.find(function (x) { return x.id === ruleId; });
+      if (rl) {
+        rl.enabled = !rl.enabled;
+        state.dirty = true;
+        renderMessengerView();
+        saveState();
+      }
+      return;
+    }
+    if (t.id === "dndStart" || t.id === "dndEnd" || t.id === "dndTestTime") {
+      state.messenger[t.id] = t.value;
+      state.dirty = true;
+      renderMessengerView();
+      saveState();
+    }
+  });
+
+  // Diary chat
+  function pushChat(text) {
+    var trimmed = String(text || "").trim();
+    if (!trimmed) return;
+    state.chatMessages.push({ id: makeUid("m"), role: "user", text: trimmed, time: nowTimeStr() });
+    var reply = generateLocalChatReply(trimmed);
+    state.chatMessages.push({ id: makeUid("m"), role: "bot", text: reply, time: nowTimeStr() });
+    state.dirty = true;
+    renderAll();
+  }
+  document.getElementById("chatForm").addEventListener("submit", function (e) {
+    e.preventDefault();
+    var inp = document.getElementById("chatInput");
+    pushChat(inp.value);
+    inp.value = "";
+  });
+  document.getElementById("clearChatBtn").addEventListener("click", function () {
+    state.chatMessages = [
+      { id: makeUid("m"), role: "bot", text: "短期对话已清屏，随时可以继续问我！", time: nowTimeStr() }
+    ];
+    renderDiaryView();
+    saveState();
+  });
+
+  // Add Anti-Disturb Rule
+  document.getElementById("addRuleForm").addEventListener("submit", function (e) {
+    e.preventDefault();
+    var txt = document.getElementById("ruleTextInput").value.trim();
+    if (!txt) { showToast("请输入规则内容"); return; }
+    state.messenger.rules.push({ id: makeUid("r"), text: txt, enabled: true });
+    state.dirty = true;
+    document.getElementById("ruleTextInput").value = "";
+    renderMessengerView();
+    saveState();
+    showToast("已新增提醒规则");
+  });
+
+  // Save / Export / Import / Reset
+  document.getElementById("exportJsonBtn").addEventListener("click", function () {
+    var jsonStr = JSON.stringify(state, null, 2);
+    document.getElementById("jsonIoArea").value = jsonStr;
+    document.getElementById("jsonIoMsg").textContent = "已生成 JSON（可复制或下载）";
+    try {
+      var blob = new Blob([jsonStr], { type: "application/json;charset=utf-8" });
+      var url = URL.createObjectURL(blob);
+      var a = document.createElement("a");
+      a.href = url;
+      a.download = "campusmate_v4_pixel_backup.json";
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      // safe fallback
+    }
+    showToast("JSON 存档已导出");
+  });
+
+  document.getElementById("copyJsonBtn").addEventListener("click", function () {
+    var area = document.getElementById("jsonIoArea");
+    area.value = JSON.stringify(state, null, 2);
+    area.select();
+    try {
+      document.execCommand("copy");
+      document.getElementById("jsonIoMsg").textContent = "已复制到剪贴板";
+      showToast("已复制 JSON");
+    } catch (err) {
+      document.getElementById("jsonIoMsg").textContent = "请手动全选复制上方文本";
+    }
+  });
+
+  document.getElementById("importJsonBtn").addEventListener("click", function () {
+    var raw = document.getElementById("jsonIoArea").value.trim();
+    var msgEl = document.getElementById("jsonIoMsg");
+    if (!raw) { msgEl.textContent = "请先粘贴 JSON 内容"; return; }
+    try {
+      var parsed = JSON.parse(raw);
+      state = normalizeState(parsed);
+      renderAll("JSON 存档导入并校验完成！");
+      msgEl.textContent = "导入成功（已通过 normalizeState 校验）";
+      showToast("存档导入成功");
+    } catch (err) {
+      safeStorage.setItem(BACKUP_KEY, raw);
+      msgEl.textContent = "JSON 格式有误，已备份至 " + BACKUP_KEY;
+      showToast("JSON 解析失败，已保留原存档");
+    }
+  });
+
+  document.getElementById("resetDemoBtn").addEventListener("click", function () {
+    openConfirmModal(
+      "确定要重置当前「" + SCENARIO_LABELS[state.scenario] + "」演示存档吗？所有本地新增记录将被恢复为初始状态。",
+      function () {
+        var keepSkin = state.skin;
+        var keepSc = state.scenario;
+        state = createDefaultState(keepSc);
+        state.skin = keepSkin;
+        renderAll("演示存档已重置到初始状态！");
+        showToast("已重置演示存档");
+      }
+    );
+  });
+
+  // Modal events
+  document.getElementById("confirmOkBtn").addEventListener("click", function () {
+    var fn = pendingConfirmAction;
+    closeConfirmModal();
+    if (typeof fn === "function") fn();
+  });
+  document.getElementById("confirmCancelBtn").addEventListener("click", closeConfirmModal);
+  document.getElementById("confirmCloseX").addEventListener("click", closeConfirmModal);
+  document.getElementById("confirmModal").addEventListener("click", function (e) {
+    if (e.target.id === "confirmModal") closeConfirmModal();
+  });
+
+  // Initial render
+  renderAll();
+
+  // Expose minimal pure test hook safely for verification without breaking app
+  window.__CAMPUSMATE_TEST__ = {
+    createSafeStorage: createSafeStorage,
+    validatePositiveAmount: validatePositiveAmount,
+    parseNaturalInput: parseNaturalInput,
+    toggleTaskDone: toggleTaskDone,
+    toggleSubstepDone: toggleSubstepDone,
+    normalizeState: normalizeState,
+    createDefaultState: createDefaultState
+  };
+})();
+</script>
+</body>
+</html>
