@@ -28,3 +28,6 @@ Thumbs.db
 .idea/
 .vscode/
 *.swp
+
+# TRAE generated share packages
+.trae-html-share-packages/

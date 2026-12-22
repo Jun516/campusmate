@@ -1,0 +1,564 @@
+(function () {
+  "use strict";
+
+  var CM = (window.CM = window.CM || {});
+  var seed = CM.seed;
+
+  var CHART_HEX = ["#E2725B", "#E3A93E", "#4C8FC4", "#8A6BB1", "#2E8B6E"];
+
+  var MASCOTS = {
+    cat: { name: "小团子猫", fur: "#63B08D", furDark: "#2C6B51", light: "#EBF8F0", cheek: "#F0A6A0", outline: "#20342A" },
+    shiba: { name: "柴柴丸", fur: "#E39A5C", furDark: "#B96F34", light: "#FFF1E1", cheek: "#F0BC9A", outline: "#3A2618" },
+    owl: { name: "夜枭", fur: "#6E9FBE", furDark: "#3F6C8A", light: "#EDF6FB", cheek: "#E8B03C", outline: "#1F3140" }
+  };
+
+  function esc(value) {
+    return String(value)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
+  }
+
+  function money(cents) {
+    var n = Number(cents);
+    if (!Number.isFinite(n)) return "¥—";
+    var negative = n < 0;
+    var text = (Math.abs(Math.round(n)) / 100).toLocaleString("zh-CN", {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2
+    });
+    return (negative ? "-¥" : "¥") + text;
+  }
+
+  function hours(value) {
+    var n = Number(value);
+    if (!Number.isFinite(n)) return "0";
+    return (Math.round(n * 10) / 10).toString();
+  }
+
+  function clampPct(value) {
+    if (!Number.isFinite(value)) return 0;
+    return Math.max(0, Math.min(100, value));
+  }
+
+  function pctText(value) {
+    if (!Number.isFinite(value)) return "0%";
+    return (Math.round(value * 10) / 10).toString() + "%";
+  }
+
+  function shortDate(iso) {
+    if (typeof iso !== "string" || iso.length < 10) return "--";
+    return iso.slice(5, 10);
+  }
+
+  function formatStamp(value) {
+    var d = value ? new Date(value) : new Date();
+    if (Number.isNaN(d.getTime())) return "未知";
+    function p(n) { return String(n).padStart(2, "0"); }
+    return d.getFullYear() + "-" + p(d.getMonth() + 1) + "-" + p(d.getDate()) + " " + p(d.getHours()) + ":" + p(d.getMinutes());
+  }
+
+  function dayDiff(iso) {
+    if (typeof iso !== "string") return 0;
+    var target = new Date(iso + "T12:00:00");
+    if (Number.isNaN(target.getTime())) return 0;
+    var today = new Date();
+    today.setHours(12, 0, 0, 0);
+    return Math.round((target.getTime() - today.getTime()) / 86400000);
+  }
+
+  function dueText(days) {
+    if (days < 0) return "已到期 " + Math.abs(days) + " 天";
+    if (days === 0) return "今天扣费";
+    return days + " 天后扣款";
+  }
+
+  function derive(state) {
+    var ledger = state.finance.ledger;
+    var spent = ledger.reduce(function (sum, item) { return sum + item.amountCents; }, 0);
+    var budget = state.finance.monthlyBudgetCents;
+    var remaining = budget - spent;
+    var hpPct = budget > 0 ? clampPct((remaining / budget) * 100) : 0;
+    var hpClass = hpPct < 20 ? "hp-low" : hpPct < 40 ? "hp-warn" : "";
+
+    var doneTasks = state.tasks.filter(function (t) { return t.done; }).length;
+    var doneSubsteps = state.tasks.reduce(function (sum, t) {
+      return sum + t.substeps.filter(function (s) { return s.done; }).length;
+    }, 0);
+
+    var xp = state.pet.xp;
+    var level = 1 + Math.floor(xp / 100);
+    var goal = state.study.weeklyGoalHours;
+    var expPct = goal > 0 ? clampPct((state.study.studyHours / goal) * 100) : 0;
+
+    var subs = state.subscriptions
+      .map(function (sub) {
+        return {
+          id: sub.id,
+          name: sub.name,
+          costCents: sub.costCents,
+          nextChargeDate: sub.nextChargeDate,
+          daysLeft: dayDiff(sub.nextChargeDate)
+        };
+      })
+      .sort(function (a, b) { return a.daysLeft - b.daysLeft; });
+
+    var urgent = subs.filter(function (sub) { return sub.daysLeft <= 3; }).length;
+
+    var categories = seed.CATEGORIES.map(function (name, index) {
+      var cents = ledger.reduce(function (sum, item) {
+        return item.category === name ? sum + item.amountCents : sum;
+      }, 0);
+      return {
+        name: name,
+        color: CHART_HEX[index],
+        cents: cents,
+        pct: spent > 0 ? (cents / spent) * 100 : 0
+      };
+    });
+
+    return {
+      spent: spent,
+      budget: budget,
+      remaining: remaining,
+      hpPct: hpPct,
+      hpClass: hpClass,
+      completed: doneTasks + doneSubsteps,
+      level: level,
+      xp: xp,
+      weeklyGoal: goal,
+      studyHours: state.study.studyHours,
+      expPct: expPct,
+      subscriptions: subs,
+      urgentCount: urgent,
+      categories: categories
+    };
+  }
+
+  function mascotSvg(skin) {
+    var p = MASCOTS[skin] || MASCOTS.cat;
+    var rects = [];
+
+    function add(x, y, w, h, fill) {
+      rects.push('<rect x="' + x + '" y="' + y + '" width="' + w + '" height="' + h + '" fill="' + fill + '"/>');
+    }
+
+    if (skin === "owl") {
+      add(3, 2, 4, 4, p.outline);
+      add(17, 2, 4, 4, p.outline);
+      add(4, 4, 16, 15, p.outline);
+      add(5, 5, 14, 13, p.fur);
+      add(2, 12, 3, 6, p.furDark);
+      add(19, 12, 3, 6, p.furDark);
+      add(6, 8, 5, 5, p.light);
+      add(13, 8, 5, 5, p.light);
+      add(7, 9, 2, 2, p.outline);
+      add(14, 9, 2, 2, p.outline);
+      add(7, 9, 1, 1, "#FFFFFF");
+      add(14, 9, 1, 1, "#FFFFFF");
+      add(11, 13, 2, 2, p.cheek);
+      add(11, 15, 2, 1, "#B57C18");
+      add(8, 18, 3, 2, p.cheek);
+      add(13, 18, 3, 2, p.cheek);
+    } else if (skin === "shiba") {
+      add(3, 1, 2, 3, p.outline);
+      add(2, 4, 3, 3, p.outline);
+      add(2, 7, 5, 2, p.outline);
+      add(19, 1, 2, 3, p.outline);
+      add(19, 4, 3, 3, p.outline);
+      add(17, 7, 5, 2, p.outline);
+      add(4, 2, 1, 3, p.fur);
+      add(3, 5, 1, 2, p.fur);
+      add(19, 2, 1, 3, p.fur);
+      add(20, 5, 1, 2, p.fur);
+      add(3, 7, 18, 13, p.outline);
+      add(4, 8, 16, 11, p.fur);
+      add(6, 14, 12, 5, p.light);
+      add(8, 10, 2, 3, p.outline);
+      add(14, 10, 2, 3, p.outline);
+      add(8, 10, 1, 1, "#FFFFFF");
+      add(14, 10, 1, 1, "#FFFFFF");
+      add(11, 14, 3, 2, p.outline);
+      add(12, 16, 1, 2, p.outline);
+      add(4, 14, 2, 2, p.cheek);
+      add(18, 14, 2, 2, p.cheek);
+      add(7, 9, 2, 1, p.light);
+      add(15, 9, 2, 1, p.light);
+    } else {
+      add(3, 1, 5, 5, p.outline);
+      add(16, 1, 5, 5, p.outline);
+      add(4, 2, 3, 4, p.fur);
+      add(17, 2, 3, 4, p.fur);
+      add(3, 6, 18, 14, p.outline);
+      add(4, 7, 16, 12, p.fur);
+      add(4, 13, 3, 5, p.furDark);
+      add(17, 13, 3, 5, p.furDark);
+      add(8, 15, 8, 4, p.light);
+      add(8, 10, 3, 4, p.outline);
+      add(13, 10, 3, 4, p.outline);
+      add(9, 11, 1, 1, "#FFFFFF");
+      add(14, 11, 1, 1, "#FFFFFF");
+      add(11, 14, 2, 2, p.cheek);
+      add(11, 16, 2, 1, p.outline);
+      add(0, 14, 3, 1, p.furDark);
+      add(21, 14, 3, 1, p.furDark);
+      add(0, 16, 3, 1, p.furDark);
+      add(21, 16, 3, 1, p.furDark);
+    }
+
+    return '<svg viewBox="0 0 24 24" role="img" aria-label="' + esc(p.name) + '" shape-rendering="crispEdges" focusable="false">' +
+      rects.join("") +
+      "</svg>";
+  }
+
+  function donutSvg(categories) {
+    var offset = 0;
+    var segments = categories.filter(function (cat) { return cat.cents > 0; }).map(function (cat) {
+      var seg = '<circle cx="21" cy="21" r="15.9155" fill="none" stroke="' + cat.color +
+        '" stroke-width="8" pathLength="100" stroke-dasharray="' + cat.pct.toFixed(3) + " " + (100 - cat.pct).toFixed(3) +
+        '" stroke-dashoffset="' + (-offset).toFixed(3) + '" transform="rotate(-90 21 21)"></circle>';
+      offset += cat.pct;
+      return seg;
+    }).join("");
+
+    return '<svg viewBox="0 0 42 42" role="img" aria-label="本月支出分类占比">' +
+      '<circle cx="21" cy="21" r="15.9155" fill="none" style="stroke: var(--screen-tint)" stroke-width="8"></circle>' +
+      segments +
+      "</svg>";
+  }
+
+  function badge(text, tone) {
+    return '<span class="px-badge' + (tone ? " " + tone : "") + '">' + esc(text) + "</span>";
+  }
+
+  function cardHead(title, badgeHtml) {
+    return '<div class="card-head"><h2 class="card-title">' + esc(title) + "</h2>" + (badgeHtml || "") + "</div>";
+  }
+
+  function renderStatus(state, d) {
+    var pet = MASCOTS[state.settings.skin] || MASCOTS.cat;
+
+    var renewalRows = d.subscriptions.map(function (sub) {
+      var urgent = sub.daysLeft <= 3;
+      return '<li class="sub-row' + (urgent ? " is-urgent" : "") + '">' +
+        '<span class="sub-main">' +
+          '<span class="sub-name">' + esc(sub.name) + "</span>" +
+          '<span class="sub-meta">' + esc(money(sub.costCents)) + " · " + esc(dueText(sub.daysLeft)) + " · " + esc(shortDate(sub.nextChargeDate)) + "</span>" +
+        "</span>" +
+        badge(urgent ? "≤3天" : "已排期", urgent ? "warn" : "muted") +
+      "</li>";
+    }).join("");
+
+    var legendRows = d.categories.map(function (cat) {
+      return '<li class="legend-item">' +
+        '<span class="legend-left"><span class="dot" style="background:' + cat.color + '"></span>' +
+        '<span class="legend-name">' + esc(cat.name) + "</span></span>" +
+        '<span class="legend-right"><span class="legend-amount">' + esc(money(cat.cents)) + "</span>" +
+        '<span class="legend-pct">' + (d.spent > 0 ? pctText(cat.pct) : "—") + "</span></span>" +
+      "</li>";
+    }).join("");
+
+    var urgentBadge = badge(d.urgentCount + " 项 ≤3天", d.urgentCount > 0 ? "warn" : "ok");
+
+    return '<div class="status-grid">' +
+      '<article class="hero-card">' +
+        '<div class="hero-top">' +
+          '<div class="mascot-frame">' + mascotSvg(state.settings.skin) + "</div>" +
+          '<div class="hero-stats">' +
+            '<div class="hero-head">' +
+              '<h2 class="hero-name">' + esc(pet.name) + "</h2>" +
+              '<span class="lv-badge">LV.' + d.level + " · " + d.xp + "XP</span>" +
+              '<span class="done-badge">累计完成 ' + d.completed + " 项</span>" +
+            "</div>" +
+            '<div class="bar-row">' +
+              '<div class="bar-label"><span>HP · 本月剩余生活费</span>' +
+              '<span class="bar-value">' + esc(money(d.remaining)) + " / " + esc(money(d.budget)) + "</span></div>" +
+              '<div class="bar-track" role="progressbar" aria-label="本月剩余生活费" aria-valuemin="0" aria-valuemax="100" aria-valuenow="' + Math.round(d.hpPct) + '">' +
+                '<div class="bar-fill ' + d.hpClass + '" style="width:' + d.hpPct.toFixed(2) + '%"></div>' +
+              "</div>" +
+            "</div>" +
+            '<div class="bar-row">' +
+              '<div class="bar-label"><span>EXP · 本周学习进度</span>' +
+              '<span class="bar-value">' + esc(hours(d.studyHours)) + "h / " + esc(hours(d.weeklyGoal)) + "h</span></div>" +
+              '<div class="bar-track" role="progressbar" aria-label="本周学习进度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="' + Math.round(d.expPct) + '">' +
+                '<div class="bar-fill exp" style="width:' + d.expPct.toFixed(2) + '%"></div>' +
+              "</div>" +
+            "</div>" +
+          "</div>" +
+        "</div>" +
+        '<div class="rpg-dialogue">' +
+          '<span class="dialogue-speaker">' + esc(pet.name) + "</span>" +
+          '<p class="dialogue-text">' + esc(state.pet.greeting) + '<span class="dialogue-cursor" aria-hidden="true">▼</span></p>' +
+        "</div>" +
+      "</article>" +
+
+      '<article class="px-card">' +
+        cardHead("续费预警卷轴", urgentBadge) +
+        '<ul class="renewal-list">' + (renewalRows || '<li class="empty-note">暂无订阅</li>') + "</ul>" +
+      "</article>" +
+
+      '<article class="px-card">' +
+        cardHead("本月支出分布", badge("已花 " + money(d.spent), "ok")) +
+        '<div class="chart-row">' +
+          '<div class="donut-wrap">' + donutSvg(d.categories) +
+            '<div class="donut-center"><span class="donut-caption">本月已花</span>' +
+            '<span class="donut-total">' + esc(money(d.spent)) + "</span></div>" +
+          "</div>" +
+          '<ul class="legend-list">' + legendRows + "</ul>" +
+        "</div>" +
+      "</article>" +
+
+      '<article class="px-card span-all">' +
+        cardHead("本周主线纸条 · NOW.md", badge("只读 · S3 开放编辑", "muted")) +
+        '<textarea class="now-textarea" readonly aria-readonly="true" aria-label="本周主线纸条，只读预览">' + esc(state.diary.nowNote) + "</textarea>" +
+      "</article>" +
+    "</div>";
+  }
+
+  function renderQuests(state, d) {
+    var ledgerRows = state.finance.ledger.map(function (item) {
+      return '<li class="ledger-row">' +
+        '<span class="ledger-cat">' + esc(item.category) + "</span>" +
+        '<span class="ledger-main"><span class="ledger-note">' + esc(item.note) + "</span>" +
+        '<span class="ledger-date">' + esc(item.date) + "</span></span>" +
+        '<span class="ledger-amt">' + esc(money(item.amountCents)) + "</span>" +
+      "</li>";
+    }).join("");
+
+    var taskRows = state.tasks.map(function (task) {
+      var steps = task.substeps.map(function (step) {
+        return '<div class="substep-row">' +
+          '<input type="checkbox" disabled' + (step.done ? " checked" : "") + ' aria-label="子步骤：' + esc(step.text) + '">' +
+          '<span class="substep-text' + (step.done ? " task-done" : "") + '">' + esc(step.text) + "</span>" +
+          '<span class="substep-xp">' + (step.xpGranted ? "已领XP" : "+" + step.xp + "XP") + "</span>" +
+        "</div>";
+      }).join("");
+
+      return '<li class="task-row' + (task.done ? " is-done" : "") + '">' +
+        '<div class="task-head">' +
+          '<label class="task-check-label">' +
+            '<input type="checkbox" disabled' + (task.done ? " checked" : "") + ' aria-label="任务：' + esc(task.title) + '">' +
+            '<span class="task-title' + (task.done ? " task-done" : "") + '">' + esc(task.title) + "</span>" +
+          "</label>" +
+          '<span class="task-side">' + badge(task.xpGranted ? "已领XP" : "+" + task.xp + "XP", task.xpGranted ? "ok" : "") + "</span>" +
+        "</div>" +
+        (steps ? '<div class="substep-list">' + steps + "</div>" : "") +
+      "</li>";
+    }).join("");
+
+    return '<div class="split-grid">' +
+      '<article class="px-card">' +
+        cardHead("道具账本", badge("只读预览", "honest")) +
+        '<p class="card-note">S1 只读渲染 seed 账目；S2 开放记一笔、小票模拟与撤销。</p>' +
+        '<div class="summary-line"><span>本月已花 <b>' + esc(money(d.spent)) + "</b></span>" +
+        "<span>共 " + state.finance.ledger.length + " 笔 · 预算 " + esc(money(d.budget)) + "</span></div>" +
+        '<ul class="ledger-list">' + (ledgerRows || '<li class="empty-note">本月还没有账目</li>') + "</ul>" +
+      "</article>" +
+
+      '<article class="px-card">' +
+        cardHead("任务与 Boss 拆解", badge("只读预览", "honest")) +
+        '<p class="card-note">S1 只读渲染 seed 任务；S2 开放勾选、拆解与 XP 防刷。</p>' +
+        '<ul class="task-list">' + (taskRows || '<li class="empty-note">暂无任务</li>') + "</ul>" +
+      "</article>" +
+    "</div>";
+  }
+
+  function renderDiary(state) {
+    var bubbles = state.chat.messages.map(function (msg) {
+      var isUser = msg.role === "user";
+      return '<div class="bubble-row ' + (isUser ? "user" : "bot") + '">' +
+        (!isUser ? '<span class="bubble-avatar" aria-hidden="true">管</span>' : "") +
+        '<div class="bubble">' + esc(msg.text) + '<div class="bubble-time">' + esc(msg.time) + "</div></div>" +
+        (isUser ? '<span class="bubble-avatar" aria-hidden="true">我</span>' : "") +
+      "</div>";
+    }).join("");
+
+    var entries = state.diary.entries.map(function (entry) {
+      return '<li class="entry-row">' +
+        '<div class="entry-head"><span class="entry-date">' + esc(entry.date) + "</span>" +
+        '<span class="entry-mood">' + esc(entry.mood) + "</span></div>" +
+        '<p class="entry-text">' + esc(entry.text) + "</p>" +
+      "</li>";
+    }).join("");
+
+    return '<div class="diary-grid">' +
+      '<article class="px-card">' +
+        cardHead("刚才聊的（短期对话）", badge("本地规则问答 · S3", "honest")) +
+        '<div class="quick-chips" aria-label="快捷提问（S3 开放）">' +
+          '<span class="chip" aria-disabled="true">还剩多少钱？</span>' +
+          '<span class="chip" aria-disabled="true">哪项花得最多？</span>' +
+          '<span class="chip" aria-disabled="true">最近续费？</span>' +
+          '<span class="chip" aria-disabled="true">学习进度建议</span>' +
+        "</div>" +
+        '<div class="chat-window" aria-label="对话预览">' + (bubbles || '<p class="empty-note">还没有对话</p>') + "</div>" +
+        '<div class="inline-form">' +
+          '<input type="text" class="px-input" placeholder="和管家聊聊预算、任务或今天的心情…" disabled aria-label="对话输入，S3 开放">' +
+          '<button type="button" class="px-btn" disabled>发送</button>' +
+        "</div>" +
+        '<p class="disabled-hint">S1 只展示对话结构，聊天回复与规则判定在 S3 接入。</p>' +
+      "</article>" +
+
+      '<article class="px-card">' +
+        cardHead("冒险记录", badge("只读预览", "muted")) +
+        '<p class="card-note">每日摘要由业务数据派生，手动日记单独存储，S3 开放编辑。</p>' +
+        '<ul class="entry-list">' + (entries || '<li class="empty-note">还没有冒险记录</li>') + "</ul>" +
+      "</article>" +
+    "</div>";
+  }
+
+  function renderMessenger(state, d) {
+    var channel = seed.CHANNELS[state.messenger.channel] || "飞书";
+    var firstUrgent = d.subscriptions.filter(function (sub) { return sub.daysLeft <= 3; })[0];
+
+    var previewLines = [
+      "本月生活费剩余 " + money(d.remaining) + "（预算 " + money(d.budget) + "）",
+      firstUrgent
+        ? "临期扣费：" + firstUrgent.name + " " + money(firstUrgent.costCents) + "，" + dueText(firstUrgent.daysLeft)
+        : "3 天内暂无订阅扣费",
+      "本周学习 " + hours(d.studyHours) + "h / " + hours(d.weeklyGoal) + "h，累计完成 " + d.completed + " 项"
+    ].map(function (line) {
+      return '<p class="msg-line">· ' + esc(line) + "</p>";
+    }).join("");
+
+    var rules = state.messenger.rules.map(function (rule) {
+      return '<li class="rule-row">' +
+        '<span class="rule-dot" aria-hidden="true"></span>' +
+        '<span class="rule-text">' + esc(rule.text) + "</span>" +
+        badge(rule.enabled ? "启用" : "停用", rule.enabled ? "ok" : "muted") +
+      "</li>";
+    }).join("");
+
+    var pills = Object.keys(seed.CHANNELS).map(function (key) {
+      var active = key === state.messenger.channel;
+      return '<button type="button" class="channel-pill' + (active ? " is-active" : "") +
+        '" aria-disabled="' + (active ? "false" : "true") + '" title="渠道切换写入在 S4 开放">' +
+        esc(seed.CHANNELS[key]) + "</button>";
+    }).join("");
+
+    return '<div class="split-grid">' +
+      '<article class="px-card">' +
+        cardHead("传令鸟预览", badge("本地渲染 · 不发送", "honest")) +
+        '<div class="channel-pills">' + pills + "</div>" +
+        '<div class="phone-mock">' +
+          '<div class="phone-notch" aria-hidden="true"></div>' +
+          '<div class="phone-screen">' +
+            '<div class="phone-app-head"><span>' + esc(channel) + " · 校园管家</span><span>模拟</span></div>" +
+            '<div class="phone-body"><div class="msg-preview-card">' +
+              '<p class="msg-preview-title">今日冒险简报</p>' + previewLines +
+            "</div></div>" +
+          "</div>" +
+        "</div>" +
+        '<p class="phone-caption">仅本地渲染消息样式预览，不描述真实推送，也不会访问网络。</p>' +
+      "</article>" +
+
+      '<article class="px-card">' +
+        cardHead("防打扰与提醒规则", badge("S4 开放判定", "muted")) +
+        '<div class="dnd-summary">' +
+          '<span class="dnd-label">静默时段</span>' +
+          '<span class="dnd-time">' + esc(state.messenger.dnd.start) + " — " + esc(state.messenger.dnd.end) + "</span>" +
+        "</div>" +
+        '<ul class="rule-list">' + (rules || '<li class="empty-note">暂无提醒规则</li>') + "</ul>" +
+        '<p class="disabled-hint">S4 接入规则增删、静默判断与早报去重；S1 只展示只读结构。</p>' +
+      "</article>" +
+    "</div>";
+  }
+
+  function renderSelfCheck(result) {
+    if (!result) {
+      return '<div class="selfcheck">' +
+        '<div class="selfcheck-head"><span>自检面板</span>' + badge("待运行", "muted") + "</div>" +
+        '<p class="card-note">点击「运行自检」检查重复 ID、非法金额、NaN、孤儿引用与横向溢出。</p>' +
+      "</div>";
+    }
+
+    var rows = result.checks.map(function (check) {
+      return '<div class="check-row">' +
+        '<span class="check-name">' + esc(check.name) + "</span>" +
+        '<span class="check-detail">' + esc(check.detail) + "</span>" +
+        badge(check.pass ? "PASS" : "FAIL", check.pass ? "ok" : "danger") +
+      "</div>";
+    }).join("");
+
+    return '<div class="selfcheck ' + (result.ok ? "is-ok" : "is-fail") + '">' +
+      '<div class="selfcheck-head"><span>自检结果</span>' +
+        badge(result.ok ? "全部通过" : "存在问题", result.ok ? "ok" : "danger") +
+        '<span class="selfcheck-time">' + esc(formatStamp(result.checkedAt)) + "</span>" +
+      "</div>" + rows +
+    "</div>";
+  }
+
+  function renderSave(state, ctx) {
+    var info = CM.storage.getInfo();
+    var backupText = info.backup ? formatStamp(info.backup.savedAt) : "无";
+    var storageMode = info.memory ? "内存回退（localStorage 不可用）" : "localStorage";
+
+    var kv = [
+      ["存储 Key", info.key],
+      ["schemaVersion", "v" + info.schemaVersion],
+      ["当前档位", seed.SCENARIOS[state.settings.scenario]],
+      ["皮肤", seed.SKINS[state.settings.skin]],
+      ["数据大小", info.bytes + " B"],
+      ["最近保存", formatStamp(state.updatedAt)],
+      ["损坏 JSON 备份", backupText],
+      ["存储模式", storageMode]
+    ].map(function (pair) {
+      return '<div class="kv-box' + (pair[0] === "存储 Key" ? " is-wide" : "") + '"><div class="kv-k">' + esc(pair[0]) + "</div>" +
+        '<div class="kv-v">' + esc(pair[1]) + "</div></div>";
+    }).join("");
+
+    return '<article class="px-card">' +
+      cardHead("存档与自检", badge("schemaVersion: " + info.schemaVersion)) +
+      '<div class="kv-grid">' + kv + "</div>" +
+      '<div class="action-row">' +
+        '<button type="button" class="px-btn primary" id="selfCheckBtn">运行自检</button>' +
+        '<button type="button" class="px-btn" disabled title="S4 开放">导出 JSON（S4）</button>' +
+        '<button type="button" class="px-btn" disabled title="S4 开放">导入 JSON（S4）</button>' +
+        '<button type="button" class="px-btn" disabled title="S4 开放">重置演示档位（S4）</button>' +
+      "</div>" +
+      renderSelfCheck(ctx && ctx.selfCheck) +
+      '<div class="scope-list">' +
+        "<div><b>S1 已完成：</b>掌机外壳、三皮肤/三档位、五页只读渲染、单 Key 存储、损坏备份、自检。</div>" +
+        "<div><b>S2 下一步：</b>记账确认卡、A/B/Y 快捷记账、模拟小票、任务拆解与 XP 防刷。</div>" +
+        "<div><b>S3：</b>冒险日记摘要、长期规矩、NOW 纸条编辑、统一确认偏好。</div>" +
+        "<div><b>S4–S5：</b>传令鸟判定、早报去重、导入导出完善、可选本地后端。</div>" +
+      "</div>" +
+    "</article>";
+  }
+
+  function renderAll(state, ctx) {
+    var d = derive(state);
+    var panels = {
+      status: document.getElementById("panel-status"),
+      quests: document.getElementById("panel-quests"),
+      diary: document.getElementById("panel-diary"),
+      messenger: document.getElementById("panel-messenger"),
+      save: document.getElementById("panel-save")
+    };
+    var html = {
+      status: renderStatus(state, d),
+      quests: renderQuests(state, d),
+      diary: renderDiary(state),
+      messenger: renderMessenger(state, d),
+      save: renderSave(state, ctx)
+    };
+
+    Object.keys(panels).forEach(function (key) {
+      var node = panels[key];
+      if (!node) return;
+      node.innerHTML = html[key];
+      node.setAttribute("aria-busy", "false");
+    });
+
+    return d;
+  }
+
+  CM.render = {
+    renderAll: renderAll,
+    derive: derive,
+    mascot: mascotSvg,
+    money: money,
+    esc: esc
+  };
+})();

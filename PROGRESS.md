@@ -11,10 +11,10 @@
 | 项目 | 内容 |
 |---|---|
 | 当前阶段 | S1：掌机外壳、只读数据渲染与存储基础 |
-| 状态 | 未开始 |
-| 当前存储 Key | 由 TRAE 在 S1 确定，建议使用 `campusmate_trae_v1_state` |
-| 预览方式 | 待 S1 完成后补充 |
-| Git 基线提交 | 初始化提交 |
+| 状态 | 完成（待人工验收） |
+| 当前存储 Key | `campusmate_trae_v1_state`；损坏备份 `campusmate_trae_v1_state_corrupt_backup`；档位切换备份 `campusmate_trae_v1_state_scenario_backup` |
+| 预览方式 | `cd campusmate` 后执行 `python -m http.server 4173`，访问 `http://127.0.0.1:4173/`；也可直接双击 `campusmate/index.html`（无模块和 fetch，file:// 可运行） |
+| Git 基线提交 | `440d459 chore: initialize CampusMate D workspace` |
 | 最近更新 | 2026-12-22 |
 
 ## 已锁定产品与技术决策
@@ -38,7 +38,7 @@
 
 | 阶段 | 目标 | 状态 | Session ID | Git 提交 | 验收结果 |
 |---|---|---|---|---|---|
-| S1 | 掌机外壳、五页结构、皮肤与档位、只读 seed、基础存储和自检 | 未开始 |  |  |  |
+| S1 | 掌机外壳、五页结构、皮肤与档位、只读 seed、基础存储和自检 | 完成（待验收） | 6b2a93085ba45bbad92af546 | 未提交（建议 `feat(s1): 像素掌机外壳与五页只读渲染`） | 自检 6/6 PASS；1440/390 无横向溢出；损坏 JSON 备份回退通过 |
 | S2 | 记账确认、A/B/Y、小票模拟、任务拆解、XP 防刷与预算联动 | 未开始 |  |  |  |
 | S3 | 冒险日记、每日摘要、长期规矩、NOW 纸条、统一确认偏好 | 未开始 |  |  |  |
 | S4 | 传令鸟预览、防打扰判断、早报去重、订阅待确认、导入导出完善 | 未开始 |  |  |  |
@@ -65,17 +65,45 @@
 
 ## 验收证据记录
 
-每个阶段完成后补充：
+### S1（2026-12-22）
 
-- 完成时间：
-- Session ID：
-- Git Commit：
-- 预览方式：
+- 完成时间：2026-12-22 23:20（Asia/Shanghai）
+- Session ID：6b2a93085ba45bbad92af546
+- Git Commit：未提交；建议提交信息 `feat(s1): 像素掌机外壳与五页只读渲染`
+- 预览方式：`cd campusmate` 后 `python -m http.server 4173`，访问 `http://127.0.0.1:4173/`；或直接双击 `campusmate/index.html`
 - 手动验收结果：
+  - `CM.debug.selfCheck()` 在 1440px 与 390px 两个视口下均为 6/6 PASS：重复 ID、整数分金额、派生 NaN、孤儿引用/枚举、存储 Key 与 schemaVersion、页面级横向溢出。
+  - 皮肤切到柴犬后刷新仍为 `shiba`，宠物名恢复为「柴柴丸」；页签切到存档设置后刷新仍停留在 `save`。
+  - A/B/Y 三键与自然语言提交只做提示：localStorage 原文未变化，账目保持 6 笔、学习时长保持 11.5h，页面显示 S2 提示。
+  - 档位从「平时省钱档」切到「期末Boss周」时弹出确认框；确认后预算变为 160000 分、账目 5 笔，旧存档写入 `campusmate_trae_v1_state_scenario_backup`。
+  - 向主 Key 写入非法 JSON 后刷新：自动生成 `json-parse-error` 损坏备份（保留原始字符串），回退默认 seed，五页正常渲染，HUD 显示「存档已修复」。
+  - 全程收集的浏览器 console error 为 0；页面无红色报错。
 - 截图路径：
+  - 桌面 1440px 状态页：`campusmate/screenshots/s1-desktop-1440.png`
+  - 移动 390px 完整页：`campusmate/screenshots/s1-mobile-390.png`
+  - 存档页自检 PASS 证据：`campusmate/screenshots/s1-desktop-save-selfcheck.png`
 - 已知问题：
+  1. S1 按要求只读；记账、勾选、XP、聊天、规则、导入导出、订阅 pending 均未接入。
+  2. 演示档位切换会用 seed 覆盖当前数据（已二次确认并自动备份），但恢复旧档位的 UI 尚未提供，需在 S4 导入导出中补。
+  3. 损坏 JSON 回退默认数据后不恢复原皮肤/页签（原始字符串已备份，恢复 UI 未做）。
+  4. 390px 下页签字号为 10px 以保证五列完整显示，触控热区偏小。
+  5. `file://` 或隐私模式下 localStorage 可能不可用，已做内存回退；此时自检的「本地存档」项会 FAIL 并提示。
+
+## S2 交接（下一轮入口）
+
+- 先读：`PROGRESS.md`、`HANDOFF.md`、`campusmate/js/storage.js`、`campusmate/js/render.js`、`campusmate/js/app.js`。
+- 数据约定：金额一律整数分（`amountCents` / `costCents` / `monthlyBudgetCents`）；日期为 ISO 字符串；`dayLeft`、HP、EXP、等级、完成数等全部运行时派生，不落库。
+- 存储：保持单 Key `campusmate_trae_v1_state`；若要改结构，先升 `schemaVersion` 并在 `normalize()` 内写迁移，不要新增散落 Key。
+- S2 要接的写入路径：
+  - 底部自然语言框：解析 → 可编辑确认卡 → 确认后写 `finance.ledger`；取消不写入。
+  - A/B/Y：一键记账/加学习时长，写入后提供撤销；学习 XP 需按日去重或每日上限。
+  - 道具与任务页：任务勾选、子任务拆解、首次完成发放 XP；`xpGranted` 防重复，取消完成不扣回。
+  - 小票模拟：纯本地文本解析，必须标注「模拟识别」，识别结果先进确认卡。
+- 需要扩展的自检：XP 幂等（反复取消/勾选后总 XP 不变）、撤销后可回滚、非法金额/空输入拒绝写入、移动端仍无横向溢出。
+- 不要在 S2 顺手做 S3 的日记摘要、NOW 编辑、统一确认偏好，或 S4 的传令鸟判定与导入导出。
 
 ## 变更日志
 
 - 2026-12-22：从 `C:\Users\28894\Desktop\实现` 复制 D 版三份文档和两张参考截图到 `reference/d-version/`。
 - 2026-12-22：初始化 `campusmate/` 代码目录、进度文件、交接文件和 Git 忽略规则。
+- 2026-12-22：完成 S1，新增 `campusmate/index.html`、`css/styles.css`、`js/seed.js`、`js/storage.js`、`js/render.js`、`js/app.js` 与三张验收截图；实现五页只读渲染、三皮肤/三档位、单 Key 存储、损坏备份、`CM.debug.selfCheck()`。

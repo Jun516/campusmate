@@ -1,0 +1,138 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="theme-color" content="#C8E4D6">
+<link rel="icon" href="data:,">
+<meta name="description" content="CampusMate D 版像素掌机 RPG 风，本地演示版。纯原生 HTML/CSS/JS，零构建、无外部依赖。">
+<title>CampusMate · D版像素掌机</title>
+<link rel="stylesheet" href="css/styles.css">
+</head>
+<body data-skin="cat">
+<a class="skip-link" href="#mainScreen">跳到掌机主屏幕</a>
+
+<div class="desk">
+  <div class="console-wrap">
+    <div class="handheld" id="handheld">
+
+      <header class="cartridge-bar">
+        <div class="brand-cluster">
+          <span class="power-led" aria-hidden="true"></span>
+          <span class="brand-title">CAMPUSMATE RPG</span>
+          <span class="brand-sub">D版 · 掌机</span>
+        </div>
+
+        <div class="cartridge-controls">
+          <label class="slot-pill" for="scenarioSelect">
+            <span class="slot-label">档位</span>
+            <select id="scenarioSelect" class="slot-select" aria-label="切换演示档位">
+              <option value="saver">平时省钱档</option>
+              <option value="boss">期末Boss周</option>
+              <option value="rich">月初爆金币档</option>
+            </select>
+          </label>
+
+          <div class="skin-group" role="group" aria-label="切换掌机皮肤与伙伴">
+            <button type="button" class="cart-btn is-active" data-skin-btn="cat" aria-pressed="true">猫猫</button>
+            <button type="button" class="cart-btn" data-skin-btn="shiba" aria-pressed="false">柴犬</button>
+            <button type="button" class="cart-btn" data-skin-btn="owl" aria-pressed="false">猫头鹰</button>
+          </div>
+        </div>
+      </header>
+
+      <main class="lcd-bezel" id="mainScreen">
+        <div class="lcd-screen">
+          <div class="lcd-inner">
+
+            <div class="lcd-hud">
+              <div class="hud-group">
+                <span class="px-badge" id="hudSlot">SLOT · 平时省钱档</span>
+                <span class="px-badge ok" id="hudStorage">本地存档</span>
+                <span class="px-badge warn" id="hudRepair" hidden>存档已修复</span>
+              </div>
+              <div class="hud-group">
+                <span class="hud-clock" id="hudClock">今日冒险</span>
+              </div>
+            </div>
+
+            <nav class="tab-keys" role="tablist" aria-label="主功能导航">
+              <button type="button" class="tab-key is-active" id="tab-status" role="tab" aria-selected="true" aria-controls="panel-status" tabindex="0" data-tab="status">状态页</button>
+              <button type="button" class="tab-key" id="tab-quests" role="tab" aria-selected="false" aria-controls="panel-quests" tabindex="-1" data-tab="quests">道具与任务</button>
+              <button type="button" class="tab-key" id="tab-diary" role="tab" aria-selected="false" aria-controls="panel-diary" tabindex="-1" data-tab="diary">冒险日记</button>
+              <button type="button" class="tab-key" id="tab-messenger" role="tab" aria-selected="false" aria-controls="panel-messenger" tabindex="-1" data-tab="messenger">传令鸟</button>
+              <button type="button" class="tab-key" id="tab-save" role="tab" aria-selected="false" aria-controls="panel-save" tabindex="-1" data-tab="save">存档设置</button>
+            </nav>
+
+            <div class="panels">
+              <section class="view-panel is-active" id="panel-status" role="tabpanel" aria-labelledby="tab-status" aria-busy="true"></section>
+              <section class="view-panel" id="panel-quests" role="tabpanel" aria-labelledby="tab-quests" aria-busy="true" hidden></section>
+              <section class="view-panel" id="panel-diary" role="tabpanel" aria-labelledby="tab-diary" aria-busy="true" hidden></section>
+              <section class="view-panel" id="panel-messenger" role="tabpanel" aria-labelledby="tab-messenger" aria-busy="true" hidden></section>
+              <section class="view-panel" id="panel-save" role="tabpanel" aria-labelledby="tab-save" aria-busy="true" hidden></section>
+            </div>
+
+          </div>
+        </div>
+      </main>
+
+      <section class="console-deck" aria-label="快捷操作台">
+        <div class="nl-box">
+          <form id="nlForm" class="nl-row" autocomplete="off">
+            <input type="text" id="nlInput" class="nl-input" placeholder="自然语言指令：例「食堂晚饭 18」「奶茶 14」「学习 1.5h」" aria-label="自然语言指令">
+            <button type="submit" class="nl-submit">START ↵</button>
+          </form>
+          <p class="nl-hint">S1 只做输入与按键反馈，不写业务数据；S2 接入确认卡后再落账。</p>
+          <p class="nl-note" id="nlNote" role="status" hidden></p>
+        </div>
+
+        <div class="aby-deck">
+          <button type="button" class="aby-btn aby-a" id="keyA">
+            <span class="keycap">A</span><span class="key-text">食堂-15</span>
+          </button>
+          <button type="button" class="aby-btn aby-b" id="keyB">
+            <span class="keycap">B</span><span class="key-text">奶茶-14</span>
+          </button>
+          <button type="button" class="aby-btn aby-y" id="keyY">
+            <span class="keycap">Y</span><span class="key-text">学习+1h</span>
+          </button>
+        </div>
+      </section>
+
+      <footer class="console-footer">
+        <span>PURE INLINE · ZERO CDN · SAFE STORAGE</span>
+        <div class="speaker-slots" aria-hidden="true">
+          <span></span><span></span><span></span><span></span><span></span>
+        </div>
+      </footer>
+
+    </div>
+  </div>
+</div>
+
+<div class="confirm-backdrop" id="confirmBackdrop" hidden>
+  <div class="confirm-box" role="dialog" aria-modal="true" aria-labelledby="confirmTitle" aria-describedby="confirmBody">
+    <div class="confirm-head">
+      <span id="confirmTitle">管家的确认请求</span>
+      <button type="button" class="confirm-x" id="confirmX" aria-label="关闭">×</button>
+    </div>
+    <p class="confirm-body" id="confirmBody"></p>
+    <div class="confirm-actions">
+      <button type="button" class="px-btn" id="confirmCancel">取消</button>
+      <button type="button" class="px-btn primary" id="confirmOk">确认执行</button>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<noscript>
+  <div class="noscript-note">本演示需要启用 JavaScript 才能渲染掌机界面。</div>
+</noscript>
+
+<script src="js/seed.js" defer></script>
+<script src="js/storage.js" defer></script>
+<script src="js/render.js" defer></script>
+<script src="js/app.js" defer></script>
+</body>
+</html>

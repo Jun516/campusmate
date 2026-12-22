@@ -1,0 +1,462 @@
+(function () {
+  "use strict";
+
+  var CM = (window.CM = window.CM || {});
+  var seed = CM.seed;
+
+  var KEY = "campusmate_trae_v1_state";
+  var CORRUPT_KEY = "campusmate_trae_v1_state_corrupt_backup";
+  var SCENARIO_BACKUP_KEY = "campusmate_trae_v1_state_scenario_backup";
+  var SCHEMA_VERSION = seed.SCHEMA_VERSION;
+
+  var memoryStore = Object.create(null);
+  var usingMemory = false;
+
+  function backend() {
+    try {
+      return window.localStorage || null;
+    } catch (err) {
+      return null;
+    }
+  }
+
+  function readRaw(key) {
+    try {
+      var store = backend();
+      if (!store) throw new Error("localStorage unavailable");
+      return store.getItem(key);
+    } catch (err) {
+      usingMemory = true;
+      return Object.prototype.hasOwnProperty.call(memoryStore, key) ? memoryStore[key] : null;
+    }
+  }
+
+  function writeRaw(key, value) {
+    try {
+      var store = backend();
+      if (!store) throw new Error("localStorage unavailable");
+      store.setItem(key, value);
+      return true;
+    } catch (err) {
+      usingMemory = true;
+      memoryStore[key] = value;
+      return false;
+    }
+  }
+
+  function isObj(value) {
+    return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+  }
+
+  function asString(value, fallback) {
+    return typeof value === "string" && value.trim() ? value.trim() : fallback;
+  }
+
+  function asInt(value, fallback) {
+    var n = Number(value);
+    return Number.isInteger(n) ? n : fallback;
+  }
+
+  function asPositiveInt(value, fallback) {
+    var n = asInt(value, fallback);
+    return n > 0 ? n : fallback;
+  }
+
+  function asHours(value, fallback) {
+    var n = Number(value);
+    return Number.isFinite(n) && n >= 0 ? n : fallback;
+  }
+
+  function isIsoDate(value) {
+    if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+    var parsed = new Date(value + "T12:00:00");
+    return !Number.isNaN(parsed.getTime());
+  }
+
+  function isClock(value) {
+    return typeof value === "string" && /^([01]\d|2[0-3]):[0-5]\d$/.test(value);
+  }
+
+  function normalize(raw) {
+    var issues = [];
+    var def = seed.buildScenario("saver");
+
+    if (!isObj(raw)) {
+      return { state: def, issues: ["根数据结构非法，已回退默认 seed"] };
+    }
+
+    var rawSettings = isObj(raw.settings) ? raw.settings : {};
+    var scenario = seed.SCENARIOS[rawSettings.scenario] ? rawSettings.scenario : "saver";
+    if (!seed.SCENARIOS[rawSettings.scenario]) issues.push("档位字段非法，已回退「平时省钱档」");
+    var fallback = seed.buildScenario(scenario);
+
+    var usedIds = Object.create(null);
+    function claimId(rawId, prefix, index) {
+      var id = asString(rawId, "");
+      if (!id || usedIds[id]) {
+        if (id) issues.push("发现重复或非法 ID：" + id + "，已重新生成");
+        id = prefix + "_fix_" + index;
+      }
+      usedIds[id] = true;
+      return id;
+    }
+
+    var skin = seed.SKINS[rawSettings.skin] ? rawSettings.skin : "cat";
+    if (!seed.SKINS[rawSettings.skin]) issues.push("皮肤字段非法，已回退猫猫皮肤");
+    var activeTab = seed.TABS.indexOf(rawSettings.activeTab) >= 0 ? rawSettings.activeTab : "status";
+    if (seed.TABS.indexOf(rawSettings.activeTab) < 0) issues.push("页签字段非法，已回退状态页");
+
+    var rawPet = isObj(raw.pet) ? raw.pet : {};
+    var pet = {
+      xp: Math.max(0, asInt(rawPet.xp, fallback.pet.xp)),
+      greeting: asString(rawPet.greeting, fallback.pet.greeting)
+    };
+    if (!Number.isInteger(Number(rawPet.xp))) issues.push("EXP 字段缺失或非整数，已回退 seed");
+
+    var rawFinance = isObj(raw.finance) ? raw.finance : {};
+    var budget = asPositiveInt(rawFinance.monthlyBudgetCents, fallback.finance.monthlyBudgetCents);
+    if (budget !== rawFinance.monthlyBudgetCents) issues.push("月预算金额非法，已回退 seed");
+
+    var ledger;
+    if (Array.isArray(rawFinance.ledger)) {
+      ledger = rawFinance.ledger.reduce(function (list, item, index) {
+        if (!isObj(item)) {
+          issues.push("账目 #" + index + " 结构非法，已丢弃");
+          return list;
+        }
+        var amount = Number(item.amountCents);
+        if (!Number.isInteger(amount) || amount <= 0) {
+          issues.push("账目 #" + index + " 金额非法，已丢弃");
+          return list;
+        }
+        var category = seed.CATEGORIES.indexOf(item.category) >= 0 ? item.category : "订阅其他";
+        if (category !== item.category) issues.push("账目 #" + index + " 分类非法，已归入订阅其他");
+        var date = isIsoDate(item.date) ? item.date : seed.todayISO(0);
+        if (date !== item.date) issues.push("账目 #" + index + " 日期非法，已回退今日");
+        list.push({
+          id: claimId(item.id, "l", index),
+          note: asString(item.note, "未命名支出"),
+          amountCents: amount,
+          category: category,
+          date: date
+        });
+        return list;
+      }, []);
+    } else {
+      issues.push("账目数组缺失，已回退 seed");
+      ledger = fallback.finance.ledger;
+    }
+
+    var rawStudy = isObj(raw.study) ? raw.study : {};
+    var study = {
+      weekKey: asString(rawStudy.weekKey, fallback.study.weekKey),
+      weeklyGoalHours: asHours(rawStudy.weeklyGoalHours, fallback.study.weeklyGoalHours),
+      studyHours: asHours(rawStudy.studyHours, fallback.study.studyHours)
+    };
+    if (!(study.weeklyGoalHours > 0)) {
+      study.weeklyGoalHours = fallback.study.weeklyGoalHours;
+      issues.push("周学习目标非法，已回退 seed");
+    }
+
+    var tasks;
+    if (Array.isArray(raw.tasks)) {
+      tasks = raw.tasks.reduce(function (list, task, index) {
+        if (!isObj(task)) {
+          issues.push("任务 #" + index + " 结构非法，已丢弃");
+          return list;
+        }
+        var substeps = [];
+        if (Array.isArray(task.substeps)) {
+          substeps = task.substeps.reduce(function (steps, step, stepIndex) {
+            if (!isObj(step)) {
+              issues.push("任务 #" + index + " 的子步骤结构非法，已丢弃");
+              return steps;
+            }
+            steps.push({
+              id: claimId(step.id, "ss", index + "_" + stepIndex),
+              text: asString(step.text, "子步骤"),
+              done: Boolean(step.done),
+              xp: asPositiveInt(step.xp, 10),
+              xpGranted: Boolean(step.xpGranted)
+            });
+            return steps;
+          }, []);
+        } else {
+          issues.push("任务 #" + index + " 缺少子步骤数组，已补空数组");
+        }
+        list.push({
+          id: claimId(task.id, "t", index),
+          title: asString(task.title, "未命名任务"),
+          xp: asPositiveInt(task.xp, 35),
+          done: Boolean(task.done),
+          xpGranted: Boolean(task.xpGranted),
+          substeps: substeps
+        });
+        return list;
+      }, []);
+    } else {
+      issues.push("任务数组缺失，已回退 seed");
+      tasks = fallback.tasks;
+    }
+
+    var subscriptions;
+    if (Array.isArray(raw.subscriptions)) {
+      subscriptions = raw.subscriptions.reduce(function (list, sub, index) {
+        if (!isObj(sub)) {
+          issues.push("订阅 #" + index + " 结构非法，已丢弃");
+          return list;
+        }
+        var cost = Number(sub.costCents);
+        if (!Number.isInteger(cost) || cost <= 0) {
+          issues.push("订阅 #" + index + " 金额非法，已丢弃");
+          return list;
+        }
+        var next = isIsoDate(sub.nextChargeDate) ? sub.nextChargeDate : seed.todayISO(7);
+        if (next !== sub.nextChargeDate) issues.push("订阅 #" + index + " 扣费日期非法，已回退 7 天后");
+        list.push({
+          id: claimId(sub.id, "sub", index),
+          name: asString(sub.name, "未命名订阅"),
+          costCents: cost,
+          nextChargeDate: next,
+          cycle: asString(sub.cycle, "month")
+        });
+        return list;
+      }, []);
+    } else {
+      issues.push("订阅数组缺失，已回退 seed");
+      subscriptions = fallback.subscriptions;
+    }
+
+    var rawDiary = isObj(raw.diary) ? raw.diary : {};
+    var entries = [];
+    if (Array.isArray(rawDiary.entries)) {
+      entries = rawDiary.entries.reduce(function (list, entry, index) {
+        if (!isObj(entry)) return list;
+        list.push({
+          id: claimId(entry.id, "d", index),
+          date: isIsoDate(entry.date) ? entry.date : seed.todayISO(0),
+          mood: asString(entry.mood, "记"),
+          text: asString(entry.text, "（空记录）")
+        });
+        return list;
+      }, []);
+    }
+
+    var rawChat = isObj(raw.chat) ? raw.chat : {};
+    var messages = [];
+    if (Array.isArray(rawChat.messages)) {
+      messages = rawChat.messages.reduce(function (list, msg, index) {
+        if (!isObj(msg)) return list;
+        list.push({
+          id: claimId(msg.id, "m", index),
+          role: msg.role === "user" ? "user" : "bot",
+          text: asString(msg.text, "（空消息）"),
+          time: asString(msg.time, "--:--")
+        });
+        return list;
+      }, []);
+    }
+
+    var rawMessenger = isObj(raw.messenger) ? raw.messenger : {};
+    var rawDnd = isObj(rawMessenger.dnd) ? rawMessenger.dnd : {};
+    var rules = [];
+    if (Array.isArray(rawMessenger.rules)) {
+      rules = rawMessenger.rules.reduce(function (list, rule, index) {
+        if (!isObj(rule)) return list;
+        list.push({
+          id: claimId(rule.id, "r", index),
+          text: asString(rule.text, "未命名提醒规则"),
+          enabled: rule.enabled !== false
+        });
+        return list;
+      }, []);
+    } else {
+      rules = fallback.messenger.rules;
+    }
+
+    var state = {
+      schemaVersion: SCHEMA_VERSION,
+      updatedAt: asString(raw.updatedAt, new Date().toISOString()),
+      settings: {
+        skin: skin,
+        activeTab: activeTab,
+        scenario: scenario
+      },
+      pet: pet,
+      finance: {
+        monthKey: asString(rawFinance.monthKey, fallback.finance.monthKey),
+        monthlyBudgetCents: budget,
+        ledger: ledger
+      },
+      study: study,
+      tasks: tasks,
+      subscriptions: subscriptions,
+      diary: {
+        nowNote: asString(rawDiary.nowNote, fallback.diary.nowNote),
+        entries: entries
+      },
+      chat: { messages: messages },
+      messenger: {
+        channel: seed.CHANNELS[rawMessenger.channel] ? rawMessenger.channel : "feishu",
+        dnd: {
+          start: isClock(rawDnd.start) ? rawDnd.start : "23:00",
+          end: isClock(rawDnd.end) ? rawDnd.end : "07:30"
+        },
+        rules: rules
+      }
+    };
+
+    if (asInt(raw.schemaVersion, -1) !== SCHEMA_VERSION) {
+      issues.push("schemaVersion 缺失或非 v" + SCHEMA_VERSION + "，已按 v1 结构修复");
+    }
+
+    return { state: state, issues: issues };
+  }
+
+  function save(state) {
+    var text = JSON.stringify(state);
+    writeRaw(KEY, text);
+    return { text: text, bytes: text.length, memory: usingMemory };
+  }
+
+  function backupCorrupt(raw, reason) {
+    var payload = {
+      savedAt: new Date().toISOString(),
+      reason: reason,
+      bytes: raw ? raw.length : 0,
+      raw: raw
+    };
+    var ok = writeRaw(CORRUPT_KEY, JSON.stringify(payload));
+    return { ok: ok, savedAt: payload.savedAt };
+  }
+
+  function backupCurrent(state, reason) {
+    var text = JSON.stringify(state);
+    var payload = {
+      savedAt: new Date().toISOString(),
+      reason: reason || "manual-scenario-switch",
+      bytes: text.length,
+      state: JSON.parse(text)
+    };
+    var ok = writeRaw(SCENARIO_BACKUP_KEY, JSON.stringify(payload));
+    return { ok: ok, savedAt: payload.savedAt };
+  }
+
+  function load() {
+    var raw = readRaw(KEY);
+    var def = seed.buildScenario("saver");
+
+    if (raw == null) {
+      var initial = save(def);
+      return {
+        state: def,
+        meta: {
+          initialized: true,
+          corrupted: false,
+          repaired: false,
+          issues: [],
+          bytes: initial.bytes,
+          memory: usingMemory
+        }
+      };
+    }
+
+    var parsed;
+    try {
+      parsed = JSON.parse(raw);
+    } catch (err) {
+      var backup = backupCorrupt(raw, "json-parse-error");
+      var stateAfterError = save(def);
+      return {
+        state: def,
+        meta: {
+          initialized: false,
+          corrupted: true,
+          corruptedReason: "JSON 解析失败",
+          backupAt: backup.savedAt,
+          backupSaved: backup.ok,
+          repaired: false,
+          issues: ["损坏 JSON 已备份，已回退默认 seed"],
+          bytes: stateAfterError.bytes,
+          memory: usingMemory
+        }
+      };
+    }
+
+    if (!isObj(parsed)) {
+      var backup2 = backupCorrupt(raw, "root-not-object");
+      var stateAfterRoot = save(def);
+      return {
+        state: def,
+        meta: {
+          initialized: false,
+          corrupted: true,
+          corruptedReason: "根数据结构非法",
+          backupAt: backup2.savedAt,
+          backupSaved: backup2.ok,
+          repaired: false,
+          issues: ["根数据结构非法，已备份并回退默认 seed"],
+          bytes: stateAfterRoot.bytes,
+          memory: usingMemory
+        }
+      };
+    }
+
+    var normalized = normalize(parsed);
+    if (normalized.issues.length) save(normalized.state);
+
+    return {
+      state: normalized.state,
+      meta: {
+        initialized: false,
+        corrupted: false,
+        repaired: normalized.issues.length > 0,
+        issues: normalized.issues,
+        bytes: raw.length,
+        memory: usingMemory
+      }
+    };
+  }
+
+  function readBackupMeta() {
+    var raw = readRaw(CORRUPT_KEY);
+    if (!raw) return null;
+    try {
+      var parsed = JSON.parse(raw);
+      return {
+        savedAt: parsed.savedAt || "",
+        reason: parsed.reason || "",
+        bytes: parsed.bytes || raw.length
+      };
+    } catch (err) {
+      return { savedAt: "", reason: "backup-unreadable", bytes: raw.length };
+    }
+  }
+
+  function getInfo() {
+    var raw = readRaw(KEY);
+    var backup = readBackupMeta();
+    return {
+      key: KEY,
+      corruptKey: CORRUPT_KEY,
+      scenarioBackupKey: SCENARIO_BACKUP_KEY,
+      schemaVersion: SCHEMA_VERSION,
+      bytes: raw ? raw.length : 0,
+      hasState: raw != null,
+      backup: backup,
+      memory: usingMemory
+    };
+  }
+
+  CM.storage = {
+    KEY: KEY,
+    CORRUPT_KEY: CORRUPT_KEY,
+    SCENARIO_BACKUP_KEY: SCENARIO_BACKUP_KEY,
+    SCHEMA_VERSION: SCHEMA_VERSION,
+    load: load,
+    save: save,
+    normalize: normalize,
+    backupCurrent: backupCurrent,
+    getInfo: getInfo
+  };
+})();
