@@ -119,6 +119,38 @@
       };
     });
 
+    var today = seed.todayISO(0);
+    var todayItems = ledger.filter(function (item) { return item.date === today; });
+    var todaySpend = todayItems.reduce(function (sum, item) { return sum + item.amountCents; }, 0);
+    var todayTop = "暂无";
+    var todayTopCents = 0;
+    seed.CATEGORIES.forEach(function (name) {
+      var cents = todayItems.reduce(function (sum, item) {
+        return item.category === name ? sum + item.amountCents : sum;
+      }, 0);
+      if (cents > todayTopCents) {
+        todayTopCents = cents;
+        todayTop = name;
+      }
+    });
+    var totalSteps = state.tasks.reduce(function (sum, task) { return sum + task.substeps.length; }, 0);
+
+    var summary = {
+      date: today,
+      spendCents: todaySpend,
+      count: todayItems.length,
+      topCategory: todayTop,
+      topCategoryCents: todayTopCents,
+      tasksDone: doneTasks,
+      tasksTotal: state.tasks.length,
+      stepsDone: doneSubsteps,
+      stepsTotal: totalSteps,
+      studyHours: state.study.studyHours,
+      xpToday: Math.max(0, Number(state.study.xpToday) || 0),
+      manualCount: state.diary.entries.filter(function (entry) { return entry.date === today; }).length,
+      nowUpdatedAt: state.diary.nowNoteUpdatedAt || ""
+    };
+
     return {
       spent: spent,
       budget: budget,
@@ -133,7 +165,11 @@
       expPct: expPct,
       subscriptions: subs,
       urgentCount: urgent,
-      categories: categories
+      categories: categories,
+      summary: summary,
+      diaryCount: state.diary.entries.length,
+      ruleTotal: state.messenger.rules.length,
+      ruleEnabled: state.messenger.rules.filter(function (rule) { return rule.enabled; }).length
     };
   }
 
@@ -311,8 +347,9 @@
       "</article>" +
 
       '<article class="px-card span-all">' +
-        cardHead("本周主线纸条 · NOW.md", badge("只读 · S3 开放编辑", "muted")) +
+        cardHead("本周主线纸条 · NOW.md", badge("只读预览 · 冒险日记可编辑", "muted")) +
         '<textarea class="now-textarea" readonly aria-readonly="true" aria-label="本周主线纸条，只读预览">' + esc(state.diary.nowNote) + "</textarea>" +
+        '<p class="card-note now-foot">编辑与最近更新时间见「冒险日记」页，修改后立即落库。</p>' +
       "</article>" +
     "</div>";
   }
@@ -400,7 +437,36 @@
     "</div>";
   }
 
-  function renderDiary(state) {
+  function renderDiary(state, d) {
+    var summary = d.summary;
+
+    var summaryCells = [
+      ["今日支出", money(summary.spendCents) + " · " + summary.count + " 笔"],
+      ["今日主类目", summary.topCategory + (summary.topCategoryCents > 0 ? " " + money(summary.topCategoryCents) : "")],
+      ["任务进度", summary.tasksDone + "/" + summary.tasksTotal + " 项 · 子步骤 " + summary.stepsDone + "/" + summary.stepsTotal],
+      ["学习与 XP", hours(summary.studyHours) + "h · 今日 XP " + summary.xpToday + "/" + seed.STUDY_XP_DAILY_CAP],
+      ["手动日记", summary.manualCount + " 条（今日）"],
+      ["临期扣费", d.urgentCount + " 项 ≤3 天"]
+    ].map(function (pair) {
+      return '<div class="summary-cell"><span class="summary-k">' + esc(pair[0]) + "</span>" +
+        '<span class="summary-v">' + esc(pair[1]) + "</span></div>";
+    }).join("");
+
+    var nowStamp = summary.nowUpdatedAt ? formatStamp(summary.nowUpdatedAt) : "尚未在本次存档中编辑";
+
+    var moodOptions = seed.MOODS.map(function (mood) {
+      return '<option value="' + esc(mood) + '">' + esc(mood) + "</option>";
+    }).join("");
+
+    var entries = state.diary.entries.map(function (entry) {
+      return '<li class="entry-row">' +
+        '<div class="entry-head"><span class="entry-date">' + esc(entry.date) + "</span>" +
+        '<span class="entry-tools"><span class="entry-mood">' + esc(entry.mood) + "</span>" +
+        '<button type="button" class="row-x" data-del-entry="' + esc(entry.id) + '" aria-label="删除日记：' + esc(entry.text) + '">×</button></span></div>' +
+        '<p class="entry-text">' + esc(entry.text) + "</p>" +
+      "</li>";
+    }).join("");
+
     var bubbles = state.chat.messages.map(function (msg) {
       var isUser = msg.role === "user";
       return '<div class="bubble-row ' + (isUser ? "user" : "bot") + '">' +
@@ -410,18 +476,45 @@
       "</div>";
     }).join("");
 
-    var entries = state.diary.entries.map(function (entry) {
-      return '<li class="entry-row">' +
-        '<div class="entry-head"><span class="entry-date">' + esc(entry.date) + "</span>" +
-        '<span class="entry-mood">' + esc(entry.mood) + "</span></div>" +
-        '<p class="entry-text">' + esc(entry.text) + "</p>" +
-      "</li>";
-    }).join("");
-
     return '<div class="diary-grid">' +
+      '<article class="px-card span-all">' +
+        cardHead("今日冒险摘要", badge("实时派生 · 不写存档", "honest")) +
+        '<div class="summary-grid">' + summaryCells + "</div>" +
+        '<p class="card-note">摘要由账本、任务与学习数据实时派生，不复制明细到日记，也不占用额外存储字段。</p>' +
+      "</article>" +
+
       '<article class="px-card">' +
-        cardHead("刚才聊的（短期对话）", badge("本地规则问答 · S3", "honest")) +
-        '<div class="quick-chips" aria-label="快捷提问（S3 开放）">' +
+        cardHead("本周主线 · NOW 纸条", badge("可编辑 · 落库", "ok")) +
+        '<label class="now-label" for="nowNoteInput">本周主线（最多 ' + seed.NOW_NOTE_MAX + ' 字）</label>' +
+        '<textarea id="nowNoteInput" class="now-textarea now-editor" maxlength="' + seed.NOW_NOTE_MAX +
+          '" aria-label="本周主线 NOW 纸条，可编辑">' + esc(state.diary.nowNote) + "</textarea>" +
+        '<div class="now-foot">' +
+          '<span class="now-count" id="nowCount">' + state.diary.nowNote.length + " / " + seed.NOW_NOTE_MAX + "</span>" +
+          '<span class="now-stamp">最近更新：' + esc(nowStamp) + "</span>" +
+          '<button type="button" class="px-btn primary" id="nowSaveBtn">保存 NOW</button>' +
+        "</div>" +
+      "</article>" +
+
+      '<article class="px-card">' +
+        cardHead("手动日记", badge(state.diary.entries.length + " 条", "muted")) +
+        '<form class="diary-form" id="diaryForm" autocomplete="off">' +
+          '<div class="form-field is-mood">' +
+            '<label class="form-label" for="diaryMood">心情</label>' +
+            '<select class="px-select" id="diaryMood">' + moodOptions + "</select>" +
+          "</div>" +
+          '<div class="form-field is-text">' +
+            '<label class="form-label" for="diaryText">日记内容</label>' +
+            '<textarea class="diary-input" id="diaryText" rows="3" maxlength="' + seed.DIARY_TEXT_MAX +
+              '" placeholder="例：晚自习把 PV 同步题刷完，错因记在备忘录"></textarea>' +
+          "</div>" +
+          '<button type="submit" class="px-btn primary" id="diarySubmit">写一条</button>' +
+        "</form>" +
+        '<ul class="entry-list">' + (entries || '<li class="empty-note">还没有手动日记</li>') + "</ul>" +
+      "</article>" +
+
+      '<article class="px-card span-all">' +
+        cardHead("刚才聊的（短期对话）", badge("本地规则问答 · S4 开放", "honest")) +
+        '<div class="quick-chips" aria-label="快捷提问（S4 开放）">' +
           '<span class="chip" aria-disabled="true">还剩多少钱？</span>' +
           '<span class="chip" aria-disabled="true">哪项花得最多？</span>' +
           '<span class="chip" aria-disabled="true">最近续费？</span>' +
@@ -429,16 +522,10 @@
         "</div>" +
         '<div class="chat-window" aria-label="对话预览">' + (bubbles || '<p class="empty-note">还没有对话</p>') + "</div>" +
         '<div class="inline-form">' +
-          '<input type="text" class="px-input" placeholder="和管家聊聊预算、任务或今天的心情…" disabled aria-label="对话输入，S3 开放">' +
+          '<input type="text" class="px-input" placeholder="和管家聊聊预算、任务或今天的心情…" disabled aria-label="对话输入，S4 开放">' +
           '<button type="button" class="px-btn" disabled>发送</button>' +
         "</div>" +
-        '<p class="disabled-hint">S1 只展示对话结构，聊天回复与规则判定在 S3 接入。</p>' +
-      "</article>" +
-
-      '<article class="px-card">' +
-        cardHead("冒险记录", badge("只读预览", "muted")) +
-        '<p class="card-note">每日摘要由业务数据派生，手动日记单独存储，S3 开放编辑。</p>' +
-        '<ul class="entry-list">' + (entries || '<li class="empty-note">还没有冒险记录</li>') + "</ul>" +
+        '<p class="disabled-hint">本地规则问答与真实回复在 S4 接入；本轮只做摘要、NOW 纸条与手动日记。</p>' +
       "</article>" +
     "</div>";
   }
@@ -458,10 +545,14 @@
     }).join("");
 
     var rules = state.messenger.rules.map(function (rule) {
-      return '<li class="rule-row">' +
+      return '<li class="rule-row' + (rule.enabled ? "" : " is-off") + '">' +
         '<span class="rule-dot" aria-hidden="true"></span>' +
         '<span class="rule-text">' + esc(rule.text) + "</span>" +
         badge(rule.enabled ? "启用" : "停用", rule.enabled ? "ok" : "muted") +
+        '<button type="button" class="mini-btn" data-rule-toggle="' + esc(rule.id) + '" data-rule-next="' +
+          (rule.enabled ? "0" : "1") + '" aria-label="' + (rule.enabled ? "停用规矩：" : "启用规矩：") + esc(rule.text) + '">' +
+          (rule.enabled ? "停用" : "启用") + "</button>" +
+        '<button type="button" class="row-x" data-del-rule="' + esc(rule.id) + '" aria-label="删除规矩：' + esc(rule.text) + '">×</button>' +
       "</li>";
     }).join("");
 
@@ -489,13 +580,18 @@
       "</article>" +
 
       '<article class="px-card">' +
-        cardHead("防打扰与提醒规则", badge("S4 开放判定", "muted")) +
+        cardHead("长期规矩与静默时段", badge("启用 " + d.ruleEnabled + "/" + d.ruleTotal, d.ruleEnabled ? "ok" : "muted")) +
         '<div class="dnd-summary">' +
-          '<span class="dnd-label">静默时段</span>' +
+          '<span class="dnd-label">静默时段（S4 判定）</span>' +
           '<span class="dnd-time">' + esc(state.messenger.dnd.start) + " — " + esc(state.messenger.dnd.end) + "</span>" +
         "</div>" +
-        '<ul class="rule-list">' + (rules || '<li class="empty-note">暂无提醒规则</li>') + "</ul>" +
-        '<p class="disabled-hint">S4 接入规则增删、静默判断与早报去重；S1 只展示只读结构。</p>' +
+        '<form class="rule-add-form" id="ruleForm" autocomplete="off">' +
+          '<input type="text" class="px-input" id="ruleText" maxlength="' + seed.RULE_TEXT_MAX +
+            '" placeholder="新增长期规矩，例：每周日复盘本周支出" aria-label="新增长期规矩">' +
+          '<button type="submit" class="px-btn" id="ruleAddBtn">添加</button>' +
+        "</form>" +
+        '<ul class="rule-list">' + (rules || '<li class="empty-note">暂无提醒规矩</li>') + "</ul>" +
+        '<p class="disabled-hint">本轮支持新增、启用/停用与删除（删除二次确认）；静默判定与早报去重仍在 S4。</p>' +
       "</article>" +
     "</div>";
   }
@@ -537,6 +633,8 @@
       ["数据大小", info.bytes + " B"],
       ["最近保存", formatStamp(state.updatedAt)],
       ["今日学习 XP", state.study.xpToday + " / " + seed.STUDY_XP_DAILY_CAP],
+      ["NOW 纸条更新", state.diary.nowNoteUpdatedAt ? formatStamp(state.diary.nowNoteUpdatedAt) : "未编辑"],
+      ["手动日记 / 规矩", state.diary.entries.length + " 条 / " + state.messenger.rules.length + " 条"],
       ["损坏 JSON 备份", backupText],
       ["存储模式", storageMode]
     ].map(function (pair) {
@@ -544,9 +642,18 @@
         '<div class="kv-v">' + esc(pair[1]) + "</div></div>";
     }).join("");
 
+    var confirmPref = state.preferences.confirmOptionalWrites !== false;
+
     return '<article class="px-card">' +
       cardHead("存档与自检", badge("schemaVersion: " + info.schemaVersion)) +
       '<div class="kv-grid">' + kv + "</div>" +
+      '<div class="pref-block">' +
+        '<label class="pref-label" for="prefConfirm">' +
+          '<input type="checkbox" id="prefConfirm"' + (confirmPref ? " checked" : "") + ">" +
+          "<span>统一确认偏好：非账务写入（NOW 纸条 / 手动日记 / 长期规矩）先弹确认卡</span>" +
+        "</label>" +
+        '<p class="pref-hint">账务写入（自然语言记账、小票模拟）与所有删除操作始终强制确认，不受此开关影响；每次写入都提供单步撤销。</p>' +
+      "</div>" +
       '<div class="action-row">' +
         '<button type="button" class="px-btn primary" id="selfCheckBtn">运行自检</button>' +
         '<button type="button" class="px-btn" disabled title="S4 开放">导出 JSON（S4）</button>' +
@@ -557,7 +664,7 @@
       '<div class="scope-list">' +
         "<div><b>S1 已完成：</b>掌机外壳、三皮肤/三档位、五页结构、单 Key 存储、损坏备份、自检。</div>" +
         "<div><b>S2 已完成：</b>自然语言确认卡、手动记账、小票模拟、A/B/Y 快捷与撤销、任务勾选与拆解、XP 幂等与每日上限。</div>" +
-        "<div><b>S3 下一步：</b>冒险日记摘要、长期规矩、NOW 纸条编辑、统一确认偏好。</div>" +
+        "<div><b>S3 已完成：</b>今日冒险摘要（派生）、NOW 纸条编辑落库、手动日记增删、长期规矩增删启停、统一确认与撤销复用。</div>" +
         "<div><b>S4–S5：</b>传令鸟判定、早报去重、订阅 pending 账单、导入导出完善、可选本地后端。</div>" +
       "</div>" +
     "</article>";
@@ -575,7 +682,7 @@
     var html = {
       status: renderStatus(state, d),
       quests: renderQuests(state, d),
-      diary: renderDiary(state),
+      diary: renderDiary(state, d),
       messenger: renderMessenger(state, d),
       save: renderSave(state, ctx)
     };

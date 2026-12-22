@@ -3,8 +3,12 @@
 
   var CM = (window.CM = window.CM || {});
 
-  var SCHEMA_VERSION = 2;
+  var SCHEMA_VERSION = 3;
   var CATEGORIES = ["餐饮", "饮品零食", "学习书本", "交通社交", "订阅其他"];
+  var MOODS = ["稳", "燃", "急", "爽", "记"];
+  var NOW_NOTE_MAX = 200;
+  var DIARY_TEXT_MAX = 120;
+  var RULE_TEXT_MAX = 60;
   var SOURCES = {
     seed: "示例",
     manual: "手动",
@@ -216,6 +220,9 @@
         activeTab: "status",
         scenario: scenario
       },
+      preferences: {
+        confirmOptionalWrites: true
+      },
       pet: {
         xp: preset.xp,
         greeting: preset.greeting
@@ -270,6 +277,7 @@
       }),
       diary: {
         nowNote: preset.nowNote,
+        nowNoteUpdatedAt: "",
         entries: preset.entries.map(function (entry) {
           return {
             id: entry.id,
@@ -291,6 +299,10 @@
   CM.seed = {
     SCHEMA_VERSION: SCHEMA_VERSION,
     CATEGORIES: CATEGORIES,
+    MOODS: MOODS,
+    NOW_NOTE_MAX: NOW_NOTE_MAX,
+    DIARY_TEXT_MAX: DIARY_TEXT_MAX,
+    RULE_TEXT_MAX: RULE_TEXT_MAX,
     SOURCES: SOURCES,
     SCENARIOS: SCENARIOS,
     SKINS: SKINS,

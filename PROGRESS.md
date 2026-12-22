@@ -1,7 +1,7 @@
 # CampusMate D 版开发总进度
 
 - 比赛：TRAE 全国大学生创造力大赛
-- 当前日期：2026-12-22
+- 当前日期：2026-12-23
 - 建议交稿：2026-12-24 前完成材料，2026-12-25 截止
 - 当前视觉基线：D 版像素掌机 RPG 风
 - 代码目录：`campusmate/`
@@ -10,12 +10,12 @@
 
 | 项目 | 内容 |
 |---|---|
-| 当前阶段 | S3：冒险日记、每日摘要、长期规矩、NOW 纸条、统一确认偏好 |
-| 状态 | S2 已完成并通过人工复验，可开启 S3 |
-| 当前存储 Key | `campusmate_trae_v1_state`（schemaVersion v2）；损坏备份 `campusmate_trae_v1_state_corrupt_backup`；档位切换备份 `campusmate_trae_v1_state_scenario_backup` |
+| 当前阶段 | S4 待开工（传令鸟、订阅 pending、导入导出与档位恢复） |
+| 状态 | S3 已完成并通过人工复验，可开启 S4 |
+| 当前存储 Key | `campusmate_trae_v1_state`（schemaVersion v3）；损坏备份 `campusmate_trae_v1_state_corrupt_backup`；档位切换备份 `campusmate_trae_v1_state_scenario_backup` |
 | 预览方式 | `cd campusmate` 后执行 `python -m http.server 4173`，访问 `http://127.0.0.1:4173/`；也可直接双击 `campusmate/index.html`（无模块和 fetch，file:// 可运行） |
-| Git 基线提交 | `f3de62c feat(s1): 像素掌机外壳与五页只读渲染` |
-| 最近更新 | 2026-12-22 |
+| Git 基线提交 | S3 提交见 Git 历史；上一阶段为 `5e87a57 feat(s2): 记账确认卡、快捷记账撤销与任务 XP 防刷` |
+| 最近更新 | 2026-12-23 |
 
 ## 已锁定产品与技术决策
 
@@ -37,14 +37,17 @@
 16. 学习 XP 固定「每小时 10XP」，每日上限 30XP；超限后只累计学习时长，不发放 XP（`study.xpDay` + `study.xpToday` 按日重置）。
 17. 撤销为单步内存栈（A/B/Y、手动/自然语言/小票写入、删除账单均可回滚），刷新页面后清空；任务勾选不进入撤销栈，靠取消勾选回退且 XP 不回收。
 18. schemaVersion 从 v1 升到 v2，新增字段全部在 `normalize()` 内做缺省迁移，不新增散落 Key。
+19. 每日冒险摘要由账本/任务/学习实时派生，不写入存档、不复制明细；手动日记只存 `diary.entries`（date/mood/text）。
+20. 统一确认偏好 `preferences.confirmOptionalWrites` 只控制非账务写入（NOW 纸条、手动日记、长期规矩启用/停用/新增）；自然语言记账、小票模拟与全部删除操作始终强制确认，不受该开关影响。
+21. 所有写入统一走 `askConfirm()` + `commitWrite()`（确认卡 → 模型写入 → 单步撤销记录 → 保存 → 渲染 → 提示），新增功能不再各写一套。
 
 ## 阶段计划
 
 | 阶段 | 目标 | 状态 | Session ID | Git 提交 | 验收结果 |
 |---|---|---|---|---|---|
-| S1 | 掌机外壳、五页结构、皮肤与档位、只读 seed、基础存储和自检 | 完成（待验收） | 6b2a93085ba45bbad92af546 | `f3de62c feat(s1): 像素掌机外壳与五页只读渲染` | 自检 6/6 PASS；1440/390 无横向溢出；损坏 JSON 备份回退通过 |
-| S2 | 记账确认、A/B/Y、小票模拟、任务拆解、XP 防刷与预算联动 | 完成（人工复验通过） | 6b2a96f65ba45bbad92af5fb | `feat(s2): 记账确认卡、快捷记账撤销与任务 XP 防刷` | 浏览器自检 12/12 PASS；固化核心断言 29/29 PASS；v1→v2 迁移、撤销、非法输入与 XP 幂等通过 |
-| S3 | 冒险日记、每日摘要、长期规矩、NOW 纸条、统一确认偏好 | 未开始 |  |  |  |
+| S1 | 掌机外壳、五页结构、皮肤与档位、只读 seed、基础存储和自检 | 完成（人工复验通过） | 6b2a93085ba45bbad92af546 | `f3de62c feat(s1): 像素掌机外壳与五页只读渲染` | 自检 6/6 PASS；1440/390 无横向溢出；损坏 JSON 备份回退通过 |
+| S2 | 记账确认、A/B/Y、小票模拟、任务拆解、XP 防刷与预算联动 | 完成（人工复验通过） | 6b2a96f65ba45bbad92af5fb | `5e87a57 feat(s2): 记账确认卡、快捷记账撤销与任务 XP 防刷` | 浏览器自检 12/12 PASS；固化核心断言 29/29 PASS；v1→v2 迁移、撤销、非法输入与 XP 幂等通过 |
+| S3 | 冒险日记、每日摘要、长期规矩、NOW 纸条、统一确认偏好 | 完成（人工复验通过） | 6b2a9bcb5ba45bbad92af6b8 | `feat(s3): 冒险日记摘要、NOW 纸条与长期规矩统一确认` | 浏览器自检 16/16 PASS；固化核心断言 57/57 PASS；v2→v3 迁移、NOW/日记/规矩增删启停与撤销、偏好开关通过 |
 | S4 | 传令鸟预览、防打扰判断、早报去重、订阅待确认、导入导出完善 | 未开始 |  |  |  |
 | S5 | 可选本地后端骨架、`.env.example`、Markdown/SQLite、Webhook 实验接口 | 未开始 |  |  |  |
 
@@ -86,6 +89,24 @@
 - S4 的传令鸟防打扰判定、消息落库、早报去重、订阅 pending 账单与完整导入导出。
 - S5 的本地后端、真实 OCR、大模型与 Webhook。
 
+## S3 范围
+
+### 要做
+
+- 冒险日记页：今日摘要卡由 `finance.ledger`（按当日）、任务/子步骤完成数、学习时长与今日 XP 实时派生，标注「实时派生 · 不写存档」。
+- 手动日记：独立存储在 `diary.entries`（`date` / `mood` / `text`），新增插入列表最前，删除二次确认，两者均可单步撤销。
+- NOW 纸条：`diary.nowNote` 开放编辑与落库，字数 200 上限、空值拦截、`diary.nowNoteUpdatedAt` 记录最近更新时间；状态页保留只读预览。
+- 长期规矩：新增（默认启用、重复与空值拦截）、启用/停用、删除（二次确认），全部可撤销；静默时段与渠道切换仍标 S4。
+- 统一确认偏好：`preferences.confirmOptionalWrites` 开关沉淀到存档页，仅作用于非账务写入；账务与删除始终 mandatory 确认。
+- 统一模式复用：`askConfirm()` + `commitWrite()` 管道，S2 的自然语言/小票/删除账目与 S3 三处写入共用同一套确认与撤销实现。
+- 自检从 12 项扩展到 16 项：新增「日记摘要与手动分离」「NOW 纸条校验与落库」「长期规矩增删启停」「统一确认偏好与 v3 迁移」，原 12 项不替换。
+- schemaVersion v2 → v3：新增 `preferences.confirmOptionalWrites`、`diary.nowNoteUpdatedAt`，全部在 `normalize()` 内做缺省迁移。
+
+### 暂不做
+
+- S4 的传令鸟防打扰判定、消息落库、早报去重、订阅 pending 账单与完整导入导出。
+- S5 的本地后端、真实 OCR、大模型与 Webhook。
+
 ## 验收证据记录
 
 ### S1（2026-12-22）
@@ -116,7 +137,7 @@
 
 - 完成时间：2026-12-22 23:36（Asia/Shanghai）
 - Session ID：6b2a96f65ba45bbad92af5fb
-- Git Commit：未提交；建议提交信息 `feat(s2): 记账确认卡、快捷记账撤销与任务 XP 防刷`
+- Git Commit：`5e87a57 feat(s2): 记账确认卡、快捷记账撤销与任务 XP 防刷`
 - 修改文件：
   - 新增 `campusmate/js/model.js`（账目/学习/任务/拆解/撤销的纯状态操作）、`campusmate/js/parser.js`（自然语言金额解析、分类识别、模拟小票解析）。
   - 修改 `campusmate/js/seed.js`（schemaVersion v2、`SOURCES`、XP 常量、A/B 快捷档、`study.xpDay/xpToday`、ledger `source`）。
@@ -155,17 +176,58 @@
   4. 学习 XP 每次按整小时折算（0.5h → 5XP），每日上限 30XP 后只累计时长；跨日自动重置依赖 `study.xpDay`。
   5. 390px 下任务「拆解」按钮与 XP 徽标同处一行，长标题会换行，触控热区仍偏小。
 
-## S3 交接（下一轮入口）
+### S3（2026-12-22）
 
-- 先读：`PROGRESS.md`、`HANDOFF.md`、`campusmate/js/storage.js`、`campusmate/js/model.js`、`campusmate/js/parser.js`、`campusmate/js/render.js`、`campusmate/js/app.js`。
-- 数据约定：金额一律整数分；日期 ISO；`dayLeft`、HP、EXP、等级、完成数全部运行时派生；XP 只在首次完成时发放并由 `xpGranted` 去重。
-- 存储：单 Key `campusmate_trae_v1_state`，当前 `schemaVersion=2`；再改结构继续升版本并在 `normalize()` 内补迁移。
-- S3 要接的写入路径：
-  - 冒险日记：基于账单/任务/学习派生每日摘要，手动日记单独存储，不与明细重复。
-  - NOW 纸条：开放编辑并落库（当前 `diary.nowNote` 只读）。
-  - 长期规矩：规则启用/停用与新增，保持二次确认与撤销策略一致。
-  - 统一确认偏好：把 S2 的确认卡/撤销模式沉淀为可复用偏好，避免每处各写一套。
-- 不要顺手做 S4 的传令鸟防打扰判定、消息落库、早报去重、订阅 pending 账单与导入导出。
+- 完成时间：2026-12-22 23:58（Asia/Shanghai）
+- Session ID：6b2a9bcb5ba45bbad92af6b8
+- Git Commit：未提交；建议提交信息 `feat(s3): 冒险日记摘要、NOW 纸条与长期规矩统一确认`
+- 修改文件：
+  - `campusmate/js/seed.js`：schemaVersion 3、`MOODS`、`NOW_NOTE_MAX=200`、`DIARY_TEXT_MAX=120`、`RULE_TEXT_MAX=60`、`preferences.confirmOptionalWrites`、`diary.nowNoteUpdatedAt`。
+  - `campusmate/js/storage.js`：v3 归一化（偏好缺省回退、NOW 更新时间缺省、迁移问题提示）。
+  - `campusmate/js/model.js`：`setNowNote` / `revertNowNote` / `addDiaryEntry` / `removeDiaryEntry` / `restoreDiaryEntry` / `addRule` / `setRuleEnabled` / `removeRule` / `restoreRule` / `setPreference`，并扩展 `undo()` 的 6 种 S3 撤销 op。
+  - `campusmate/js/render.js`：`derive()` 增加 `summary` / `diaryCount` / `ruleEnabled`，重写冒险日记页（摘要卡、NOW 编辑卡、手动日记表单与列表）、传令鸟规矩交互、存档页偏好开关与字段。
+  - `campusmate/js/app.js`：新增 `askConfirm()` / `commitWrite()` 统一管道（S2 记账、小票、删除账目、档位切换全部改走该管道）、S3 六个事件处理、自检 12 → 16 项、`CM.debug.getSummary()`。
+  - `campusmate/css/styles.css`：摘要格、NOW 编辑区、手动日记表单、规矩操作按钮、偏好块样式与 900/760px 适配。
+  - `campusmate/scripts/verify-core.cjs`：加载 `render.js`、v3 迁移断言、追加 S3 用例。
+- 预览方式：`cd campusmate` 后 `python -m http.server 4173`，访问 `http://127.0.0.1:4173/`
+- 自动化复验：`node campusmate/scripts/verify-core.cjs` 为 57/57 PASS（含 NOW 空值/超长拒绝、日记写入与撤销、摘要派生、规矩增删启停、偏好关闭保留、v2→v3 迁移）。
+- 浏览器实测（Chromium 1440×900 / 390×844，`agent-browser`）：
+  - `CM.debug.selfCheck()` 16/16 PASS（桌面与移动两个视口），console error 0，`scrollWidth === clientWidth`（390 视口 390/390）。
+  - 人工独立复验：从仓库根目录运行 `node campusmate/scripts/verify-core.cjs` 为 57/57 PASS；通过 CDP 在真实 390px 移动模拟下复跑页面自检为 16/16 PASS；已检查桌面日记、传令鸟规矩、移动日记和自检截图。
+  - NOW 纸条：改文 54 字后点「保存 NOW」弹确认卡 → 确认后写入 state 与 localStorage，`nowNoteUpdatedAt` 更新、撤销条显示「NOW 纸条 · 更新」；撤销后纸条回到 seed 原文。
+  - 手动日记：心情「燃」+ 内容提交弹确认卡 → 确认后 `diary.entries` 3 条、落库 3 条、摘要「手动日记 2 条（今日）」，撤销条「手动日记 · 燃」；空内容提交被拦截且不弹卡。
+  - 长期规矩：新增「每周日复盘本周支出并更新 NOW 纸条」→ 4 条且默认启用；点「停用」确认后 `enabled=false` 并落库；删除走强制确认后 3 条，撤销恢复为原位置且保留停用状态；重复规矩与空规矩均被拦截。
+  - 统一确认偏好：存档页取消勾选后 `preferences.confirmOptionalWrites=false` 并落库；此时新增规矩直接写入不弹卡（仍可撤销），而自然语言「奶茶 14」仍然强制弹确认卡且未确认前账本不变。
+  - v2 → v3 迁移：写入缺 `preferences` 与 `nowNoteUpdatedAt` 的 v2 存档后刷新，HUD 显示「存档结构已按 v3 修复 2 项」，偏好回退默认开启，自检 16/16 PASS。
+  - S2 回归：自然语言「食堂晚饭 18」确认后写入 1800 分 `source=nl`，撤销后账本与已花恢复原值。
+- 截图路径：
+  - 桌面 1440px 冒险日记页：`campusmate/screenshots/s3-desktop-diary.png`
+  - 桌面 1440px 传令鸟长期规矩：`campusmate/screenshots/s3-desktop-messenger.png`
+  - 桌面统一确认卡（停用规矩）：`campusmate/screenshots/s3-desktop-confirm-rule.png`
+  - 桌面 16/16 自检与偏好开关：`campusmate/screenshots/s3-desktop-selfcheck.png`
+  - 桌面状态页 NOW 只读预览：`campusmate/screenshots/s3-desktop-status.png`
+  - 移动 390px 冒险日记页：`campusmate/screenshots/s3-mobile-390-diary.png`
+  - 移动 390px 传令鸟页：`campusmate/screenshots/s3-mobile-390-messenger.png`
+  - 移动 390px 状态页：`campusmate/screenshots/s3-mobile-390-status.png`
+- 已知问题：
+  1. 任务与子步骤完成状态没有时间戳，摘要里的「任务进度」是当前快照而非严格「今日完成数」；如需按日统计，需在 S4 引入 `doneAt`。
+  2. 关闭统一确认偏好后，非账务写入直接落库，只靠撤销条回退；刷新页面后单步撤销失效。
+  3. NOW 纸条与日记编辑区在写入后会整体重渲染，未保存的输入会被丢弃（无草稿暂存）。
+  4. 摘要只统计当日账目与手动日记，跨日历史摘要不保留（派生值不落库的设计取舍）。
+  5. 390px 下规矩行的「启用/停用」与删除按钮压缩了规矩文本宽度，长规矩会折成两行。
+  6. 自检通过浮层可能短暂遮挡存档页底部说明，建议最终收口阶段调整 toast 位置或缩短停留时间。
+
+## S4 交接（下一轮入口）
+
+- 先读：`PROGRESS.md`、`HANDOFF.md`、`campusmate/js/storage.js`、`campusmate/js/model.js`、`campusmate/js/render.js`、`campusmate/js/app.js`。
+- 数据约定：金额一律整数分；日期 ISO；`dayLeft`、HP、EXP、等级、完成数、日记摘要全部运行时派生；XP 只在首次完成时发放并由 `xpGranted` 去重。
+- 存储：单 Key `campusmate_trae_v1_state`，当前 `schemaVersion=3`；再改结构继续升版本并在 `normalize()` 内补迁移。
+- 统一写入管道：新增任何写操作都用 `askConfirm({ mandatory })` → 模型函数 → `commitWrite({ undo, note, toast })`，不要绕开确认/撤销。
+- S4 要接的写入路径：
+  - 传令鸟：消息预览落库（`chat.messages` 追加）、渠道切换 `messenger.channel`、静默时段判定与早报去重。
+  - 订阅：到期账单进入 pending 确认流（新增 pending 结构需升 schemaVersion）。
+  - 导入导出：JSON 解析失败与结构不完整分开提示，导入覆盖前确认并备份。
+- 不要顺手做 S5 的本地后端、真实 OCR、大模型与 Webhook。
 - 自检基线：`CM.debug.selfCheck()` 必须继续保持全部 PASS；新增功能请追加检查项而不是替换。
 
 ## 变更日志
@@ -177,3 +239,6 @@
 - 2026-12-22：完成 S2，新增 `campusmate/js/model.js`、`campusmate/js/parser.js` 与七张验收截图；实现自然语言/手动/小票三条记账路径（确认卡 + 撤销）、A/B/Y 快捷操作、学习 XP 每日上限、任务与子任务勾选和本地预设拆解、删除账单二次确认，自检从 6 项扩展到 12 项全 PASS。
 - 2026-12-22：schemaVersion v1→v2，`normalize()` 补齐 `ledger[].source`、`study.xpDay`、`study.xpToday`，旧存档刷新后自动迁移并保留原数据。
 - 2026-12-22：人工复验 S2，新增 `campusmate/scripts/verify-core.cjs` 固化 29 项核心纯逻辑断言，同步更新 S2 验收状态与 S3 交接。
+- 2026-12-22：完成 S3，`schemaVersion` v2→v3，新增 `preferences.confirmOptionalWrites` 与 `diary.nowNoteUpdatedAt`；新增今日冒险摘要（派生）、NOW 纸条编辑落库、手动日记增删、长期规矩增删启停，并沉淀 `askConfirm()` + `commitWrite()` 统一确认/撤销管道；自检 12 → 16 项，核心断言 29 → 57 项，新增 8 张 S3 截图。
+- 2026-12-22：S3 实测发现并修复 `model.setNowNote()` 未返回 `note` 导致保存后组装撤销配置抛异常、数据未落库的问题。
+- 2026-12-23：人工复验 S3，57 项 Node 断言与 390px 浏览器 16 项自检均通过，更新 S3 验收状态与 S4 交接。

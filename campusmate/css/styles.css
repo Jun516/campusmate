@@ -453,6 +453,8 @@ ul { margin: 0; padding: 0; list-style: none; }
   gap: 10px;
 }
 
+.diary-grid { align-items: start; }
+
 .span-all { grid-column: 1 / -1; }
 .span-left { grid-column: 1; }
 .span-right { grid-column: 2; }
@@ -809,6 +811,178 @@ ul { margin: 0; padding: 0; list-style: none; }
   resize: vertical;
 }
 .now-textarea[readonly] { cursor: default; }
+
+.now-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.now-label {
+  display: block;
+  margin-bottom: 4px;
+  font-size: 10px;
+  font-weight: 800;
+  color: var(--ink-3);
+}
+
+.now-editor { min-height: 216px; }
+
+.now-count {
+  font-size: 10px;
+  font-weight: 900;
+  color: var(--ink-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.now-stamp {
+  flex: 1;
+  min-width: 120px;
+  font-size: 9.5px;
+  color: var(--ink-3);
+}
+
+.now-foot .px-btn { padding: 4px 10px; font-size: 10.5px; }
+
+/* ---------- S3: 今日摘要 ---------- */
+.summary-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 7px;
+  margin-bottom: 8px;
+}
+
+.summary-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 7px 9px;
+  background: var(--screen);
+  border: 1.5px solid var(--shell-edge);
+  border-radius: 4px;
+}
+
+.summary-k {
+  font-size: 9.5px;
+  font-weight: 800;
+  color: var(--ink-3);
+}
+
+.summary-v {
+  font-size: 11.5px;
+  font-weight: 900;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---------- S3: 手动日记 ---------- */
+.diary-form {
+  display: grid;
+  grid-template-columns: 74px minmax(0, 1fr);
+  gap: 6px;
+  padding: 8px;
+  margin-bottom: 8px;
+  background: var(--screen);
+  border: 1.5px solid var(--shell-edge);
+  border-radius: 5px;
+}
+
+.diary-form .form-field.is-mood { grid-column: 1; grid-row: 1; }
+.diary-form .form-field.is-text { grid-column: 1 / -1; }
+
+.diary-input {
+  width: 100%;
+  min-height: 62px;
+  padding: 6px 7px;
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--ink);
+  background: #FFFDF7;
+  border: 2px solid var(--shell-edge);
+  border-radius: 4px;
+  resize: vertical;
+}
+
+.diary-form .px-select {
+  width: 100%;
+  padding: 5px 7px;
+  font-size: 11.5px;
+}
+
+.diary-form .px-btn {
+  grid-column: 2;
+  padding: 5px 9px;
+  font-size: 11px;
+}
+
+.entry-tools {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+/* ---------- S3: 长期规矩 ---------- */
+.rule-add-form {
+  display: flex;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+.rule-add-form .px-input {
+  flex: 1;
+  min-width: 0;
+  padding: 5px 8px;
+  font-size: 11.5px;
+}
+
+.rule-add-form .px-btn {
+  flex-shrink: 0;
+  padding: 5px 9px;
+  font-size: 11px;
+}
+
+.rule-row.is-off { opacity: 0.72; }
+.rule-row.is-off .rule-dot { background: var(--ink-3); }
+.rule-row .mini-btn,
+.rule-row .row-x { flex-shrink: 0; }
+
+/* ---------- S3: 统一确认偏好 ---------- */
+.pref-block {
+  padding: 8px 9px;
+  margin-bottom: 10px;
+  background: var(--screen);
+  border: 1.5px dashed var(--shell-edge);
+  border-radius: 5px;
+}
+
+.pref-label {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  font-size: 11.5px;
+  font-weight: 800;
+  color: var(--ink);
+  cursor: pointer;
+}
+
+.pref-label input[type="checkbox"] {
+  width: 14px;
+  height: 14px;
+  margin-top: 2px;
+  flex-shrink: 0;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+.pref-hint {
+  margin-top: 4px;
+  font-size: 10px;
+  line-height: 1.5;
+  color: var(--ink-3);
+}
 
 /* ---------- quests: ledger ---------- */
 .summary-line {
@@ -1804,6 +1978,8 @@ ul { margin: 0; padding: 0; list-style: none; }
   .tab-keys { gap: 4px; }
   .tab-key { padding: 6px 2px; font-size: 11px; }
   .hero-top { gap: 10px; }
+  .now-editor { min-height: 150px; }
+  .summary-grid { grid-template-columns: repeat(auto-fit, minmax(132px, 1fr)); }
   .mascot-frame { width: 78px; height: 78px; }
   .mascot-frame svg { width: 64px; height: 64px; }
   .aby-deck { justify-content: stretch; }

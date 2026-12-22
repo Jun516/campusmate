@@ -249,6 +249,29 @@
     }
   }
 
+  /* ---------- 统一确认与撤销管道（S3 沉淀 S2 模式） ---------- */
+
+  // 非账务写入可按统一确认偏好跳过确认卡；账务写入与删除必须 mandatory。
+  function askConfirm(options) {
+    var opts = options || {};
+    var prefs = app.state && app.state.preferences ? app.state.preferences : {};
+    if (!opts.mandatory && prefs.confirmOptionalWrites === false) {
+      return Promise.resolve(true);
+    }
+    return openConfirm(opts);
+  }
+
+  function commitWrite(config) {
+    var cfg = config || {};
+    if (cfg.undo && Array.isArray(cfg.undo.ops) && cfg.undo.ops.length) {
+      setUndo(cfg.undo.label, cfg.undo.ops);
+    }
+    saveState();
+    render();
+    if (cfg.note) showNlNote(cfg.note);
+    if (cfg.toast) toast(cfg.toast);
+  }
+
   /* ---------- shell actions ---------- */
 
   function applySkin(skin) {
@@ -282,7 +305,8 @@
     var previous = app.state.settings.scenario;
     if (next === previous) return;
 
-    openConfirm({
+    askConfirm({
+      mandatory: true,
       title: "切换演示档位",
       body: "将载入「" + seed.SCENARIOS[next] + "」的 seed 演示数据，并覆盖当前本地存档。切换前会自动备份当前存档。",
       okText: "确认切换"
@@ -387,7 +411,8 @@
     }
 
     if (parsed.kind === "study") {
-      openConfirm({
+      askConfirm({
+        mandatory: true,
         title: "确认学习记录",
         body: "识别为「学习 " + parsed.hours + " 小时」。确认后累计学习时长，并按每日上限发放 XP。",
         okText: "确认记录",
@@ -402,7 +427,8 @@
       return;
     }
 
-    openConfirm({
+    askConfirm({
+      mandatory: true,
       title: "确认这笔支出",
       body: "从「" + text + "」识别出一笔支出，可先修改事由、金额与分类，确认后才写入账本。",
       okText: "确认记账",
@@ -487,7 +513,8 @@
     });
     if (!entry) return;
 
-    openConfirm({
+    askConfirm({
+      mandatory: true,
       title: "删除这笔账目",
       body: "「" + entry.note + "」" + money(entry.amountCents) + "（" + entry.date + "）将从此账本移除，本月已花与 HP 会同步刷新。",
       okText: "确认删除"
@@ -527,7 +554,8 @@
         '<span class="confirm-list-amt">—</span></div>';
     })).join("");
 
-    openConfirm({
+    askConfirm({
+      mandatory: true,
       title: "小票模拟识别确认",
       body: "共识别 " + parsed.items.length + " 笔，合计 " + money(parsed.totalCents) +
         (parsed.rejected.length ? "；" + parsed.rejected.length + " 行未识别（不会写入）" : "") + "。",
@@ -650,6 +678,228 @@
     saveState();
     render();
     toast("已拆解 " + result.added + " 个子任务（每个 +" + seed.SUBSTEP_XP + "XP）");
+  }
+
+  /* ---------- S3: NOW 纸条 / 手动日记 / 长期规矩 ---------- */
+
+  function syncNowCount() {
+    var input = qs("nowNoteInput");
+    var counter = qs("nowCount");
+    if (!input || !counter) return;
+    counter.textContent = input.value.length + " / " + seed.NOW_NOTE_MAX;
+  }
+
+  function onNowSave() {
+    var input = qs("nowNoteInput");
+    var text = input ? input.value : "";
+
+    var probe = cloneState(app.state);
+    var check = CM.model.setNowNote(probe, text);
+    if (!check.ok) {
+      toast(check.error);
+      showNlNote("NOW 纸条未保存：" + check.error);
+      if (input) input.focus();
+      return;
+    }
+    if (check.unchanged) {
+      toast("NOW 纸条内容没有变化");
+      return;
+    }
+
+    askConfirm({
+      title: "保存 NOW 纸条",
+      body: "确认把本周主线纸条更新为：「" + check.note + "」。保存后写入本地存档，并提供单步撤销。",
+      okText: "保存并落库"
+    }).then(function (ok) {
+      if (!ok) {
+        showNlNote("已取消：NOW 纸条没有保存。");
+        return;
+      }
+      var result = CM.model.setNowNote(app.state, text);
+      if (!result.ok) {
+        toast("保存失败：" + result.error);
+        return;
+      }
+      commitWrite({
+        undo: {
+          label: "NOW 纸条 · 更新",
+          ops: [{ kind: "now-note-revert", text: result.prev, prevUpdatedAt: result.prevUpdatedAt }]
+        },
+        note: "NOW 纸条已落库（" + result.note.length + " 字），可在下方撤销。",
+        toast: "NOW 纸条已保存（可撤销）"
+      });
+    });
+  }
+
+  function onDiarySubmit(event) {
+    if (event) event.preventDefault();
+    var textEl = qs("diaryText");
+    var moodEl = qs("diaryMood");
+    var text = textEl ? textEl.value : "";
+    var mood = moodEl ? moodEl.value : "记";
+
+    var probe = cloneState(app.state);
+    var check = CM.model.addDiaryEntry(probe, { text: text, mood: mood, date: todayIso() });
+    if (!check.ok) {
+      toast(check.error);
+      showNlNote("手动日记未写入：" + check.error);
+      if (textEl) textEl.focus();
+      return;
+    }
+
+    askConfirm({
+      title: "写入手动日记",
+      body: "心情「" + check.entry.mood + "」：" + check.entry.text + "（" + check.entry.text.length + " 字，仅存手动日记，不复制账目明细）",
+      okText: "写入日记"
+    }).then(function (ok) {
+      if (!ok) {
+        showNlNote("已取消：手动日记没有写入。");
+        return;
+      }
+      var result = CM.model.addDiaryEntry(app.state, { text: text, mood: mood, date: todayIso() });
+      if (!result.ok) {
+        toast("日记写入失败：" + result.error);
+        return;
+      }
+      commitWrite({
+        undo: { label: "手动日记 · " + result.entry.mood, ops: [{ kind: "diary-remove", id: result.entry.id }] },
+        note: "手动日记已写入（心情「" + result.entry.mood + "」），可在下方撤销。",
+        toast: "已写一条手动日记（可撤销）"
+      });
+    });
+  }
+
+  function onDiaryDelete(id) {
+    var entry = null;
+    app.state.diary.entries.forEach(function (item) {
+      if (item.id === id) entry = item;
+    });
+    if (!entry) return;
+
+    askConfirm({
+      mandatory: true,
+      title: "删除这条手动日记",
+      body: "「" + entry.text + "」（" + entry.date + "）将从日记中移除，删除后又可单步撤销恢复。",
+      okText: "确认删除"
+    }).then(function (ok) {
+      if (!ok) return;
+      var result = CM.model.removeDiaryEntry(app.state, id);
+      if (!result.ok) {
+        toast(result.error);
+        return;
+      }
+      commitWrite({
+        undo: { label: "删除日记 · " + result.entry.mood, ops: [{ kind: "diary-restore", entry: result.entry, index: result.index }] },
+        note: "已删除一条手动日记，可在下方撤销恢复。",
+        toast: "已删除日记（可撤销）"
+      });
+    });
+  }
+
+  function findRuleById(id) {
+    var found = null;
+    app.state.messenger.rules.forEach(function (rule) {
+      if (rule.id === id) found = rule;
+    });
+    return found;
+  }
+
+  function onRuleToggle(id, enabled) {
+    var rule = findRuleById(id);
+    if (!rule) return;
+
+    askConfirm({
+      title: enabled ? "启用长期规矩" : "停用长期规矩",
+      body: "「" + rule.text + "」将" + (enabled ? "重新启用，传令鸟预览会再次纳入该规矩。" : "停用，预览与后续判定不再使用该规矩。"),
+      okText: enabled ? "确认启用" : "确认停用"
+    }).then(function (ok) {
+      if (!ok) return;
+      var result = CM.model.setRuleEnabled(app.state, id, enabled);
+      if (!result.ok) {
+        toast(result.error);
+        return;
+      }
+      if (result.unchanged) {
+        toast("规矩状态没有变化");
+        return;
+      }
+      commitWrite({
+        undo: { label: "规矩 · " + (enabled ? "启用" : "停用"), ops: [{ kind: "rule-toggle", id: id, prev: result.prev }] },
+        note: "长期规矩已" + (enabled ? "启用" : "停用") + "，可在下方撤销。",
+        toast: "已" + (enabled ? "启用" : "停用") + "该规矩（可撤销）"
+      });
+    });
+  }
+
+  function onRuleAdd(event) {
+    if (event) event.preventDefault();
+    var input = qs("ruleText");
+    var text = input ? input.value : "";
+
+    var probe = cloneState(app.state);
+    var check = CM.model.addRule(probe, { text: text });
+    if (!check.ok) {
+      toast(check.error);
+      showNlNote("新增规矩未写入：" + check.error);
+      if (input) input.focus();
+      return;
+    }
+
+    askConfirm({
+      title: "新增长期规矩",
+      body: "「" + check.rule.text + "」将加入长期规矩列表（默认启用）。",
+      okText: "添加规矩"
+    }).then(function (ok) {
+      if (!ok) {
+        showNlNote("已取消：没有新增长期规矩。");
+        return;
+      }
+      var result = CM.model.addRule(app.state, { text: text });
+      if (!result.ok) {
+        toast("新增失败：" + result.error);
+        return;
+      }
+      commitWrite({
+        undo: { label: "规矩 · 新增", ops: [{ kind: "rule-remove", id: result.rule.id }] },
+        note: "长期规矩已新增并默认启用，可在下方撤销。",
+        toast: "已新增长期规矩（可撤销）"
+      });
+    });
+  }
+
+  function onRuleDelete(id) {
+    var rule = findRuleById(id);
+    if (!rule) return;
+
+    askConfirm({
+      mandatory: true,
+      title: "删除长期规矩",
+      body: "「" + rule.text + "」将被永久移除（可单步撤销）。删除长期规矩属于破坏性操作，必须二次确认。",
+      okText: "确认删除"
+    }).then(function (ok) {
+      if (!ok) return;
+      var result = CM.model.removeRule(app.state, id);
+      if (!result.ok) {
+        toast(result.error);
+        return;
+      }
+      commitWrite({
+        undo: { label: "删除规矩 · " + result.rule.text, ops: [{ kind: "rule-restore", rule: result.rule, index: result.index }] },
+        note: "长期规矩已删除，可在下方撤销恢复。",
+        toast: "已删除长期规矩（可撤销）"
+      });
+    });
+  }
+
+  function onPrefChange(checked) {
+    var result = CM.model.setPreference(app.state, "confirmOptionalWrites", Boolean(checked));
+    if (!result.ok) {
+      toast("偏好更新失败：" + result.error);
+      return;
+    }
+    saveState();
+    render();
+    toast(checked ? "已开启：非账务写入先弹确认卡" : "已关闭：非账务写入直接落库（仍可撤销）");
   }
 
   /* ---------- self check ---------- */
@@ -902,6 +1152,94 @@
     }
     push("子任务拆解去重", splitOk, splitDetail);
 
+    var diaryGuard = clone();
+    var diarySummary = CM.render.derive(diaryGuard).summary;
+    var todayItems = diaryGuard.finance.ledger.filter(function (item) { return item.date === todayIso(); });
+    var todaySpendSum = todayItems.reduce(function (sum, item) { return sum + item.amountCents; }, 0);
+    var ledgerCountBeforeDiary = diaryGuard.finance.ledger.length;
+    var spentBeforeDiary = CM.render.derive(diaryGuard).spent;
+    var diaryAdded = CM.model.addDiaryEntry(diaryGuard, { text: "自检：手动日记与账目明细分离", mood: "稳" });
+    var diaryAfter = CM.render.derive(diaryGuard);
+    var diarySepOk = diarySummary.date === todayIso() &&
+      diarySummary.spendCents === todaySpendSum &&
+      diarySummary.count === todayItems.length &&
+      diaryAdded.ok &&
+      diaryAfter.spent === spentBeforeDiary &&
+      diaryAfter.summary.spendCents === todaySpendSum &&
+      diaryAfter.summary.manualCount === diarySummary.manualCount + 1 &&
+      diaryGuard.finance.ledger.length === ledgerCountBeforeDiary;
+    push(
+      "日记摘要与手动分离",
+      diarySepOk,
+      "今日支出 " + money(diarySummary.spendCents) + " · " + diarySummary.count + " 笔由账本派生；写入手动日记后账本 " +
+        diaryGuard.finance.ledger.length + " 笔、已花 " + money(diaryAfter.spent) + " 不变，今日日记 " + diaryAfter.summary.manualCount + " 条"
+    );
+
+    var nowGuard = clone();
+    var nowPrev = nowGuard.diary.nowNote;
+    var nowEmpty = CM.model.setNowNote(nowGuard, "   ");
+    var nowTooLong = CM.model.setNowNote(nowGuard, new Array(seed.NOW_NOTE_MAX + 2).join("字"));
+    var nowWrite = CM.model.setNowNote(nowGuard, "S3 自检 NOW 纸条：本周先刷完两套阅读真题。");
+    var nowStored = nowGuard.diary.nowNote;
+    var nowUndo = CM.model.undo(nowGuard, {
+      label: "自检",
+      ops: [{ kind: "now-note-revert", text: nowWrite.prev, prevUpdatedAt: nowWrite.prevUpdatedAt }]
+    });
+    var nowOk = !nowEmpty.ok && !nowTooLong.ok && nowWrite.ok &&
+      nowStored.indexOf("S3 自检 NOW 纸条") === 0 &&
+      nowUndo.ok && nowGuard.diary.nowNote === nowPrev;
+    push(
+      "NOW 纸条校验与落库",
+      nowOk,
+      "空值与超 " + seed.NOW_NOTE_MAX + " 字被拒绝；合法写入后可撤销回原纸条（" + nowPrev.length + " 字）"
+    );
+
+    var ruleGuard = clone();
+    var ruleCountBefore = ruleGuard.messenger.rules.length;
+    var ruleEmpty = CM.model.addRule(ruleGuard, { text: "   " });
+    var ruleAdded = CM.model.addRule(ruleGuard, { text: "自检规矩：每周日复盘本周支出" });
+    var ruleDup = CM.model.addRule(ruleGuard, { text: "自检规矩：每周日复盘本周支出" });
+    var ruleOff = CM.model.setRuleEnabled(ruleGuard, ruleAdded.rule.id, false);
+    var ruleRemoved = CM.model.removeRule(ruleGuard, ruleAdded.rule.id);
+    var ruleUndo = CM.model.undo(ruleGuard, {
+      label: "自检",
+      ops: [{ kind: "rule-restore", rule: ruleRemoved.rule, index: ruleRemoved.index }]
+    });
+    var restoredRule = null;
+    ruleGuard.messenger.rules.forEach(function (rule) {
+      if (ruleAdded.ok && rule.id === ruleAdded.rule.id) restoredRule = rule;
+    });
+    var ruleOk = !ruleEmpty.ok && ruleAdded.ok && !ruleDup.ok &&
+      ruleOff.ok && ruleOff.prev === true && ruleRemoved.ok && ruleUndo.ok &&
+      Boolean(restoredRule) && restoredRule.enabled === false &&
+      ruleGuard.messenger.rules.length === ruleCountBefore + 1;
+    push(
+      "长期规矩增删启停",
+      ruleOk,
+      "空规矩与重复规矩被拒绝；新增 → 停用 → 删除 → 撤销恢复后共 " + ruleGuard.messenger.rules.length +
+        " 条，恢复项状态为「停用」"
+    );
+
+    var prefGuard = clone();
+    var prefDefaultOn = prefGuard.preferences.confirmOptionalWrites === true;
+    var prefSet = CM.model.setPreference(prefGuard, "confirmOptionalWrites", false);
+    var prefReject = CM.model.setPreference(prefGuard, "unknownPreference", true);
+    var prefNormalized = CM.storage.normalize(JSON.parse(JSON.stringify(prefGuard)));
+    var legacyPref = clone();
+    delete legacyPref.preferences;
+    legacyPref.schemaVersion = 2;
+    var migratedPref = CM.storage.normalize(legacyPref);
+    var prefOk = prefDefaultOn && prefSet.ok && !prefReject.ok &&
+      prefNormalized.state.preferences.confirmOptionalWrites === false &&
+      prefNormalized.state.schemaVersion === CM.storage.SCHEMA_VERSION &&
+      migratedPref.state.preferences.confirmOptionalWrites === true &&
+      migratedPref.state.schemaVersion === CM.storage.SCHEMA_VERSION;
+    push(
+      "统一确认偏好与 v3 迁移",
+      prefOk,
+      "默认开启；未知偏好被拒绝；关闭后可被 normalize 保留；v2 存档缺偏好时回退默认并升到 v" + CM.storage.SCHEMA_VERSION
+    );
+
     var info = CM.storage.getInfo();
     var schemaOk = state.schemaVersion === CM.storage.SCHEMA_VERSION && info.schemaVersion === CM.storage.SCHEMA_VERSION;
     var storageOk = schemaOk && info.hasState && info.bytes > 0 && !info.memory;
@@ -1038,6 +1376,65 @@
       });
     }
 
+    var diaryPanel = qs("panel-diary");
+    if (diaryPanel) {
+      diaryPanel.addEventListener("submit", function (event) {
+        if (event.target && event.target.id === "diaryForm") {
+          event.preventDefault();
+          onDiarySubmit(event);
+        }
+      });
+
+      diaryPanel.addEventListener("input", function (event) {
+        if (event.target && event.target.id === "nowNoteInput") syncNowCount();
+      });
+
+      diaryPanel.addEventListener("click", function (event) {
+        var target = event.target;
+        if (!target || !target.closest) return;
+
+        if (target.closest("#nowSaveBtn")) {
+          event.preventDefault();
+          onNowSave();
+          return;
+        }
+
+        var delBtn = target.closest("[data-del-entry]");
+        if (delBtn) {
+          event.preventDefault();
+          onDiaryDelete(delBtn.getAttribute("data-del-entry"));
+        }
+      });
+    }
+
+    var messengerPanel = qs("panel-messenger");
+    if (messengerPanel) {
+      messengerPanel.addEventListener("submit", function (event) {
+        if (event.target && event.target.id === "ruleForm") {
+          event.preventDefault();
+          onRuleAdd(event);
+        }
+      });
+
+      messengerPanel.addEventListener("click", function (event) {
+        var target = event.target;
+        if (!target || !target.closest) return;
+
+        var toggleBtn = target.closest("[data-rule-toggle]");
+        if (toggleBtn) {
+          event.preventDefault();
+          onRuleToggle(toggleBtn.getAttribute("data-rule-toggle"), toggleBtn.getAttribute("data-rule-next") === "1");
+          return;
+        }
+
+        var delBtn = target.closest("[data-del-rule]");
+        if (delBtn) {
+          event.preventDefault();
+          onRuleDelete(delBtn.getAttribute("data-del-rule"));
+        }
+      });
+    }
+
     var savePanel = qs("panel-save");
     if (savePanel) {
       savePanel.addEventListener("click", function (event) {
@@ -1048,6 +1445,10 @@
         var nextBtn = qs("selfCheckBtn");
         if (nextBtn) nextBtn.focus();
         toast(app.selfCheckResult.ok ? "自检通过：全部检查 PASS" : "自检发现问题，请查看 FAIL 项");
+      });
+
+      savePanel.addEventListener("change", function (event) {
+        if (event.target && event.target.id === "prefConfirm") onPrefChange(event.target.checked);
       });
     }
 
@@ -1076,7 +1477,7 @@
     render();
 
     if (window.console && window.console.info) {
-      window.console.info("[CampusMate] S2 ready · storage=" + CM.storage.KEY + " · schema=v" + CM.storage.SCHEMA_VERSION);
+      window.console.info("[CampusMate] S3 ready · storage=" + CM.storage.KEY + " · schema=v" + CM.storage.SCHEMA_VERSION);
       window.console.info("[CampusMate] 运行 CM.debug.selfCheck() 可执行自检");
     }
 
@@ -1091,6 +1492,7 @@
     selfCheck: runSelfCheck,
     getState: function () { return app.state; },
     getUndo: function () { return app.undo; },
+    getSummary: function () { return CM.render.derive(app.state).summary; },
     getInfo: function () {
       var info = CM.storage.getInfo();
       info.meta = app.meta;

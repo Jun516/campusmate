@@ -106,8 +106,7 @@
     var activeTab = seed.TABS.indexOf(rawSettings.activeTab) >= 0 ? rawSettings.activeTab : "status";
     if (seed.TABS.indexOf(rawSettings.activeTab) < 0) issues.push("页签字段非法，已回退状态页");
 
-    var rawPet = isObj(raw.pet) ? raw.pet : {};
-    var pet = {
+    var rawPet = isObj(raw.pet) ? raw.pet : {};    var pet = {
       xp: Math.max(0, asInt(rawPet.xp, fallback.pet.xp)),
       greeting: asString(rawPet.greeting, fallback.pet.greeting)
     };
@@ -233,6 +232,16 @@
       subscriptions = fallback.subscriptions;
     }
 
+    var rawPreferences = isObj(raw.preferences) ? raw.preferences : {};
+    var preferences = {
+      confirmOptionalWrites: typeof rawPreferences.confirmOptionalWrites === "boolean"
+        ? rawPreferences.confirmOptionalWrites
+        : true
+    };
+    if (typeof rawPreferences.confirmOptionalWrites !== "boolean") {
+      issues.push("统一确认偏好缺失，已回退默认（非账务写入先确认）");
+    }
+
     var rawDiary = isObj(raw.diary) ? raw.diary : {};
     var entries = [];
     if (Array.isArray(rawDiary.entries)) {
@@ -288,6 +297,7 @@
         activeTab: activeTab,
         scenario: scenario
       },
+      preferences: preferences,
       pet: pet,
       finance: {
         monthKey: asString(rawFinance.monthKey, fallback.finance.monthKey),
@@ -299,6 +309,7 @@
       subscriptions: subscriptions,
       diary: {
         nowNote: asString(rawDiary.nowNote, fallback.diary.nowNote),
+        nowNoteUpdatedAt: asString(rawDiary.nowNoteUpdatedAt, ""),
         entries: entries
       },
       chat: { messages: messages },
