@@ -39,7 +39,7 @@ const context = {
 context.globalThis = context;
 vm.createContext(context);
 
-for (const file of ['seed.js', 'parser.js', 'model.js', 'render.js', 'storage.js']) {
+for (const file of ['seed.js', 'parser.js', 'model.js', 'render.js', 'storage.js', 'exporters.js']) {
   vm.runInContext(fs.readFileSync(path.join(jsDir, file), 'utf8'), context, { filename: file });
 }
 
@@ -479,5 +479,38 @@ assert(
 
 const overwriteBackup = CM.storage.backupOverwrite(freshState(), 'verify-import');
 assert(overwriteBackup.ok && CM.storage.getInfo().overwrite.savedAt, '导入覆盖前备份可写入并读取');
+
+// ---------- S5：Markdown / SQLite / Webhook 导出 ----------
+const exportState = freshState();
+const md = CM.exporters.buildMarkdown(exportState);
+assert(md.indexOf('# CampusMate 存档导出') === 0, 'Markdown 导出以标题开头');
+assert(
+  md.indexOf('## 2. 本月账本（' + exportState.finance.ledger.length + ' 笔）') >= 0,
+  'Markdown 账本小节与账目数量一致'
+);
+assert(/¥\d[\d,]*\.\d{2}/.test(md), 'Markdown 金额统一两位小数');
+assert(md.indexOf(exportState.finance.ledger[0].note) >= 0, 'Markdown 含账目明细事由');
+assert(md.indexOf('## 10. 长期规矩') >= 0 && md.indexOf('## 8. 冒险日记') >= 0, 'Markdown 含日记与长期规矩小节');
+
+const sqlDump = CM.exporters.buildSqlDump(exportState);
+assert(sqlDump.indexOf('CREATE TABLE IF NOT EXISTS ledger') >= 0, 'SQL 脚本包含账本建表');
+assert(sqlDump.indexOf('amount_cents INTEGER NOT NULL') >= 0, 'SQL 金额字段为整数分');
+assert(
+  (sqlDump.match(/INSERT INTO ledger/g) || []).length === exportState.finance.ledger.length,
+  'SQL 账本 INSERT 数量与账目一致'
+);
+const stepTotal = exportState.tasks.reduce((sum, task) => sum + task.substeps.length, 0);
+assert((sqlDump.match(/INSERT INTO task_steps/g) || []).length === stepTotal, 'SQL 子步骤 INSERT 数量一致');
+assert(sqlDump.indexOf('INSERT INTO campusmate_meta') >= 0, 'SQL 含元信息写入（概览与档位）');
+
+const quoteState = freshState();
+CM.model.addLedger(quoteState, { note: "自检'引号", amountCents: 999, category: '餐饮' });
+assert(CM.exporters.buildSqlDump(quoteState).indexOf("自检''引号") >= 0, 'SQL 单引号按 SQLite 规则转义');
+
+const hook = CM.exporters.buildWebhookPayload(exportState);
+assert(hook.experimental === true && hook.delivery === 'local-preview-only', 'Webhook 载荷标记实验性与本地预览');
+assert(hook.summary.budgetCents === exportState.finance.monthlyBudgetCents, 'Webhook 摘要预算取整数分');
+assert(Array.isArray(hook.digest) && hook.digest.length >= 2, 'Webhook 摘要包含多条本地派生简报');
+assert(JSON.stringify(hook).indexOf('http') < 0, 'Webhook 载荷不含任何外部地址');
 
 console.log(`\n${passed} assertions passed`);

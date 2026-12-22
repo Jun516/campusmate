@@ -1304,6 +1304,57 @@
     });
   }
 
+  /* ---------- S5: Markdown / SQLite 导出与实验 Webhook 载荷 ---------- */
+
+  function downloadText(filename, text, mime) {
+    var blob = new Blob([text], { type: mime });
+    var url = URL.createObjectURL(blob);
+    var link = document.createElement("a");
+    link.href = url;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    window.setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+  }
+
+  function onExportMarkdown() {
+    try {
+      var text = CM.exporters.buildMarkdown(app.state, { source: "浏览器本地导出" });
+      downloadText("campusmate-" + todayIso() + ".md", text, "text/markdown;charset=utf-8");
+      showNlNote("已生成 Markdown（" + text.length + " 字符）：概览、账本、订阅、任务、日记与规矩；纯本地生成，无网络请求。");
+      toast("已生成 Markdown 下载");
+    } catch (err) {
+      toast("Markdown 导出失败：" + (err && err.message ? err.message : "未知错误"));
+    }
+  }
+
+  function onExportSql() {
+    try {
+      var text = CM.exporters.buildSqlDump(app.state);
+      downloadText("campusmate-" + todayIso() + ".sql", text, "application/sql;charset=utf-8");
+      showNlNote("已生成 SQLite 建库脚本：金额字段为整数分（*_cents），可在本地用 sqlite3 导入。");
+      toast("已生成 SQLite 脚本下载");
+    } catch (err) {
+      toast("SQLite 导出失败：" + (err && err.message ? err.message : "未知错误"));
+    }
+  }
+
+  function onWebhookPreview() {
+    var pre = qs("webhookPreview");
+    try {
+      var payload = CM.exporters.buildWebhookPayload(app.state);
+      if (pre) {
+        pre.textContent = JSON.stringify(payload, null, 2);
+        pre.hidden = false;
+      }
+      showNlNote("Webhook 载荷仅为实验性本地预览：不会发起网络请求，也不接第三方推送。");
+      toast("已生成实验性 Webhook 载荷（本地预览）");
+    } catch (err) {
+      toast("Webhook 载荷生成失败：" + (err && err.message ? err.message : "未知错误"));
+    }
+  }
+
   /* ---------- self check ---------- */
 
   function isIsoDate(value) {
@@ -1772,6 +1823,69 @@
       "scrollWidth " + root.scrollWidth + " / clientWidth " + root.clientWidth + " px"
     );
 
+    var mdText = "";
+    var mdError = "";
+    try {
+      mdText = CM.exporters.buildMarkdown(clone(), { source: "自检" });
+    } catch (err) {
+      mdError = err && err.message ? err.message : "unknown error";
+    }
+    var firstLedgerNote = state.finance.ledger.length ? state.finance.ledger[0].note : "";
+    var mdOk = mdText.length > 200 &&
+      mdText.indexOf("## 2. 本月账本（" + state.finance.ledger.length + " 笔）") >= 0 &&
+      mdText.indexOf("## 10. 长期规矩") >= 0 &&
+      /¥\d[\d,]*\.\d{2}/.test(mdText) &&
+      (!firstLedgerNote || mdText.indexOf(firstLedgerNote) >= 0);
+    push(
+      "Markdown 导出完整性",
+      mdOk,
+      mdOk
+        ? "含概览/账本/任务/订阅/日记/规矩，" + state.finance.ledger.length + " 笔账目均为两位小数金额"
+        : "Markdown 导出一致性异常" + (mdError ? "：" + mdError : "")
+    );
+
+    var sqlGuard = clone();
+    CM.model.addLedger(sqlGuard, { note: "自检'引号测试", amountCents: 1234, category: "餐饮" });
+    var sqlDump = "";
+    try {
+      sqlDump = CM.exporters.buildSqlDump(sqlGuard);
+    } catch (err) {
+      sqlDump = "";
+    }
+    var ledgerInserts = (sqlDump.match(/INSERT INTO ledger/g) || []).length;
+    var sqlEscaped = sqlDump.indexOf("自检''引号测试") >= 0;
+    var sqlOk = sqlDump.indexOf("CREATE TABLE IF NOT EXISTS ledger") >= 0 &&
+      sqlDump.indexOf("amount_cents INTEGER NOT NULL") >= 0 &&
+      ledgerInserts === sqlGuard.finance.ledger.length &&
+      sqlEscaped;
+    push(
+      "SQLite 脚本与整数分",
+      sqlOk,
+      "账本 INSERT " + ledgerInserts + " 条 / 账目 " + sqlGuard.finance.ledger.length +
+        " 笔，金额为整数分字段；单引号转义" + (sqlEscaped ? "通过" : "失败")
+    );
+
+    var hookPayload = null;
+    try {
+      hookPayload = CM.exporters.buildWebhookPayload(clone());
+    } catch (err) {
+      hookPayload = null;
+    }
+    var hookJson = hookPayload ? JSON.stringify(hookPayload) : "";
+    var hookOk = Boolean(hookPayload) &&
+      hookPayload.experimental === true &&
+      hookPayload.delivery === "local-preview-only" &&
+      hookPayload.summary.budgetCents === state.finance.monthlyBudgetCents &&
+      Array.isArray(hookPayload.digest) && hookPayload.digest.length >= 2 &&
+      hookJson.indexOf("http") < 0;
+    push(
+      "Webhook 实验载荷",
+      hookOk,
+      hookOk
+        ? "标记 experimental · local-preview-only，摘要 " + hookPayload.digest.length + " 条；载荷不含外部地址，仅本地预览"
+        : "Webhook 载荷异常"
+    );
+
     var ok = checks.every(function (check) { return check.pass; });
     var result = { ok: ok, checks: checks, checkedAt: nowIso() };
 
@@ -2045,6 +2159,24 @@
         if (target.closest("#restoreScenarioBtn")) {
           event.preventDefault();
           onRestoreScenario();
+          return;
+        }
+
+        if (target.closest("#exportMdBtn")) {
+          event.preventDefault();
+          onExportMarkdown();
+          return;
+        }
+
+        if (target.closest("#exportSqlBtn")) {
+          event.preventDefault();
+          onExportSql();
+          return;
+        }
+
+        if (target.closest("#webhookPreviewBtn")) {
+          event.preventDefault();
+          onWebhookPreview();
         }
       });
 
@@ -2078,7 +2210,7 @@
     render();
 
     if (window.console && window.console.info) {
-      window.console.info("[CampusMate] S3 ready · storage=" + CM.storage.KEY + " · schema=v" + CM.storage.SCHEMA_VERSION);
+      window.console.info("[CampusMate] S5 ready · storage=" + CM.storage.KEY + " · schema=v" + CM.storage.SCHEMA_VERSION);
       window.console.info("[CampusMate] 运行 CM.debug.selfCheck() 可执行自检");
     }
 

@@ -744,6 +744,29 @@
             : "暂无档位备份：切换一次演示档位后即可恢复") + "</span>" +
         "</div>" +
       "</div>" +
+      '<div class="io-block s5-block">' +
+        '<div class="briefing-head"><span class="briefing-title">S5 · 本地后端与导出</span>' +
+          badge("实验性 · 不接外部推送", "honest") + "</div>" +
+        '<p class="io-hint">导出内容由浏览器本地生成，双击 index.html（file://）同样可用；本地后端只监听 127.0.0.1，' +
+          "不接真实 OCR、大模型或第三方推送，也不会发起出站网络请求。</p>" +
+        '<div class="io-actions">' +
+          '<button type="button" class="px-btn" id="exportMdBtn">下载 Markdown</button>' +
+          '<button type="button" class="px-btn" id="exportSqlBtn">下载 SQLite 脚本</button>' +
+          '<button type="button" class="px-btn" id="webhookPreviewBtn">预览 Webhook 载荷</button>' +
+        "</div>" +
+        '<pre class="hook-preview" id="webhookPreview" hidden></pre>' +
+        '<details class="s5-detail">' +
+          "<summary>本地后端骨架与接口（可选，需手动启动）</summary>" +
+          "<ul>" +
+            "<li><code>node server/index.js</code> → http://127.0.0.1:4180/（同时托管本页静态文件）</li>" +
+            "<li><code>GET /api/health</code> 健康检查与开关状态</li>" +
+            "<li><code>POST /api/export/markdown</code> 传入 <code>{\"state\": {...}}</code> 返回 Markdown</li>" +
+            "<li><code>POST /api/export/sqlite</code> 生成 SQL 脚本；Node 支持时同时落 .sqlite3</li>" +
+            "<li><code>POST /api/webhook/experimental</code> 默认关闭，仅追加本地 outbox，不真实推送</li>" +
+            "<li>配置参考 <code>.env.example</code>（占位符，真实 .env 已被忽略，不提交密钥）</li>" +
+          "</ul>" +
+        "</details>" +
+      "</div>" +
       '<div class="action-row">' +
         '<button type="button" class="px-btn primary" id="selfCheckBtn">运行自检</button>' +
       "</div>" +
@@ -753,7 +776,7 @@
         "<div><b>S2 已完成：</b>自然语言确认卡、手动记账、小票模拟、A/B/Y 快捷与撤销、任务勾选与拆解、XP 幂等与每日上限。</div>" +
         "<div><b>S3 已完成：</b>今日冒险摘要（派生）、NOW 纸条编辑落库、手动日记增删、长期规矩增删启停、统一确认与撤销复用。</div>" +
         "<div><b>S4 已完成：</b>传令鸟早报落库与按日去重、静默时段判定、渠道切换、本地规则问答、订阅待确认账单、导入分流与旧档位恢复。</div>" +
-        "<div><b>S5 未开始：</b>可选本地后端、Markdown/SQLite 与 Webhook 实验接口。</div>" +
+        "<div><b>S5 已完成：</b>可选本地后端骨架与 .env.example、Markdown/SQLite 导出、实验性 Webhook 载荷（仅本地预览，不接真实推送）。</div>" +
       "</div>" +
     "</article>";
   }

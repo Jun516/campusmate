@@ -7,6 +7,12 @@
 ```text
 trae/
 ├─ campusmate/             # TRAE 实际生成和迭代的项目代码
+│  ├─ index.html           # 掌机入口（纯静态，双击 file:// 可运行）
+│  ├─ js/ css/             # 前端脚本与像素风样式
+│  ├─ server/              # 可选本地后端骨架（实验性，仅监听 127.0.0.1）
+│  ├─ scripts/             # verify-core / verify-server 零依赖复验脚本
+│  ├─ screenshots/         # 各阶段验收截图
+│  └─ .env.example         # 本地后端配置占位符（不含真实密钥）
 ├─ reference/
 │  └─ d-version/           # D 版像素掌机 RPG 风参考材料
 │     ├─ campusmate-d-product-spec.html

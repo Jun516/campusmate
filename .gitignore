@@ -31,3 +31,7 @@ Thumbs.db
 
 # TRAE generated share packages
 .trae-html-share-packages/
+
+# CampusMate local backend runtime output (S5 experimental)
+campusmate/server/out/
+*.sqlite3

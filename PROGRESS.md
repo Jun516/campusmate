@@ -10,11 +10,11 @@
 
 | 项目 | 内容 |
 |---|---|
-| 当前阶段 | S5 可选本地后端、导出与实验 Webhook（未开始） |
-| 状态 | S4 已完成并通过人工复验，可按时间盒决定是否开启 S5 |
+| 当前阶段 | S5 可选本地后端、导出与实验 Webhook（已完成） |
+| 状态 | S1–S5 全部完成并通过人工复验，待提交与材料收尾 |
 | 当前存储 Key | `campusmate_trae_v1_state`（schemaVersion v4）；损坏备份 `campusmate_trae_v1_state_corrupt_backup`；档位切换备份 `campusmate_trae_v1_state_scenario_backup`；导入覆盖/恢复前备份 `campusmate_trae_v1_state_overwrite_backup` |
-| 预览方式 | `cd campusmate` 后执行 `python -m http.server 4173`，访问 `http://127.0.0.1:4173/`；也可直接双击 `campusmate/index.html`（无模块和 fetch，file:// 可运行） |
-| Git 基线提交 | S4 提交见 Git 历史；上一阶段为 `ac36d03 feat(s3): 冒险日记摘要、NOW 纸条与长期规矩统一确认` |
+| 预览方式 | 纯静态：`cd campusmate` 后执行 `python -m http.server 4173`，访问 `http://127.0.0.1:4173/`；或直接双击 `campusmate/index.html`（无模块和 fetch，file:// 可运行）。可选本地后端：`node campusmate/server/index.js` 后访问 `http://127.0.0.1:4180/` |
+| Git 基线提交 | S5 提交见 Git 历史；上一阶段为 `9679b06 feat(s4): 传令鸟早报落库、订阅待确认与导入恢复` |
 | 最近更新 | 2026-12-23 |
 
 ## 已锁定产品与技术决策
@@ -45,6 +45,11 @@
 24. 导入覆盖与「恢复旧档位」前统一写 `campusmate_trae_v1_state_overwrite_backup`，避免与档位切换备份互相覆盖。
 25. 本地规则问答（`parser.answerLocal`）只做关键词匹配并落库到 `chat.messages`，明确标注不联网、不调用大模型。
 26. schemaVersion 从 v3 升到 v4，新增 `finance.pending`、`messenger.briefing`、`chat.messages[].kind/silent` 全部在 `normalize()` 内做缺省迁移。
+27. S5 全部为可选增强：前端导出由 `js/exporters.js` 纯函数本地生成，不引入构建工具、npm 依赖或 fetch，`file://` 双击运行方式保持不变。
+28. 本地后端只使用 Node 内置模块（`http` / `fs` / `path`），默认监听 `127.0.0.1:4180`；不接真实 OCR、大模型或第三方推送，也不发起任何出站网络请求。
+29. 导出统一以整数分为金额单位：Markdown 展示两位小数，SQLite 使用 `*_cents INTEGER`；浏览器与后端复用同一份 `js/exporters.js`。
+30. Webhook 实验接口默认关闭（`CAMPUSMATE_WEBHOOK_ENABLED=0`），开启后只把载荷追加到本地 `server/out/webhook-outbox.jsonl`，载荷固定标记 `experimental` 与 `local-preview-only`。
+31. 自检只追加不替换：S5 在 20 项基础上追加 3 项（Markdown 导出完整性、SQLite 脚本与整数分、Webhook 实验载荷），共 23 项。
 
 ## 阶段计划
 
@@ -53,8 +58,8 @@
 | S1 | 掌机外壳、五页结构、皮肤与档位、只读 seed、基础存储和自检 | 完成（人工复验通过） | 6b2a93085ba45bbad92af546 | `f3de62c feat(s1): 像素掌机外壳与五页只读渲染` | 自检 6/6 PASS；1440/390 无横向溢出；损坏 JSON 备份回退通过 |
 | S2 | 记账确认、A/B/Y、小票模拟、任务拆解、XP 防刷与预算联动 | 完成（人工复验通过） | 6b2a96f65ba45bbad92af5fb | `5e87a57 feat(s2): 记账确认卡、快捷记账撤销与任务 XP 防刷` | 浏览器自检 12/12 PASS；固化核心断言 29/29 PASS；v1→v2 迁移、撤销、非法输入与 XP 幂等通过 |
 | S3 | 冒险日记、每日摘要、长期规矩、NOW 纸条、统一确认偏好 | 完成（人工复验通过） | 6b2a9bcb5ba45bbad92af6b8 | `ac36d03 feat(s3): 冒险日记摘要、NOW 纸条与长期规矩统一确认` | 浏览器自检 16/16 PASS；固化核心断言 57/57 PASS；v2→v3 迁移、NOW/日记/规矩增删启停与撤销、偏好开关通过 |
-| S4 | 传令鸟早报与静默判定、渠道切换、本地规则问答、订阅待确认、导入导出与档位恢复 | 完成（人工复验通过） | 6b2a9f4b5ba45bbad92af7d2 | `feat(s4): 传令鸟早报落库、订阅待确认与导入恢复` | 浏览器自检 20/20 PASS（390 实测）；核心断言 96/96 PASS；v3→v4 迁移、早报去重、静默判定、渠道/订阅撤销、导入分流与档位恢复通过 |
-| S5 | 可选本地后端骨架、`.env.example`、Markdown/SQLite、Webhook 实验接口 | 未开始 |  |  |  |
+| S4 | 传令鸟早报与静默判定、渠道切换、本地规则问答、订阅待确认、导入导出与档位恢复 | 完成（人工复验通过） | 6b2a9f4b5ba45bbad92af7d2 | `9679b06 feat(s4): 传令鸟早报落库、订阅待确认与导入恢复` | 浏览器自检 20/20 PASS（390 实测）；核心断言 96/96 PASS；v3→v4 迁移、早报去重、静默判定、渠道/订阅撤销、导入分流与档位恢复通过 |
+| S5 | 可选本地后端骨架、`.env.example`、Markdown/SQLite、Webhook 实验接口 | 完成（人工复验通过） | `6b2aa2d15ba45bbad92af8a3`（TRAE 标注为附件目录 ID，提交比赛材料前需在会话列表核对） | `feat(s5): 本地后端骨架、Markdown/SQLite 导出与实验 Webhook` | 人工复跑核心 111/111、后端 21/21、390px 浏览器 23/23；导出、目录穿越防护、Webhook 本地 outbox 与产物忽略规则通过 |
 
 ## S1 范围
 
@@ -132,6 +137,27 @@
 - S5 的本地后端、真实 OCR、大模型与 Webhook。
 - 订阅确认后自动顺延 `nextChargeDate`（当前仅入账，不推进下一次扣费日期）。
 - 静默时段的可视化编辑（当前只判定并展示，时段仍由 seed 提供）。
+
+## S5 范围
+
+### 要做
+
+- 本地后端骨架：新增 `campusmate/server/index.js`，零依赖、只监听 `127.0.0.1`，同时托管静态前端并提供 4 个接口。
+- `.env.example`：`CAMPUSMATE_HOST/PORT/LOCAL_TOKEN/DATA_DIR/WEBHOOK_ENABLED` 与 3 个占位符密钥说明，真实 `.env` 被忽略。
+- Markdown 导出：`js/exporters.js` 的 `buildMarkdown()` 生成概览、账本、分类占比、学习、待确认、订阅、任务、日记、对话、长期规矩共 10 节。
+- SQLite 方案：`buildSqlDump()` 生成幂等 SQL 脚本（9 张表 + 索引 + 元信息），后端在 Node 支持 `node:sqlite` 时同时落 `.sqlite3`。
+- Webhook 实验接口：`POST /api/webhook/experimental`，默认 503 关闭；开启后要求 `X-CampusMate-Demo: 1`，只追加本地 outbox，不发起网络请求。
+- 存档页新增 S5 区块：下载 Markdown、下载 SQLite 脚本、预览 Webhook 载荷（`<pre>` 展示），并列出后端接口说明。
+- 自检 20 → 23 项，追加 Markdown 导出完整性、SQLite 脚本与整数分、Webhook 实验载荷。
+- 新增 `scripts/verify-server.cjs`（后端接口复验）并扩展 `scripts/verify-core.cjs`（导出纯函数）。
+- 不破坏纯静态运行：`index.html` 仍无模块、无 fetch，双击 `file://` 可运行，导出在客户端本地完成。
+
+### 暂不做
+
+- 真实 OCR、大模型调用、第三方推送、云同步与多端账户体系。
+- Webhook 的签名校验、重试队列、投递状态机与真实出站请求。
+- 后端持久化存档（存档仍只存浏览器 localStorage），以及后端写入业务数据。
+- SQLite 增量同步与迁移工具（当前为只读快照导出）。
 
 ## 验收证据记录
 
@@ -247,7 +273,7 @@
 
 - 完成时间：2026-12-23 00:15（Asia/Shanghai）
 - Session ID：6b2a9f4b5ba45bbad92af7d2
-- Git Commit：未提交；建议提交信息 `feat(s4): 传令鸟早报落库、订阅待确认与导入恢复`
+- Git Commit：`9679b06 feat(s4): 传令鸟早报落库、订阅待确认与导入恢复`
 - 修改文件：
   - `campusmate/js/seed.js`：schemaVersion 4、`SOURCES.subscription`、`CHAT_TEXT_MAX`、`CHAT_MESSAGE_CAP`、`finance.pending`、`messenger.briefing`、`chat.messages[].kind/silent`。
   - `campusmate/js/storage.js`：v4 归一化（pending、briefing、消息类型/静默、待确认金额与日期）、`validateImport()` 导入分流、`exportText()`、`backupOverwrite()`、`readScenarioBackup()`、`getInfo()` 扩展备份元信息。
@@ -292,15 +318,69 @@
   5. 导入与档位恢复会整体替换 state，不进入单步撤销；回退依赖覆盖备份（存档页 KV 显示备份时间）。
   6. 390px 下存档页 KV 已改两列，但导入导出区块仍偏长；toast 偶发遮挡底部说明（历史遗留）。
 
+### S5（2026-12-23）
+
+- 完成时间：2026-12-23（Asia/Shanghai）
+- Session ID：`6b2aa2d15ba45bbad92af8a3`（TRAE 日志标注为“本轮会话附件目录 ID”，不是已核实的比赛 Session ID；提交材料前需在 TRAE 会话列表核对真实会话 ID）
+- Git Commit：`feat(s5): 本地后端骨架、Markdown/SQLite 导出与实验 Webhook`（提交哈希以 Git 历史为准）
+- 修改文件：
+  - 新增 `campusmate/js/exporters.js`：`buildMarkdown()` / `buildSqlDump()` / `buildWebhookPayload()` 纯函数，浏览器挂 `CM.exporters`，Node 走 `module.exports`，前后端复用。
+  - 新增 `campusmate/server/index.js`：零依赖本地后端，静态托管 + `GET /api/health`、`POST /api/export/markdown`、`POST /api/export/sqlite`、`POST /api/webhook/experimental`；目录穿越与 `server/`、`scripts/` 源码目录一律拒绝。
+  - 新增 `campusmate/.env.example`：主机/端口/本地令牌/输出目录/Webhook 开关 + 3 个未使用占位密钥说明。
+  - 新增 `campusmate/scripts/verify-server.cjs`：21 项后端接口断言（临时端口、临时 data 目录、结束后清空）。
+  - 修改 `campusmate/index.html`：引入 `js/exporters.js`（仍无 fetch、无模块）。
+  - 修改 `campusmate/js/render.js`：存档页新增「S5 · 本地后端与导出」区块（三个按钮 + 载荷预览 + 接口折叠说明），范围清单更新为 S5 已完成。
+  - 修改 `campusmate/js/app.js`：新增 `downloadText()` / `onExportMarkdown()` / `onExportSql()` / `onWebhookPreview()` 与事件绑定；自检 20 → 23 项；启动日志改为 S5。
+  - 修改 `campusmate/css/styles.css`：`.s5-block`、`.hook-preview`、`.s5-detail` 样式。
+  - 修改 `campusmate/scripts/verify-core.cjs`：加载 `exporters.js`，新增 15 项导出断言（96 → 111）。
+  - 修改 `.gitignore`：忽略 `campusmate/server/out/` 与 `*.sqlite3`。
+- 自动化复验：
+  - `node campusmate/scripts/verify-core.cjs`：111/111 PASS（含 Markdown 小节与金额两位小数、SQL 建表/整数分/INSERT 数量/单引号转义、Webhook 实验标记与「载荷不含外部地址」）。
+  - `node campusmate/scripts/verify-server.cjs`：21/21 PASS（健康检查、静态托管、源码目录 403、目录穿越拦截、Markdown/SQLite 导出、非法 JSON 400、缺 state 400、非 POST 405、未知接口 404、Webhook 默认 503、令牌 401、`X-CampusMate-Demo` 400、outbox 落盘）。
+  - 人工独立复验：从仓库根目录复跑 `verify-core.cjs` 为 111/111、`verify-server.cjs` 为 21/21；通过 CDP 在真实 390px 移动模拟下复跑页面自检为 23/23，console error 为 0。检查后端源码确认仅监听 `127.0.0.1`、API 有 2MB Body 限制与可选 Token、静态服务屏蔽 `server/` 和 `scripts/`、无出站请求；`server/out/` 与 `*.sqlite3` 均被 `.gitignore` 命中，仓库无 `.env` 和密钥文件。
+- 浏览器实测（Chromium headless，CDP 驱动，`http://127.0.0.1:4180/`）：
+  - 桌面 1440×900：`CM.debug.selfCheck()` 23/23 PASS，FAIL 为空，console error 0，`scrollWidth === clientWidth === 1440`。
+  - 移动 390×844：23/23 PASS，`scrollWidth === clientWidth === 390`，无页面级横向溢出。
+  - `file://` 纯静态回归（390 视口）：23/23 PASS，console error 0，说明 S5 未破坏双击运行方式；导出全部在客户端本地完成。
+  - 生成物长度：Markdown 2112 字符、SQL 脚本 6025 字符（seed 档位）。
+- 后端实测（本机 127.0.0.1:4180）：
+  - `GET /api/health` 返回 `mode=local-only`、`webhook.enabled=false`。
+  - `POST /api/export/markdown` 返回 3678 B Markdown，含概览（预算 ¥1,800.00 / 已花 ¥113.90 / 剩余 ¥1,686.10 / HP 93.7%）、账本、任务等 10 节。
+  - `POST /api/export/sqlite` 返回 `format=sqlite3`，同时写出 `server/out/campusmate-export-2026-12-23.sql` 与 `.sqlite3`；用 `node:sqlite` 打开查询：`ledger=6 tasks=3 task_steps=2 subscriptions=3 diary=2 chat=3 rules=3 meta=13`，`amount_cents` 为 `1400 / 990` 等整数分。
+  - Webhook 默认关闭返回 503；`verify-server.cjs` 覆盖开启后需 `X-CampusMate-Demo: 1`，载荷只追加 `server/out/webhook-outbox.jsonl`，未发出任何出站请求。
+- 截图路径：
+  - 桌面 1440px 23/23 自检：`campusmate/screenshots/s5-desktop-selfcheck.png`
+  - 桌面 S5 导出区与 Webhook 载荷预览：`campusmate/screenshots/s5-desktop-export.png`
+  - 移动 390px 23 项自检：`campusmate/screenshots/s5-mobile-390-selfcheck.png`
+  - 移动 390px S5 导出区：`campusmate/screenshots/s5-mobile-390-export.png`
+  - 移动 390px 存档页整页：`campusmate/screenshots/s5-mobile-390-save.png`
+- 已知问题：
+  1. 导出是一次性快照，不含撤销栈、备份 Key 内容和 localStorage 原始字节；需要最新数据要重新导出。
+  2. 前端「预览 Webhook 载荷」只渲染 JSON，不调用本地后端；真实落盘需手动 `POST /api/webhook/experimental`。
+  3. 后端不做存档持久化与业务写入，刷新或换端仍依赖浏览器 localStorage。
+  4. `node:sqlite` 在 Node 22.18 可用但会打印 ExperimentalWarning；低版本 Node 只导出 `.sql` 脚本。
+  5. `.env` 解析仅支持简单 `KEY=VALUE`，不支持变量展开、多行值与注释行内注释。
+  6. 后端除可选固定令牌外无限流/HTTPS；只应监听 `127.0.0.1`，不要改成 `0.0.0.0`。
+  7. 390px 下 Webhook 预览为限高滚动区，长载荷需要内部滚动查看。
+
 ## S5 交接（下一轮入口）
 
-- 先读：`PROGRESS.md`、`HANDOFF.md`、`campusmate/js/seed.js`、`campusmate/js/storage.js`、`campusmate/js/model.js`、`campusmate/js/render.js`、`campusmate/js/app.js`、`campusmate/scripts/verify-core.cjs`。
+- 先读：`PROGRESS.md`、`HANDOFF.md`、`campusmate/js/seed.js`、`campusmate/js/storage.js`、`campusmate/js/model.js`、`campusmate/js/render.js`、`campusmate/js/app.js`、`campusmate/js/exporters.js`、`campusmate/server/index.js`、`campusmate/scripts/verify-core.cjs`、`campusmate/scripts/verify-server.cjs`。
 - 数据约定：金额一律整数分；日期 ISO；HP、EXP、等级、完成数、日记摘要、剩余天数全部运行时派生；XP 只在首次完成时发放并由 `xpGranted` 去重。
-- 存储：单 Key `campusmate_trae_v1_state`，当前 `schemaVersion=4`；再改结构继续升版本并在 `normalize()` 内补迁移（v4 新增 `finance.pending`、`messenger.briefing`、`chat.messages[].kind/silent`）。
+- 存储：单 Key `campusmate_trae_v1_state`，当前 `schemaVersion=4`；再改结构继续升版本并在 `normalize()` 内补迁移。
 - 统一写入管道：任何写操作仍走 `askConfirm({ mandatory })` → 模型函数 → `commitWrite({ undo, note, toast })`。
-- S5 只做可选本地后端骨架、`.env.example`、Markdown/SQLite 存储方案与 Webhook 实验接口，不接真实 OCR、大模型或第三方推送。
-- 自检基线：`CM.debug.selfCheck()` 必须继续保持 20 项全 PASS；新增功能请追加检查项而不是替换。
-- 已延后项（可评估是否并入 S5）：订阅确认后顺延扣费日期、静默时段可视化编辑、撤销历史持久化、任务 `doneAt`、移动端触控热区、toast 遮挡。
+- 导出约定：`js/exporters.js` 是唯一导出实现，浏览器与 Node 共用；新增导出格式只加纯函数，不在页面里另写拼装逻辑。
+- 后端约定：`campusmate/server/` 只做本地导出与实验载荷落盘，不持久化存档、不写业务数据、不发起出站请求；默认可不启动。
+- 自检基线：`CM.debug.selfCheck()` 必须继续保持 23 项全 PASS；新增功能请追加检查项而不是替换。
+
+## 收尾与提交交接（S6 入口）
+
+- 先读：`PROGRESS.md`、`HANDOFF.md`、`campusmate/js/exporters.js`、`campusmate/server/index.js`、`campusmate/scripts/verify-server.cjs`。
+- 数据红线：金额整数分、日期 ISO、派生值不落库、XP 幂等、`preferences.confirmOptionalWrites` 只影响非账务写入；S5 未改 `schemaVersion`，仍为 v4。
+- S5 提交文件：`js/exporters.js`、`server/index.js`、`.env.example`、`index.html`、`render.js`、`app.js`、`styles.css`、`scripts/verify-core.cjs`、`scripts/verify-server.cjs`、`.gitignore`、5 张 S5 截图、`PROGRESS.md`、`HANDOFF.md`、`README.md`；不提交 `server/out/`、`*.sqlite3` 或 `.env`。
+- 提交前自检：`node campusmate/scripts/verify-core.cjs`（111 项）、`node campusmate/scripts/verify-server.cjs`（21 项）、浏览器 `CM.debug.selfCheck()`（23 项）。
+- 提交建议：单次提交 `feat(s5): 本地后端骨架、Markdown/SQLite 导出与实验 Webhook`；不要提交 `.env`、`server/out/`、`*.sqlite3`。
+- 材料收尾项：录屏/演示脚本补 S5 导出段落、确认 390px 截图、核对提交树中无密钥与运行产物。
 
 ## 变更日志
 
@@ -317,3 +397,7 @@
 - 2026-12-23：完成 S4，`schemaVersion` v3→v4，新增 `finance.pending`、`messenger.briefing`、`chat.messages[].kind/silent`；实现传令鸟早报落库与按日去重、静默时段判定、渠道切换、本地规则问答、订阅待确认账单、导入三类分流与旧档位恢复；自检 16 → 20 项，核心断言 57 → 96 项，新增 17 张 S4 截图。
 - 2026-12-23：S4 实测修复两处问题——自检/截图脚本需在直接改 state 后显式 `CM.render.renderAll()` 才能刷新面板；早报元信息重复显示日期（改为只显示时间）。
 - 2026-12-23：人工复验 S4，96 项 Node 断言与真实 390px 浏览器 20 项自检均通过，检查导入覆盖备份、订阅待确认和移动端存档页，更新 S4 验收状态与 S5 交接。
+- 2026-12-23：完成 S5（不升 schemaVersion，仍为 v4），新增 `js/exporters.js`、`server/index.js`、`.env.example`、`scripts/verify-server.cjs`；存档页接入 Markdown / SQLite 脚本下载与 Webhook 载荷预览，本地后端提供 health/两个导出接口与默认关闭的实验 Webhook；自检 20 → 23 项，核心断言 96 → 111 项，后端断言 21 项，新增 5 张 S5 截图。
+- 2026-12-23：S5 实测：1440 / 390 / `file://` 三种运行方式均 23/23 PASS 且 console error 为 0；`node:sqlite` 导出 `.sqlite3` 后查询 ledger=6、meta=13，验证整数分方案可用；目录穿越与 `server/` 源码目录访问均被拒绝。
+- 2026-12-23：S5 依赖边界确认：零 npm 依赖、无 fetch、无 CDN，`file://` 双击运行方式未受影响；未提交任何真实密钥，`.env` 与 `server/out/` 已被忽略。
+- 2026-12-23：人工复验 S5，核心 111 项、后端 21 项与真实 390px 浏览器 23 项自检均通过；确认目录穿越防护、本地 Webhook outbox、SQLite 产物忽略和 `.env.example` 占位符安全。

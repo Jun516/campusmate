@@ -1800,6 +1800,60 @@ ul { margin: 0; padding: 0; list-style: none; }
   overflow-wrap: anywhere;
 }
 
+/* ---------- S5: 本地后端与导出 ---------- */
+.s5-block {
+  border-style: solid;
+  border-color: rgba(0, 0, 0, 0.18);
+}
+
+.s5-block .io-hint {
+  margin: 0 0 6px;
+}
+
+.hook-preview {
+  max-height: 190px;
+  padding: 7px 8px;
+  margin: 6px 0 0;
+  overflow: auto;
+  font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
+  font-size: 9.5px;
+  line-height: 1.55;
+  color: #E9F4EE;
+  background: #22332B;
+  border: 2px solid var(--shell-edge);
+  border-radius: 4px;
+  white-space: pre;
+}
+
+.s5-detail {
+  margin-top: 7px;
+  font-size: 9.5px;
+  color: var(--ink-2);
+}
+
+.s5-detail summary {
+  cursor: pointer;
+  font-size: 10px;
+  font-weight: 900;
+  color: var(--ink);
+}
+
+.s5-detail ul {
+  padding-left: 15px;
+  margin: 5px 0 0;
+  line-height: 1.65;
+}
+
+.s5-detail li { overflow-wrap: anywhere; }
+
+.s5-detail code {
+  padding: 0 3px;
+  font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
+  font-size: 9.5px;
+  background: rgba(0, 0, 0, 0.07);
+  border-radius: 2px;
+}
+
 /* ---------- console deck ---------- */
 .console-deck {
   display: grid;
