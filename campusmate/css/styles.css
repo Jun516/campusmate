@@ -908,7 +908,7 @@ ul { margin: 0; padding: 0; list-style: none; }
   margin-top: 2px;
   flex-shrink: 0;
   accent-color: var(--accent);
-  cursor: not-allowed;
+  cursor: pointer;
 }
 
 .task-title { min-width: 0; overflow-wrap: anywhere; }
@@ -946,7 +946,7 @@ ul { margin: 0; padding: 0; list-style: none; }
   margin-top: 2px;
   flex-shrink: 0;
   accent-color: var(--accent);
-  cursor: not-allowed;
+  cursor: pointer;
 }
 .substep-text { min-width: 0; overflow-wrap: anywhere; }
 .substep-xp {
@@ -957,6 +957,127 @@ ul { margin: 0; padding: 0; list-style: none; }
   color: var(--ink-3);
   white-space: nowrap;
 }
+
+/* ---------- quests: manual form & receipt ---------- */
+.manual-form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 86px);
+  gap: 6px;
+  padding: 8px;
+  margin-bottom: 8px;
+  background: var(--screen);
+  border: 1.5px solid var(--shell-edge);
+  border-radius: 5px;
+}
+
+.form-field {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.form-field.is-note { grid-column: 1; }
+.form-field.is-amount { grid-column: 2; }
+.form-field.is-cat { grid-column: 1; }
+
+.form-label {
+  font-size: 9.5px;
+  font-weight: 800;
+  color: var(--ink-3);
+}
+
+.manual-form .px-input,
+.manual-form .px-select {
+  width: 100%;
+  padding: 5px 7px;
+  font-size: 11.5px;
+}
+.manual-form .px-btn {
+  grid-column: 2;
+  align-self: end;
+  padding: 6px 8px;
+  font-size: 11px;
+}
+
+.receipt-box {
+  padding: 6px 8px;
+  margin-bottom: 8px;
+  font-size: 11px;
+  background: var(--screen);
+  border: 1.5px dashed var(--ink-3);
+  border-radius: 5px;
+}
+
+.receipt-box > summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  font-weight: 800;
+  cursor: pointer;
+  list-style: none;
+}
+.receipt-box > summary::-webkit-details-marker { display: none; }
+.receipt-box > summary::before {
+  content: "▸";
+  font-size: 10px;
+  color: var(--ink-3);
+}
+.receipt-box[open] > summary::before { content: "▾"; }
+
+.receipt-input {
+  width: 100%;
+  min-height: 58px;
+  padding: 6px 7px;
+  margin-top: 6px;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--ink);
+  background: #FFFDF7;
+  border: 1.5px solid var(--shell-edge);
+  border-radius: 4px;
+  resize: vertical;
+}
+
+.receipt-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
+}
+.receipt-actions .px-btn { padding: 4px 9px; font-size: 10.5px; }
+.receipt-hint { flex: 1; min-width: 120px; font-size: 9.5px; color: var(--ink-3); }
+
+.row-x {
+  flex-shrink: 0;
+  padding: 0 4px;
+  font-size: 13px;
+  line-height: 1;
+  color: var(--ink-3);
+  background: transparent;
+  border: 1.5px solid transparent;
+  border-radius: 3px;
+}
+.row-x:hover {
+  color: var(--danger-ink);
+  background: var(--danger-bg);
+  border-color: var(--danger-border);
+}
+
+.mini-btn {
+  padding: 2px 6px;
+  font-size: 9.5px;
+  font-weight: 800;
+  color: var(--accent);
+  background: var(--panel);
+  border: 1.5px solid var(--accent);
+  border-radius: 3px;
+  box-shadow: 0 1px 0 var(--accent);
+}
+.mini-btn:hover { background: var(--accent-soft); }
+.mini-btn:active { transform: translateY(1px); box-shadow: none; }
 
 /* ---------- diary ---------- */
 .quick-chips {
@@ -1444,6 +1565,40 @@ ul { margin: 0; padding: 0; list-style: none; }
   border-radius: 50%;
 }
 
+.undo-bar {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 9px;
+  font-size: 11px;
+  background: var(--shell-top);
+  border: 2px dashed var(--shell-edge);
+  border-radius: 5px;
+}
+.undo-bar[hidden] { display: none !important; }
+
+.undo-label {
+  flex-shrink: 0;
+  padding: 1px 6px;
+  font-size: 9.5px;
+  font-weight: 900;
+  color: var(--accent-ink);
+  background: var(--accent);
+  border-radius: 3px;
+}
+
+.undo-text {
+  flex: 1;
+  min-width: 120px;
+  font-weight: 800;
+  color: var(--ink-2);
+  overflow-wrap: anywhere;
+}
+
+.undo-bar .px-btn { padding: 4px 10px; font-size: 10.5px; }
+
 /* ---------- footer ---------- */
 .console-footer {
   display: flex;
@@ -1517,6 +1672,72 @@ ul { margin: 0; padding: 0; list-style: none; }
   font-size: 12.5px;
   line-height: 1.6;
 }
+
+.confirm-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 0 12px 12px;
+}
+.confirm-fields[hidden] { display: none !important; }
+
+.confirm-field {
+  display: grid;
+  grid-template-columns: 62px minmax(0, 1fr);
+  align-items: center;
+  gap: 6px;
+}
+.confirm-field label {
+  font-size: 10.5px;
+  font-weight: 800;
+  color: var(--ink-2);
+}
+.confirm-field .px-input,
+.confirm-field .px-select {
+  width: 100%;
+  padding: 5px 7px;
+  font-size: 12px;
+}
+
+.confirm-hint {
+  font-size: 9.5px;
+  line-height: 1.5;
+  color: var(--ink-3);
+}
+
+.confirm-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 168px;
+  overflow-y: auto;
+  padding: 6px 8px;
+  background: var(--screen);
+  border: 1.5px solid var(--shell-edge);
+  border-radius: 4px;
+}
+.confirm-list-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11px;
+}
+.confirm-list-note { min-width: 0; overflow-wrap: anywhere; font-weight: 700; }
+.confirm-list-amt { flex-shrink: 0; font-weight: 900; font-variant-numeric: tabular-nums; }
+.confirm-list-row.is-reject .confirm-list-note { color: var(--danger-ink); font-weight: 700; }
+
+.confirm-error {
+  margin: 0 12px 8px;
+  padding: 5px 8px;
+  font-size: 11px;
+  font-weight: 800;
+  color: var(--danger-ink);
+  background: var(--danger-bg);
+  border: 1.5px solid var(--danger-border);
+  border-radius: 4px;
+}
+.confirm-error[hidden] { display: none !important; }
 
 .confirm-actions {
   display: flex;

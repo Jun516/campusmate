@@ -3,8 +3,22 @@
 
   var CM = (window.CM = window.CM || {});
 
-  var SCHEMA_VERSION = 1;
+  var SCHEMA_VERSION = 2;
   var CATEGORIES = ["餐饮", "饮品零食", "学习书本", "交通社交", "订阅其他"];
+  var SOURCES = {
+    seed: "示例",
+    manual: "手动",
+    nl: "自然语言",
+    receipt: "小票模拟",
+    quick: "快捷键"
+  };
+  var STUDY_XP_PER_HOUR = 10;
+  var STUDY_XP_DAILY_CAP = 30;
+  var SUBSTEP_XP = 10;
+  var QUICK_ACTIONS = {
+    A: { note: "食堂套餐（A 键）", amountCents: 1500, category: "餐饮" },
+    B: { note: "奶茶（B 键）", amountCents: 1400, category: "饮品零食" }
+  };
   var SCENARIOS = {
     saver: "平时省钱档",
     boss: "期末Boss周",
@@ -215,14 +229,17 @@
             note: item.note,
             amountCents: item.amountCents,
             category: item.category,
-            date: item.date
+            date: item.date,
+            source: "seed"
           };
         })
       },
       study: {
         weekKey: weekKey(),
         weeklyGoalHours: preset.weeklyGoalHours,
-        studyHours: preset.studyHours
+        studyHours: preset.studyHours,
+        xpDay: todayISO(0),
+        xpToday: 0
       },
       tasks: preset.tasks.map(function (task) {
         return {
@@ -274,10 +291,15 @@
   CM.seed = {
     SCHEMA_VERSION: SCHEMA_VERSION,
     CATEGORIES: CATEGORIES,
+    SOURCES: SOURCES,
     SCENARIOS: SCENARIOS,
     SKINS: SKINS,
     TABS: TABS,
     CHANNELS: CHANNELS,
+    STUDY_XP_PER_HOUR: STUDY_XP_PER_HOUR,
+    STUDY_XP_DAILY_CAP: STUDY_XP_DAILY_CAP,
+    SUBSTEP_XP: SUBSTEP_XP,
+    QUICK_ACTIONS: QUICK_ACTIONS,
     buildScenario: buildScenario,
     todayISO: todayISO,
     monthKey: monthKey,

@@ -7,7 +7,8 @@
   var app = {
     state: null,
     meta: null,
-    selfCheckResult: null
+    selfCheckResult: null,
+    undo: null
   };
 
   var toastTimer = null;
@@ -19,6 +20,18 @@
 
   function nowIso() {
     return new Date().toISOString();
+  }
+
+  function todayIso() {
+    return seed.todayISO(0);
+  }
+
+  function money(cents) {
+    return CM.render.money(cents);
+  }
+
+  function cloneState(state) {
+    return JSON.parse(JSON.stringify(state));
   }
 
   function toast(message) {
@@ -42,6 +55,43 @@
   function saveState() {
     app.state.updatedAt = nowIso();
     CM.storage.save(app.state);
+  }
+
+  function setUndo(label, ops) {
+    app.undo = { label: label, ops: ops };
+    syncUndoBar();
+  }
+
+  function syncUndoBar() {
+    var bar = qs("undoBar");
+    var text = qs("undoText");
+    if (!bar || !text) return;
+    if (!app.undo) {
+      bar.hidden = true;
+      text.textContent = "";
+      return;
+    }
+    text.textContent = app.undo.label;
+    bar.hidden = false;
+  }
+
+  function applyUndo() {
+    if (!app.undo) {
+      toast("没有可撤销的操作");
+      return;
+    }
+    var record = app.undo;
+    var result = CM.model.undo(app.state, record);
+    app.undo = null;
+    syncUndoBar();
+    if (!result.ok) {
+      toast("撤销失败：" + result.error);
+      return;
+    }
+    saveState();
+    render();
+    showNlNote("已撤销：" + record.label);
+    toast("已撤销：" + record.label);
   }
 
   function syncChrome() {
@@ -76,7 +126,7 @@
       if (repaired) {
         repair.title = meta.corrupted
           ? "检测到损坏存档，已自动备份并回退默认数据"
-          : "存档结构已按 v1 修复 " + (meta.issues ? meta.issues.length : 0) + " 项";
+          : "存档结构已按 v" + CM.storage.SCHEMA_VERSION + " 修复 " + (meta.issues ? meta.issues.length : 0) + " 项";
       }
     }
 
@@ -92,6 +142,7 @@
   function render() {
     CM.render.renderAll(app.state, { selfCheck: app.selfCheckResult });
     syncChrome();
+    syncUndoBar();
   }
 
   function setTab(tab, options) {
@@ -117,39 +168,88 @@
     }
   }
 
-  function openConfirm(title, body, okText) {
+  /* ---------- confirm dialog ---------- */
+
+  function openConfirm(options) {
+    var opts = options || {};
     return new Promise(function (resolve) {
       var backdrop = qs("confirmBackdrop");
       if (!backdrop) {
-        resolve(false);
+        resolve(null);
         return;
       }
-      confirmState = { resolve: resolve, opener: document.activeElement };
-      qs("confirmTitle").textContent = title;
-      qs("confirmBody").textContent = body;
-      qs("confirmOk").textContent = okText || "确认执行";
+      confirmState = {
+        resolve: resolve,
+        opener: document.activeElement,
+        collect: typeof opts.collect === "function" ? opts.collect : null
+      };
+      qs("confirmTitle").textContent = opts.title || "管家的确认请求";
+      var body = qs("confirmBody");
+      body.textContent = opts.body || "";
+      body.hidden = !opts.body;
+      qs("confirmOk").textContent = opts.okText || "确认执行";
+
+      var fields = qs("confirmFields");
+      fields.innerHTML = opts.fields || "";
+      fields.hidden = !opts.fields;
+
+      var error = qs("confirmError");
+      error.textContent = "";
+      error.hidden = true;
+
       backdrop.hidden = false;
       document.addEventListener("keydown", onConfirmKeydown);
       qs("confirmOk").focus();
     });
   }
 
-  function closeConfirm(result) {
+  function closeConfirm(value) {
     if (!confirmState) return;
     var pending = confirmState;
     confirmState = null;
     qs("confirmBackdrop").hidden = true;
     document.removeEventListener("keydown", onConfirmKeydown);
-    pending.resolve(result);
-    if (pending.opener && typeof pending.opener.focus === "function") pending.opener.focus();
+    pending.resolve(value);
+    if (pending.opener && typeof pending.opener.focus === "function" && document.contains(pending.opener)) {
+      pending.opener.focus();
+    }
+  }
+
+  function showConfirmError(message) {
+    var node = qs("confirmError");
+    if (!node) return;
+    node.textContent = message || "填写内容不合法，请修改后重试";
+    node.hidden = false;
+  }
+
+  function acceptConfirm() {
+    var pending = confirmState;
+    if (!pending) return;
+    if (!pending.collect) {
+      closeConfirm(true);
+      return;
+    }
+    var result = pending.collect(qs("confirmFields"));
+    if (!result || !result.ok) {
+      showConfirmError(result && result.error);
+      return;
+    }
+    closeConfirm(result.value);
   }
 
   function onConfirmKeydown(event) {
     if (event.key === "Escape") {
       event.preventDefault();
-      closeConfirm(false);
+      closeConfirm(null);
+      return;
+    }
+    if (event.key === "Enter" && event.target && event.target.closest && event.target.closest("#confirmFields")) {
+      event.preventDefault();
+      acceptConfirm();
     }
   }
+
+  /* ---------- shell actions ---------- */
 
   function applySkin(skin) {
     app.state.settings.skin = skin;
@@ -169,6 +269,7 @@
     app.state = nextState;
     app.meta = { initialized: false, corrupted: false, repaired: false, issues: [] };
     app.selfCheckResult = null;
+    app.undo = null;
     CM.storage.save(nextState);
     render();
 
@@ -181,11 +282,11 @@
     var previous = app.state.settings.scenario;
     if (next === previous) return;
 
-    openConfirm(
-      "切换演示档位",
-      "将载入「" + seed.SCENARIOS[next] + "」的 seed 演示数据，并覆盖当前本地存档。切换前会自动备份当前存档。",
-      "确认切换"
-    ).then(function (ok) {
+    openConfirm({
+      title: "切换演示档位",
+      body: "将载入「" + seed.SCENARIOS[next] + "」的 seed 演示数据，并覆盖当前本地存档。切换前会自动备份当前存档。",
+      okText: "确认切换"
+    }).then(function (ok) {
       if (!ok) {
         select.value = previous;
         return;
@@ -194,15 +295,364 @@
     });
   }
 
-  function pressKey(button, title, message) {
+  function pressKey(button) {
     if (!button) return;
     button.classList.add("is-pressed");
     window.setTimeout(function () {
       button.classList.remove("is-pressed");
     }, 150);
-    toast(message);
-    showNlNote(title + " · S1 仅按压反馈，S2 接入写入与撤销。");
   }
+
+  /* ---------- S2: ledger writes ---------- */
+
+  function expenseFieldsHtml(draft) {
+    var options = seed.CATEGORIES.map(function (name) {
+      return '<option value="' + CM.render.esc(name) + '"' + (name === draft.category ? " selected" : "") + ">" +
+        CM.render.esc(name) + "</option>";
+    }).join("");
+
+    return '<div class="confirm-field"><label for="cfNote">事由</label>' +
+        '<input type="text" class="px-input" id="cfNote" maxlength="40" value="' + CM.render.esc(draft.note) + '"></div>' +
+      '<div class="confirm-field"><label for="cfAmount">金额（元）</label>' +
+        '<input type="text" class="px-input" id="cfAmount" inputmode="decimal" value="' + (draft.amountCents / 100).toFixed(2) + '"></div>' +
+      '<div class="confirm-field"><label for="cfCategory">分类</label>' +
+        '<select class="px-select" id="cfCategory">' + options + "</select></div>" +
+      '<div class="confirm-field"><label for="cfDate">日期</label>' +
+        '<input type="date" class="px-input" id="cfDate" value="' + CM.render.esc(draft.date) + '"></div>' +
+      '<p class="confirm-hint">来源：自然语言解析（本地规则，无网络）· 确认后写入道具账本。</p>';
+  }
+
+  function collectExpenseFields(root) {
+    var noteEl = root.querySelector("#cfNote");
+    var amountEl = root.querySelector("#cfAmount");
+    var catEl = root.querySelector("#cfCategory");
+    var dateEl = root.querySelector("#cfDate");
+
+    var note = noteEl ? noteEl.value.trim() : "";
+    if (!note) return { ok: false, error: "事由不能为空" };
+
+    var amount = CM.parser.amountToCents(amountEl ? amountEl.value : "");
+    if (!amount.ok) return { ok: false, error: amount.error };
+
+    return {
+      ok: true,
+      value: {
+        note: note,
+        amountCents: amount.cents,
+        category: catEl ? catEl.value : "",
+        date: dateEl ? dateEl.value : ""
+      }
+    };
+  }
+
+  function studyFieldsHtml(hours) {
+    return '<div class="confirm-field"><label for="cfHours">学习时长</label>' +
+        '<input type="text" class="px-input" id="cfHours" inputmode="decimal" value="' + hours + '"></div>' +
+      '<p class="confirm-hint">按每小时 ' + seed.STUDY_XP_PER_HOUR + 'XP 发放，每日学习 XP 上限 ' +
+        seed.STUDY_XP_DAILY_CAP + '，超限部分只累计时长。</p>';
+  }
+
+  function collectStudyFields(root) {
+    var el = root.querySelector("#cfHours");
+    var hours = Number(el ? el.value : "");
+    if (!Number.isFinite(hours) || hours <= 0) return { ok: false, error: "学习时长必须大于 0" };
+    if (hours > 12) return { ok: false, error: "单次学习时长不要超过 12 小时" };
+    return { ok: true, value: { hours: hours } };
+  }
+
+  function commitStudy(hours, label) {
+    var result = CM.model.addStudy(app.state, hours);
+    if (!result.ok) {
+      toast("记录失败：" + result.error);
+      return;
+    }
+    setUndo(label, [{ kind: "study-revert", hours: result.hours, xp: result.xp }]);
+    saveState();
+    render();
+
+    var tail = result.capped
+      ? "；今日学习 XP 已达 " + result.cap + " 上限，本次只累计时长"
+      : "";
+    showNlNote("学习 +" + result.hours + "h，XP +" + result.xp + tail + "。可在下方撤销。");
+    toast("学习 +" + result.hours + "h" + (result.xp ? " · XP +" + result.xp : " · 今日 XP 已满"));
+  }
+
+  function handleNlSubmit(text) {
+    var parsed = CM.parser.parseNl(text);
+
+    if (parsed.kind === "unknown") {
+      showNlNote("未写入：" + parsed.message);
+      toast("没有识别到可记账内容，未写入");
+      return;
+    }
+
+    if (parsed.kind === "study") {
+      openConfirm({
+        title: "确认学习记录",
+        body: "识别为「学习 " + parsed.hours + " 小时」。确认后累计学习时长，并按每日上限发放 XP。",
+        okText: "确认记录",
+        fields: studyFieldsHtml(parsed.hours),
+        collect: collectStudyFields
+      }).then(function (value) {
+        if (!value) return;
+        var input = qs("nlInput");
+        if (input) input.value = "";
+        commitStudy(value.hours, "自然语言 · 学习 +" + value.hours + "h");
+      });
+      return;
+    }
+
+    openConfirm({
+      title: "确认这笔支出",
+      body: "从「" + text + "」识别出一笔支出，可先修改事由、金额与分类，确认后才写入账本。",
+      okText: "确认记账",
+      fields: expenseFieldsHtml(parsed.draft),
+      collect: collectExpenseFields
+    }).then(function (value) {
+      if (!value) {
+        showNlNote("已取消：「" + text + "」没有写入账本。");
+        return;
+      }
+      var result = CM.model.addLedger(app.state, {
+        note: value.note,
+        amountCents: value.amountCents,
+        category: value.category,
+        date: value.date,
+        source: "nl"
+      });
+      if (!result.ok) {
+        toast("记账失败：" + result.error);
+        return;
+      }
+      setUndo("自然语言 · " + result.entry.note + " " + money(result.entry.amountCents), [
+        { kind: "ledger-remove", id: result.entry.id }
+      ]);
+      saveState();
+      render();
+      var input = qs("nlInput");
+      if (input) input.value = "";
+      showNlNote("已写入账本：" + result.entry.note + " " + money(result.entry.amountCents) +
+        " · " + result.entry.category + "。可在下方撤销。");
+      toast("已记一笔 " + money(result.entry.amountCents) + "（可撤销）");
+    });
+  }
+
+  function onManualSubmit(event) {
+    event.preventDefault();
+    var noteEl = qs("manualNote");
+    var amountEl = qs("manualAmount");
+    var catEl = qs("manualCategory");
+
+    var note = noteEl ? noteEl.value.trim() : "";
+    if (!note) {
+      toast("先填写事由，未写入");
+      showNlNote("手动记账被拦截：事由不能为空。");
+      if (noteEl) noteEl.focus();
+      return;
+    }
+
+    var amount = CM.parser.amountToCents(amountEl ? amountEl.value : "");
+    if (!amount.ok) {
+      toast("金额无效：" + amount.error);
+      showNlNote("手动记账被拦截：" + amount.error);
+      if (amountEl) amountEl.focus();
+      return;
+    }
+
+    var result = CM.model.addLedger(app.state, {
+      note: note,
+      amountCents: amount.cents,
+      category: catEl ? catEl.value : "",
+      date: todayIso(),
+      source: "manual"
+    });
+    if (!result.ok) {
+      toast("记账失败：" + result.error);
+      return;
+    }
+
+    setUndo("手动 · " + result.entry.note + " " + money(result.entry.amountCents), [
+      { kind: "ledger-remove", id: result.entry.id }
+    ]);
+    saveState();
+    render();
+    showNlNote("手动记账：" + result.entry.note + " " + money(result.entry.amountCents) + " 已写入道具账本。");
+    toast("已记一笔 " + money(result.entry.amountCents) + "（可撤销）");
+  }
+
+  function onDeleteLedger(id) {
+    var entry = null;
+    app.state.finance.ledger.forEach(function (item) {
+      if (item.id === id) entry = item;
+    });
+    if (!entry) return;
+
+    openConfirm({
+      title: "删除这笔账目",
+      body: "「" + entry.note + "」" + money(entry.amountCents) + "（" + entry.date + "）将从此账本移除，本月已花与 HP 会同步刷新。",
+      okText: "确认删除"
+    }).then(function (ok) {
+      if (!ok) return;
+      var result = CM.model.removeLedger(app.state, id);
+      if (!result.ok) {
+        toast(result.error);
+        return;
+      }
+      setUndo("删除账目 · " + result.entry.note, [
+        { kind: "ledger-restore", entry: result.entry, index: result.index }
+      ]);
+      saveState();
+      render();
+      toast("已删除账目（可撤销）");
+    });
+  }
+
+  function onReceiptParse() {
+    var input = qs("receiptInput");
+    var parsed = CM.parser.parseReceipt(input ? input.value : "");
+
+    if (!parsed.ok) {
+      showNlNote("小票模拟识别失败：" + parsed.error);
+      toast(parsed.error);
+      return;
+    }
+
+    var rows = parsed.items.map(function (item) {
+      return '<div class="confirm-list-row">' +
+        '<span class="confirm-list-note">' + CM.render.esc(item.note) + '<br><span class="confirm-hint">' + CM.render.esc(item.category) + "</span></span>" +
+        '<span class="confirm-list-amt">' + CM.render.esc(money(item.amountCents)) + "</span></div>";
+    }).concat(parsed.rejected.map(function (line) {
+      return '<div class="confirm-list-row is-reject">' +
+        '<span class="confirm-list-note">未识别：' + CM.render.esc(line) + "</span>" +
+        '<span class="confirm-list-amt">—</span></div>';
+    })).join("");
+
+    openConfirm({
+      title: "小票模拟识别确认",
+      body: "共识别 " + parsed.items.length + " 笔，合计 " + money(parsed.totalCents) +
+        (parsed.rejected.length ? "；" + parsed.rejected.length + " 行未识别（不会写入）" : "") + "。",
+      okText: "确认写入",
+      fields: '<div class="confirm-list">' + rows + "</div>" +
+        '<p class="confirm-hint">模拟识别：纯本地文本解析，不是真实 OCR，也不会访问网络。</p>'
+    }).then(function (ok) {
+      if (!ok) {
+        showNlNote("已取消：小票模拟识别结果没有写入账本。");
+        return;
+      }
+      var ids = [];
+      var total = 0;
+      parsed.items.forEach(function (item) {
+        var result = CM.model.addLedger(app.state, {
+          note: item.note,
+          amountCents: item.amountCents,
+          category: item.category,
+          date: todayIso(),
+          source: "receipt"
+        });
+        if (result.ok) {
+          ids.push(result.entry.id);
+          total += result.entry.amountCents;
+        }
+      });
+
+      if (!ids.length) {
+        toast("小票写入失败：全部条目被拒绝");
+        return;
+      }
+
+      setUndo("小票模拟 · " + ids.length + " 笔 " + money(total), ids.map(function (id) {
+        return { kind: "ledger-remove", id: id };
+      }));
+      saveState();
+      render();
+      var box = qs("receiptInput");
+      if (box) box.value = "";
+      showNlNote("模拟识别已写入 " + ids.length + " 笔，合计 " + money(total) + "。可在下方撤销。");
+      toast("模拟识别：已写入 " + ids.length + " 笔");
+    });
+  }
+
+  /* ---------- S2: quick keys ---------- */
+
+  function quickExpense(key, button) {
+    var preset = seed.QUICK_ACTIONS[key];
+    if (!preset) return;
+    pressKey(button);
+
+    var result = CM.model.addLedger(app.state, {
+      note: preset.note,
+      amountCents: preset.amountCents,
+      category: preset.category,
+      date: todayIso(),
+      source: "quick"
+    });
+    if (!result.ok) {
+      toast("记账失败：" + result.error);
+      return;
+    }
+
+    setUndo(key + " 键 · " + result.entry.note + " " + money(result.entry.amountCents), [
+      { kind: "ledger-remove", id: result.entry.id }
+    ]);
+    saveState();
+    render();
+    showNlNote(key + " 键已记一笔：" + result.entry.note + " " + money(result.entry.amountCents) + "。可在下方撤销。");
+    toast(key + " 键：已记录 " + money(result.entry.amountCents) + "（可撤销）");
+  }
+
+  function quickStudy(button) {
+    pressKey(button);
+    commitStudy(1, "Y 键 · 学习 +1h");
+  }
+
+  /* ---------- S2: tasks ---------- */
+
+  function onTaskToggle(taskId, done) {
+    var result = CM.model.setTaskDone(app.state, taskId, done);
+    if (!result.ok) {
+      toast(result.error);
+      return;
+    }
+    saveState();
+    render();
+    if (!done) {
+      toast("已取消完成（已发 XP 不回收）");
+      return;
+    }
+    toast(result.xpAwarded ? "任务完成 · XP +" + result.xpAwarded : "任务完成（XP 已发放过）");
+  }
+
+  function onStepToggle(taskId, stepId, done) {
+    var result = CM.model.setStepDone(app.state, taskId, stepId, done);
+    if (!result.ok) {
+      toast(result.error);
+      return;
+    }
+    saveState();
+    render();
+    if (!done) {
+      toast("已取消子步骤（已发 XP 不回收）");
+      return;
+    }
+    toast(result.xpAwarded ? "子步骤完成 · XP +" + result.xpAwarded : "子步骤完成（XP 已发放过）");
+  }
+
+  function onSplitTask(taskId) {
+    var result = CM.model.addSubsteps(app.state, taskId);
+    if (!result.ok) {
+      toast(result.error);
+      return;
+    }
+    if (!result.added) {
+      toast("已按「" + result.name + "」拆解过，未重复添加");
+      return;
+    }
+    saveState();
+    render();
+    toast("已拆解 " + result.added + " 个子任务（每个 +" + seed.SUBSTEP_XP + "XP）");
+  }
+
+  /* ---------- self check ---------- */
 
   function isIsoDate(value) {
     if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
@@ -219,6 +669,10 @@
 
     function push(name, pass, detail) {
       checks.push({ name: name, pass: Boolean(pass), detail: detail });
+    }
+
+    function clone() {
+      return cloneState(state);
     }
 
     var idPairs = [];
@@ -262,12 +716,16 @@
     if (!Number.isFinite(state.study.studyHours) || state.study.studyHours < 0) {
       numericIssues.push("studyHours=" + state.study.studyHours);
     }
+    if (!Number.isInteger(state.study.xpToday) || state.study.xpToday < 0 ||
+      state.study.xpToday > seed.STUDY_XP_DAILY_CAP) {
+      numericIssues.push("study.xpToday=" + state.study.xpToday);
+    }
     push(
       "金额与数值（整数分）",
       amountIssues.length === 0 && numericIssues.length === 0,
       amountIssues.length || numericIssues.length
         ? "异常：" + amountIssues.concat(numericIssues).join("、")
-        : "预算、账目、订阅、XP 与学习时长均为合法数值"
+        : "预算、账目、订阅、XP、学习时长与今日 XP 均为合法数值"
     );
 
     var derived = null;
@@ -310,6 +768,7 @@
     state.finance.ledger.forEach(function (item) {
       if (seed.CATEGORIES.indexOf(item.category) < 0) refIssues.push("账目分类非法：" + item.id);
       if (!isIsoDate(item.date)) refIssues.push("账目日期非法：" + item.id);
+      if (!seed.SOURCES[item.source]) refIssues.push("账目来源非法：" + item.id);
     });
     state.subscriptions.forEach(function (sub) {
       if (!isIsoDate(sub.nextChargeDate)) refIssues.push("订阅扣费日期非法：" + sub.id);
@@ -323,8 +782,125 @@
     push(
       "孤儿引用与枚举",
       refIssues.length === 0,
-      refIssues.length ? refIssues.join("；") : "页签、皮肤、档位、分类、渠道与日期均可解析"
+      refIssues.length ? refIssues.join("；") : "页签、皮肤、档位、分类、来源、渠道与日期均可解析"
     );
+
+    var guard = clone();
+    var beforeCount = guard.finance.ledger.length;
+    var rejections = 0;
+    if (!CM.model.addLedger(guard, { note: "", amountCents: 1200 }).ok) rejections += 1;
+    if (!CM.model.addLedger(guard, { note: "自检", amountCents: -100 }).ok) rejections += 1;
+    if (!CM.model.addLedger(guard, { note: "自检", amountCents: 12.5 }).ok) rejections += 1;
+    var added = CM.model.addLedger(guard, { note: "自检测试账目", amountCents: 1234, category: "餐饮" });
+    var grew = added.ok && guard.finance.ledger.length === beforeCount + 1;
+    push(
+      "记账写入校验",
+      rejections === 3 && grew,
+      "空事由 / 负金额 / 小数分均被拒绝（" + rejections + "/3），合法金额写入" + (grew ? "成功" : "失败")
+    );
+
+    var nlEmpty = CM.parser.parseNl("");
+    var nlNoAmount = CM.parser.parseNl("今天心情还不错");
+    var nlExpense = CM.parser.parseNl("食堂晚饭 18");
+    var nlStudy = CM.parser.parseNl("学习 1.5h");
+    var nlOk = nlEmpty.kind === "unknown" &&
+      nlNoAmount.kind === "unknown" &&
+      nlExpense.kind === "expense" &&
+      nlExpense.draft.amountCents === 1800 &&
+      nlExpense.draft.category === "餐饮" &&
+      nlStudy.kind === "study" &&
+      nlStudy.hours === 1.5;
+    push(
+      "自然语言解析",
+      nlOk,
+      nlOk
+        ? "空输入与无金额被拦截；「食堂晚饭 18」→ 1800 分 · 餐饮；「学习 1.5h」→ 1.5h"
+        : "解析异常：" + [nlEmpty.kind, nlNoAmount.kind, nlExpense.kind, nlStudy.kind].join("/")
+    );
+
+    var idem = clone();
+    var idemTask = idem.tasks[0];
+    var idemOk = false;
+    var idemDetail = "没有任务可用于 XP 幂等测试";
+    if (idemTask) {
+      var xpStart = idem.pet.xp;
+      idemTask.done = false;
+      idemTask.xpGranted = false;
+      CM.model.setTaskDone(idem, idemTask.id, true);
+      var xpFirst = idem.pet.xp;
+      CM.model.setTaskDone(idem, idemTask.id, false);
+      CM.model.setTaskDone(idem, idemTask.id, true);
+      idemOk = xpFirst === xpStart + idemTask.xp && idem.pet.xp === xpFirst;
+      idemDetail = idemOk
+        ? "首次 +" + idemTask.xp + "XP，取消再勾选后仍为 " + idem.pet.xp + "XP"
+        : "XP 异常：" + xpStart + " → " + xpFirst + " → " + idem.pet.xp;
+    }
+    push("任务 XP 幂等", idemOk, idemDetail);
+
+    var studyGuard = clone();
+    studyGuard.study.xpDay = seed.todayISO(0);
+    studyGuard.study.xpToday = 0;
+    var hoursStart = studyGuard.study.studyHours;
+    var xpBeforeStudy = studyGuard.pet.xp;
+    var grantedTotal = 0;
+    var cappedSeen = false;
+    for (var i = 0; i < 6; i++) {
+      var studyResult = CM.model.addStudy(studyGuard, 1);
+      grantedTotal += studyResult.xp;
+      if (studyResult.capped) cappedSeen = true;
+    }
+    var studyOk = grantedTotal === seed.STUDY_XP_DAILY_CAP &&
+      cappedSeen &&
+      Math.abs(studyGuard.study.studyHours - (hoursStart + 6)) < 1e-9 &&
+      studyGuard.pet.xp === xpBeforeStudy + grantedTotal;
+    push(
+      "学习 XP 每日上限",
+      studyOk,
+      "连按 6 次 +1h：时长 +6h，XP +" + grantedTotal + "（上限 " + seed.STUDY_XP_DAILY_CAP + "）" +
+        (cappedSeen ? "，超限只累计时长" : "")
+    );
+
+    var undoGuard = clone();
+    var spentStart = CM.render.derive(undoGuard).spent;
+    var countStart = undoGuard.finance.ledger.length;
+    var quickAdd = CM.model.addLedger(undoGuard, { note: "自检撤销", amountCents: 1500, category: "餐饮", source: "quick" });
+    var spentAfterAdd = CM.render.derive(undoGuard).spent;
+    var undoResult = CM.model.undo(undoGuard, quickAdd.ok ? {
+      label: "自检",
+      ops: [{ kind: "ledger-remove", id: quickAdd.entry.id }]
+    } : null);
+    var spentBack = CM.render.derive(undoGuard).spent;
+    var undoOk = quickAdd.ok && undoResult.ok &&
+      spentAfterAdd === spentStart + 1500 &&
+      spentBack === spentStart &&
+      undoGuard.finance.ledger.length === countStart;
+    push(
+      "撤销回滚",
+      undoOk,
+      "快捷记账后已花 +" + money(1500) + "，撤销后回到 " + money(spentBack) + "，账目 " + undoGuard.finance.ledger.length + " 笔"
+    );
+
+    var splitGuard = clone();
+    var splitTarget = null;
+    for (var t = 0; t < splitGuard.tasks.length; t++) {
+      if (!splitGuard.tasks[t].substeps.length) {
+        splitTarget = splitGuard.tasks[t];
+        break;
+      }
+    }
+    var splitOk = false;
+    var splitDetail = "没有空子任务的任务可测";
+    if (splitTarget) {
+      var firstSplit = CM.model.addSubsteps(splitGuard, splitTarget.id);
+      var stepCount = splitTarget.substeps.length;
+      var secondSplit = CM.model.addSubsteps(splitGuard, splitTarget.id);
+      splitOk = firstSplit.ok && firstSplit.added > 0 &&
+        secondSplit.ok && secondSplit.added === 0 &&
+        splitTarget.substeps.length === stepCount;
+      splitDetail = "首次 +" + (firstSplit.added || 0) + " 个子任务，重复拆解 +" + (secondSplit.added || 0) +
+        "，子任务总数 " + splitTarget.substeps.length;
+    }
+    push("子任务拆解去重", splitOk, splitDetail);
 
     var info = CM.storage.getInfo();
     var schemaOk = state.schemaVersion === CM.storage.SCHEMA_VERSION && info.schemaVersion === CM.storage.SCHEMA_VERSION;
@@ -403,27 +979,62 @@
           if (input) input.focus();
           return;
         }
-        showNlNote("S2 开放：会先为「" + value + "」弹出可编辑确认卡，确认后才写入账本。");
-        toast("S1 仅做输入反馈，不会写入数据");
+        handleNlSubmit(value);
       });
     }
 
     var keyA = qs("keyA");
     var keyB = qs("keyB");
     var keyY = qs("keyY");
-    if (keyA) {
-      keyA.addEventListener("click", function () {
-        pressKey(keyA, "A 键 · 食堂 -¥15", "S2 开放：立即记录食堂 ¥15，并提供撤销");
+    if (keyA) keyA.addEventListener("click", function () { quickExpense("A", keyA); });
+    if (keyB) keyB.addEventListener("click", function () { quickExpense("B", keyB); });
+    if (keyY) keyY.addEventListener("click", function () { quickStudy(keyY); });
+
+    var undoBtn = qs("undoBtn");
+    if (undoBtn) undoBtn.addEventListener("click", applyUndo);
+
+    var questsPanel = qs("panel-quests");
+    if (questsPanel) {
+      questsPanel.addEventListener("submit", function (event) {
+        if (event.target && event.target.id === "manualForm") onManualSubmit(event);
       });
-    }
-    if (keyB) {
-      keyB.addEventListener("click", function () {
-        pressKey(keyB, "B 键 · 奶茶 -¥14", "S2 开放：立即记录奶茶 ¥14，并提供撤销");
+
+      questsPanel.addEventListener("change", function (event) {
+        var target = event.target;
+        if (!target || !target.closest) return;
+        var taskToggle = target.closest("[data-task-toggle]");
+        if (taskToggle) {
+          onTaskToggle(taskToggle.getAttribute("data-task-toggle"), taskToggle.checked);
+          return;
+        }
+        var stepToggle = target.closest("[data-step-toggle]");
+        if (stepToggle) {
+          onStepToggle(stepToggle.getAttribute("data-step-task"), stepToggle.getAttribute("data-step-toggle"), stepToggle.checked);
+        }
       });
-    }
-    if (keyY) {
-      keyY.addEventListener("click", function () {
-        pressKey(keyY, "Y 键 · 学习 +1h", "S2 开放：学习时长累计与每日 XP 上限");
+
+      questsPanel.addEventListener("click", function (event) {
+        var target = event.target;
+        if (!target || !target.closest) return;
+
+        var delBtn = target.closest("[data-del-ledger]");
+        if (delBtn) {
+          event.preventDefault();
+          onDeleteLedger(delBtn.getAttribute("data-del-ledger"));
+          return;
+        }
+
+        var splitBtn = target.closest("[data-split-task]");
+        if (splitBtn) {
+          event.preventDefault();
+          onSplitTask(splitBtn.getAttribute("data-split-task"));
+          return;
+        }
+
+        if (target.closest("#receiptParseBtn")) {
+          event.preventDefault();
+          onReceiptParse();
+        }
       });
     }
 
@@ -443,15 +1054,15 @@
     var backdrop = qs("confirmBackdrop");
     if (backdrop) {
       backdrop.addEventListener("click", function (event) {
-        if (event.target === backdrop) closeConfirm(false);
+        if (event.target === backdrop) closeConfirm(null);
       });
     }
     var cancel = qs("confirmCancel");
-    if (cancel) cancel.addEventListener("click", function () { closeConfirm(false); });
+    if (cancel) cancel.addEventListener("click", function () { closeConfirm(null); });
     var closeX = qs("confirmX");
-    if (closeX) closeX.addEventListener("click", function () { closeConfirm(false); });
+    if (closeX) closeX.addEventListener("click", function () { closeConfirm(null); });
     var ok = qs("confirmOk");
-    if (ok) ok.addEventListener("click", function () { closeConfirm(true); });
+    if (ok) ok.addEventListener("click", acceptConfirm);
   }
 
   function init() {
@@ -465,7 +1076,7 @@
     render();
 
     if (window.console && window.console.info) {
-      window.console.info("[CampusMate] S1 ready · storage=" + CM.storage.KEY + " · schema=v" + CM.storage.SCHEMA_VERSION);
+      window.console.info("[CampusMate] S2 ready · storage=" + CM.storage.KEY + " · schema=v" + CM.storage.SCHEMA_VERSION);
       window.console.info("[CampusMate] 运行 CM.debug.selfCheck() 可执行自检");
     }
 
@@ -479,10 +1090,12 @@
   CM.debug = {
     selfCheck: runSelfCheck,
     getState: function () { return app.state; },
+    getUndo: function () { return app.undo; },
     getInfo: function () {
       var info = CM.storage.getInfo();
       info.meta = app.meta;
       info.derived = CM.render.derive(app.state);
+      info.undo = app.undo;
       return info;
     }
   };

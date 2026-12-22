@@ -319,18 +319,25 @@
 
   function renderQuests(state, d) {
     var ledgerRows = state.finance.ledger.map(function (item) {
+      var source = seed.SOURCES[item.source] || "示例";
       return '<li class="ledger-row">' +
         '<span class="ledger-cat">' + esc(item.category) + "</span>" +
         '<span class="ledger-main"><span class="ledger-note">' + esc(item.note) + "</span>" +
-        '<span class="ledger-date">' + esc(item.date) + "</span></span>" +
+        '<span class="ledger-date">' + esc(item.date) + " · " + esc(source) + "</span></span>" +
         '<span class="ledger-amt">' + esc(money(item.amountCents)) + "</span>" +
+        '<button type="button" class="row-x" data-del-ledger="' + esc(item.id) + '" aria-label="删除账目：' + esc(item.note) + '">×</button>' +
       "</li>";
+    }).join("");
+
+    var categoryOptions = seed.CATEGORIES.map(function (name) {
+      return '<option value="' + esc(name) + '">' + esc(name) + "</option>";
     }).join("");
 
     var taskRows = state.tasks.map(function (task) {
       var steps = task.substeps.map(function (step) {
         return '<div class="substep-row">' +
-          '<input type="checkbox" disabled' + (step.done ? " checked" : "") + ' aria-label="子步骤：' + esc(step.text) + '">' +
+          '<input type="checkbox" data-step-toggle="' + esc(step.id) + '" data-step-task="' + esc(task.id) + '"' +
+            (step.done ? " checked" : "") + ' aria-label="子步骤：' + esc(step.text) + '">' +
           '<span class="substep-text' + (step.done ? " task-done" : "") + '">' + esc(step.text) + "</span>" +
           '<span class="substep-xp">' + (step.xpGranted ? "已领XP" : "+" + step.xp + "XP") + "</span>" +
         "</div>";
@@ -339,27 +346,55 @@
       return '<li class="task-row' + (task.done ? " is-done" : "") + '">' +
         '<div class="task-head">' +
           '<label class="task-check-label">' +
-            '<input type="checkbox" disabled' + (task.done ? " checked" : "") + ' aria-label="任务：' + esc(task.title) + '">' +
+            '<input type="checkbox" data-task-toggle="' + esc(task.id) + '"' + (task.done ? " checked" : "") + ' aria-label="任务：' + esc(task.title) + '">' +
             '<span class="task-title' + (task.done ? " task-done" : "") + '">' + esc(task.title) + "</span>" +
           "</label>" +
-          '<span class="task-side">' + badge(task.xpGranted ? "已领XP" : "+" + task.xp + "XP", task.xpGranted ? "ok" : "") + "</span>" +
+          '<span class="task-side">' +
+            badge(task.xpGranted ? "已领XP" : "+" + task.xp + "XP", task.xpGranted ? "ok" : "") +
+            '<button type="button" class="mini-btn" data-split-task="' + esc(task.id) + '" aria-label="按本地预设拆解任务：' + esc(task.title) + '">拆解</button>' +
+          "</span>" +
         "</div>" +
         (steps ? '<div class="substep-list">' + steps + "</div>" : "") +
       "</li>";
     }).join("");
 
+    var studyXp = Math.max(0, Number(state.study.xpToday) || 0);
+    var studyBadge = badge("今日学习 XP " + studyXp + "/" + seed.STUDY_XP_DAILY_CAP, studyXp >= seed.STUDY_XP_DAILY_CAP ? "warn" : "ok");
+
     return '<div class="split-grid">' +
       '<article class="px-card">' +
-        cardHead("道具账本", badge("只读预览", "honest")) +
-        '<p class="card-note">S1 只读渲染 seed 账目；S2 开放记一笔、小票模拟与撤销。</p>' +
+        cardHead("道具账本", badge("已花 " + money(d.spent), "ok")) +
+        '<form class="manual-form" id="manualForm" autocomplete="off">' +
+          '<div class="form-field is-note">' +
+            '<label class="form-label" for="manualNote">事由</label>' +
+            '<input type="text" class="px-input" id="manualNote" maxlength="40" placeholder="例：一食堂午饭">' +
+          "</div>" +
+          '<div class="form-field is-amount">' +
+            '<label class="form-label" for="manualAmount">金额（元）</label>' +
+            '<input type="text" class="px-input" id="manualAmount" inputmode="decimal" placeholder="18.50">' +
+          "</div>" +
+          '<div class="form-field is-cat">' +
+            '<label class="form-label" for="manualCategory">分类</label>' +
+            '<select class="px-select" id="manualCategory">' + categoryOptions + "</select>" +
+          "</div>" +
+          '<button type="submit" class="px-btn primary" id="manualSubmit">记一笔</button>' +
+        "</form>" +
+        '<details class="receipt-box">' +
+          "<summary>小票模拟识别 " + badge("模拟 · 非 OCR", "honest") + "</summary>" +
+          '<textarea id="receiptInput" class="receipt-input" rows="3" aria-label="小票文本，一行一笔" placeholder="一行一笔，例如：&#10;美式咖啡 9.9&#10;打印真题 24.5"></textarea>' +
+          '<div class="receipt-actions">' +
+            '<button type="button" class="px-btn" id="receiptParseBtn">模拟识别</button>' +
+            '<span class="receipt-hint">纯本地文本解析，结果先进入确认卡再落账。</span>' +
+          "</div>" +
+        "</details>" +
         '<div class="summary-line"><span>本月已花 <b>' + esc(money(d.spent)) + "</b></span>" +
         "<span>共 " + state.finance.ledger.length + " 笔 · 预算 " + esc(money(d.budget)) + "</span></div>" +
         '<ul class="ledger-list">' + (ledgerRows || '<li class="empty-note">本月还没有账目</li>') + "</ul>" +
       "</article>" +
 
       '<article class="px-card">' +
-        cardHead("任务与 Boss 拆解", badge("只读预览", "honest")) +
-        '<p class="card-note">S1 只读渲染 seed 任务；S2 开放勾选、拆解与 XP 防刷。</p>' +
+        cardHead("任务与 Boss 拆解", studyBadge) +
+        '<p class="card-note">勾选首次完成即发放 XP；取消完成不扣回，重新勾选不重复发放。学习 XP 每日上限 ' + seed.STUDY_XP_DAILY_CAP + '。</p>' +
         '<ul class="task-list">' + (taskRows || '<li class="empty-note">暂无任务</li>') + "</ul>" +
       "</article>" +
     "</div>";
@@ -501,6 +536,7 @@
       ["皮肤", seed.SKINS[state.settings.skin]],
       ["数据大小", info.bytes + " B"],
       ["最近保存", formatStamp(state.updatedAt)],
+      ["今日学习 XP", state.study.xpToday + " / " + seed.STUDY_XP_DAILY_CAP],
       ["损坏 JSON 备份", backupText],
       ["存储模式", storageMode]
     ].map(function (pair) {
@@ -519,10 +555,10 @@
       "</div>" +
       renderSelfCheck(ctx && ctx.selfCheck) +
       '<div class="scope-list">' +
-        "<div><b>S1 已完成：</b>掌机外壳、三皮肤/三档位、五页只读渲染、单 Key 存储、损坏备份、自检。</div>" +
-        "<div><b>S2 下一步：</b>记账确认卡、A/B/Y 快捷记账、模拟小票、任务拆解与 XP 防刷。</div>" +
-        "<div><b>S3：</b>冒险日记摘要、长期规矩、NOW 纸条编辑、统一确认偏好。</div>" +
-        "<div><b>S4–S5：</b>传令鸟判定、早报去重、导入导出完善、可选本地后端。</div>" +
+        "<div><b>S1 已完成：</b>掌机外壳、三皮肤/三档位、五页结构、单 Key 存储、损坏备份、自检。</div>" +
+        "<div><b>S2 已完成：</b>自然语言确认卡、手动记账、小票模拟、A/B/Y 快捷与撤销、任务勾选与拆解、XP 幂等与每日上限。</div>" +
+        "<div><b>S3 下一步：</b>冒险日记摘要、长期规矩、NOW 纸条编辑、统一确认偏好。</div>" +
+        "<div><b>S4–S5：</b>传令鸟判定、早报去重、订阅 pending 账单、导入导出完善、可选本地后端。</div>" +
       "</div>" +
     "</article>";
   }

@@ -1,16 +1,14 @@
-# 当前交接：S2 开工
+# 当前交接：S3 开工
 
 > 每个新 TRAE 对话开始时，先完整阅读 `PROGRESS.md`、本文件和 `reference/d-version/README.md`。
 
-## S1 验收结论
+## S2 验收结论
 
-S1 已完成并通过人工复验：
+S2 已完成并通过人工复验：
 
-- JS 语法检查通过。
-- 390px 真实移动模拟下 `CM.debug.selfCheck()` 为 6/6 PASS。
-- `scrollWidth=390`、`clientWidth=390`，无页面级横向溢出。
-- 控制台无 error。
-- 桌面、移动和自检截图已保存在 `campusmate/screenshots/`。
+- TRAE 自报 Node 单元测试 58/58 PASS；其测试文件未保留在工作区，因此已补充零依赖复验脚本 `campusmate/scripts/verify-core.cjs`，覆盖金额解析、自然语言分支、小票解析、非法写入、学习 XP 上限与跨日重置、任务/子任务 XP 幂等、拆解去重、撤销回滚和 v1→v2 normalize，实际 29/29 PASS。
+- `CM.debug.selfCheck()` 在真实 390px 移动模拟下为 12/12 PASS，`scrollWidth === clientWidth`，console error 为 0；TRAE 另报告 1440×900 同样通过。
+- 已查看 NL 确认卡、道具与任务页、390px 任务页和自检页截图；撤销、非法输入拦截、XP 幂等、二次确认删除均有实现与证据。
 
 预览方式：
 
@@ -21,46 +19,54 @@ python -m http.server 4173
 
 访问 `http://127.0.0.1:4173/`；无模块、无 fetch、无 CDN，也可直接双击 `index.html`。
 
-## S2 开始前必读代码
+## 当前代码结构
 
-- `campusmate/js/storage.js`：状态结构、normalize、保存和备份。
-- `campusmate/js/seed.js`：金额分、日期、seed 数据和枚举。
-- `campusmate/js/render.js`：道具与任务页、状态页和确认区域渲染。
-- `campusmate/js/app.js`：事件委托、弹窗、A/B/Y 和自然语言入口。
+| 文件 | 职责 |
+|---|---|
+| `js/seed.js` | schemaVersion v2、枚举/`SOURCES`/XP 常量/快捷档、三档 seed、日期工具 |
+| `js/storage.js` | 单 Key 读写、损坏备份、`normalize()` v2 迁移 |
+| `js/model.js` | 纯状态操作：`addLedger` / `removeLedger` / `restoreLedger` / `setTaskDone` / `setStepDone` / `splitPreset` / `addSubsteps` / `addStudy` / `revertStudy` / `undo` |
+| `js/parser.js` | `amountToCents`、`detectCategory`、`parseNl`、`parseReceipt`（本地规则，无网络） |
+| `js/render.js` | 五页渲染、`derive()` 派生、道具账本表单/小票/任务/自检面板 |
+| `js/app.js` | 事件委托、确认卡、撤销栈、A/B/Y、任务交互、`CM.debug.selfCheck()` |
+| `scripts/verify-core.cjs` | 零依赖 Node 核心逻辑复验脚本：`node campusmate/scripts/verify-core.cjs` |
 
-## 本轮只做 S2
+## S3 开始前必读代码
 
-1. 自然语言记账：解析后先展示可编辑确认卡，确认后写入 `finance.ledger`，取消不写入。
-2. 手动记账和小票文本模拟：非法金额、空输入必须拦截；小票识别结果先进入确认卡，并保留“模拟识别”标识。
-3. A/B 快捷记账：一键写入固定演示账单，并提供撤销上一笔。
-4. Y 学习按钮：累计学习时长；学习 XP 按日去重或设置每日上限，不能无限连点刷 XP。
-5. 任务与子步骤：
-   - 支持勾选完成；
-   - 支持按本地预设拆解子任务；
-   - 使用 `xpGranted` 保证首次完成发放 XP；
-   - 取消完成不扣回 XP，重新勾选不重复发放。
-6. 新增账单、删除账单、完成任务后，流水、分类图、HP 余额、累计完成和 LV 必须同步刷新。
-7. 扩展自检：XP 幂等、撤销回滚、非法金额拒绝写入、空输入拒绝写入、390px 无横向溢出。
+- `js/storage.js`：状态结构、`normalize()` 与备份逻辑。
+- `js/model.js`：所有写入都应走这里，保持可测、可撤销。
+- `js/parser.js`：S3 若加规则问答/摘要，不要在这里塞业务写入。
+- `js/render.js`：冒险日记页与存档页渲染位置。
+- `js/app.js`：`openConfirm()`、`collect*/commit*` 模式与自检结构。
 
-## S2 不做
+## 本轮只做 S3
 
-- S3 的三层记忆、每日摘要、长期规矩和统一确认偏好。
-- S4 的传令鸟防打扰算法、消息落库、早报去重、订阅 pending 账单和完整导入导出。
+1. 冒险日记：基于账单/任务/学习派生每日摘要；手动日记独立存储，不复制明细。
+2. NOW 纸条（`diary.nowNote`）开放编辑并落库，保留字数与空值校验。
+3. 长期规矩：规则启用/停用、新增规则；删除/覆盖保持二次确认。
+4. 统一确认偏好：把 S2 的「确认卡 + 单步撤销」沉淀为可复用模式，避免每处重复实现。
+5. 日记页与状态页在新增写入后同步刷新；`CM.debug.selfCheck()` 追加检查项，不替换既有检查。
+
+## S3 不做
+
+- S4 的传令鸟防打扰判定、消息落库、早报去重、订阅 pending 账单与完整导入导出。
 - S5 的本地后端、真实 OCR、大模型和 Webhook。
 
 ## 数据红线
 
 - 金额继续使用整数分，不回退为浮点元。
-- 日期使用 ISO 字符串，剩余天数和预算指标运行时计算。
-- 继续使用单 Key `campusmate_trae_v1_state`；若调整结构，必须提升 `schemaVersion` 并补迁移/归一化。
+- 日期使用 ISO 字符串，剩余天数、HP、EXP、等级、完成数运行时派生。
+- 继续使用单 Key `campusmate_trae_v1_state`；改结构必须升 `schemaVersion` 并在 `normalize()` 内补迁移。
+- XP 只在首次完成时发放，`xpGranted` 去重；学习 XP 每小时 10XP、每日上限 30XP。
 - 不提交 `.env`、真实 Webhook、API Key 或 `.trae-html-share-packages/`。
 
 ## 已知延后项
 
-- 演示档位备份已有数据，但暂未提供“恢复旧档位”UI；可在 S4 导入导出阶段补。
-- 损坏 JSON 回退后不恢复原皮肤和页签；原始 JSON 已备份。
-- 390px 页签触控热区偏小，可在 S2 或最终移动端收口阶段优化。
+- 撤销为单步内存栈，刷新即失效；如需持久化撤销历史，放到 S4 导入导出阶段评估。
+- 自然语言与模拟小票均为本地规则/文本解析，未覆盖中文数字、大写金额、跨行商品名与折扣行。
+- 演示档位备份已有数据，但暂无「恢复旧档位」UI；损坏 JSON 回退后不恢复原皮肤/页签。
+- 390px 页签与任务「拆解」按钮触控热区偏小，移动端收口阶段再优化。
 
-## S2 完成后输出
+## S3 完成后输出
 
-文件树、修改文件、预览方式、实际自检结果、XP/撤销/非法输入验证步骤、截图、Session ID、Git 提交建议和 S3 交接，并更新 `PROGRESS.md`。
+文件树、修改文件、预览方式、实际自检结果、日记/NOW/规矩验证步骤、截图、Session ID、Git 提交建议和 S4 交接，并更新 `PROGRESS.md`。

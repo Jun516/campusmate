@@ -133,12 +133,14 @@
         if (category !== item.category) issues.push("账目 #" + index + " 分类非法，已归入订阅其他");
         var date = isIsoDate(item.date) ? item.date : seed.todayISO(0);
         if (date !== item.date) issues.push("账目 #" + index + " 日期非法，已回退今日");
+        var source = seed.SOURCES[item.source] ? item.source : "seed";
         list.push({
           id: claimId(item.id, "l", index),
           note: asString(item.note, "未命名支出"),
           amountCents: amount,
           category: category,
-          date: date
+          date: date,
+          source: source
         });
         return list;
       }, []);
@@ -148,11 +150,15 @@
     }
 
     var rawStudy = isObj(raw.study) ? raw.study : {};
+    var xpToday = Math.max(0, asInt(rawStudy.xpToday, 0));
     var study = {
       weekKey: asString(rawStudy.weekKey, fallback.study.weekKey),
       weeklyGoalHours: asHours(rawStudy.weeklyGoalHours, fallback.study.weeklyGoalHours),
-      studyHours: asHours(rawStudy.studyHours, fallback.study.studyHours)
+      studyHours: asHours(rawStudy.studyHours, fallback.study.studyHours),
+      xpDay: isIsoDate(rawStudy.xpDay) ? rawStudy.xpDay : seed.todayISO(0),
+      xpToday: Math.min(xpToday, seed.STUDY_XP_DAILY_CAP)
     };
+    if (study.xpToday !== xpToday) issues.push("今日学习 XP 超出每日上限，已截断");
     if (!(study.weeklyGoalHours > 0)) {
       study.weeklyGoalHours = fallback.study.weeklyGoalHours;
       issues.push("周学习目标非法，已回退 seed");
@@ -307,7 +313,7 @@
     };
 
     if (asInt(raw.schemaVersion, -1) !== SCHEMA_VERSION) {
-      issues.push("schemaVersion 缺失或非 v" + SCHEMA_VERSION + "，已按 v1 结构修复");
+      issues.push("schemaVersion 缺失或非 v" + SCHEMA_VERSION + "，已按 v" + SCHEMA_VERSION + " 结构修复");
     }
 
     return { state: state, issues: issues };

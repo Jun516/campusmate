@@ -82,7 +82,7 @@
             <input type="text" id="nlInput" class="nl-input" placeholder="自然语言指令：例「食堂晚饭 18」「奶茶 14」「学习 1.5h」" aria-label="自然语言指令">
             <button type="submit" class="nl-submit">START ↵</button>
           </form>
-          <p class="nl-hint">S1 只做输入与按键反馈，不写业务数据；S2 接入确认卡后再落账。</p>
+          <p class="nl-hint">先解析成确认卡，确认后才写入账本；空输入和非法金额会直接拦截。</p>
           <p class="nl-note" id="nlNote" role="status" hidden></p>
         </div>
 
@@ -96,6 +96,12 @@
           <button type="button" class="aby-btn aby-y" id="keyY">
             <span class="keycap">Y</span><span class="key-text">学习+1h</span>
           </button>
+        </div>
+
+        <div class="undo-bar" id="undoBar" hidden>
+          <span class="undo-label">可撤销</span>
+          <span class="undo-text" id="undoText"></span>
+          <button type="button" class="px-btn" id="undoBtn">撤销</button>
         </div>
       </section>
 
@@ -117,6 +123,8 @@
       <button type="button" class="confirm-x" id="confirmX" aria-label="关闭">×</button>
     </div>
     <p class="confirm-body" id="confirmBody"></p>
+    <div class="confirm-fields" id="confirmFields" hidden></div>
+    <p class="confirm-error" id="confirmError" role="alert" hidden></p>
     <div class="confirm-actions">
       <button type="button" class="px-btn" id="confirmCancel">取消</button>
       <button type="button" class="px-btn primary" id="confirmOk">确认执行</button>
@@ -132,6 +140,8 @@
 
 <script src="js/seed.js" defer></script>
 <script src="js/storage.js" defer></script>
+<script src="js/model.js" defer></script>
+<script src="js/parser.js" defer></script>
 <script src="js/render.js" defer></script>
 <script src="js/app.js" defer></script>
 </body>
