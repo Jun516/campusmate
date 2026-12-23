@@ -104,6 +104,8 @@ function buildBase() {
     aiTimeoutMs: number(process.env.CAMPUSMATE_AI_TIMEOUT_MS, 15000),
     ocrTimeoutMs: number(process.env.CAMPUSMATE_OCR_TIMEOUT_MS, 25000),
     notifyTimeoutMs: number(process.env.CAMPUSMATE_NOTIFY_TIMEOUT_MS, 10000),
+    // S6.6 微信侧模型超时必须更短：模型慢不能拖住长轮询，降级回本地帮助。
+    wechatAiTimeoutMs: number(process.env.CAMPUSMATE_WECHAT_AI_TIMEOUT_MS, 8000),
     // S6.4 微信 iLink 实验性双向网关：默认关闭，只有显式启动才长轮询。
     wechat: {
       enabled: /^(1|true|yes|on)$/i.test(text(process.env.CAMPUSMATE_WECHAT_ILINK_ENABLED)),

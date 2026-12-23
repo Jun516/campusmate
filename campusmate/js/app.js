@@ -3176,6 +3176,26 @@
     }
     push("S6.5 乐观锁与冲突处理", lockOk, lockDetail);
 
+    // S6.6：微信受限模型问答的能力边界必须诚实标注
+    var wechatAiOk = false;
+    var wechatAiDetail = "微信问答说明不可用";
+    try {
+      var wechatNote = String(CM.render.WECHAT_CARD_NOTE || "");
+      var wechatUiNow = CM.sync.getWechatUi();
+      var noAiSecrets = ["botToken", "contextToken", "userId", "apiKey", "accessToken", "chatHistory", "messages"]
+        .every(function (key) { return !Object.prototype.hasOwnProperty.call(wechatUiNow, key); });
+      wechatAiOk = wechatNote.indexOf("大模型") >= 0 && wechatNote.indexOf("草稿") >= 0 &&
+        wechatNote.indexOf("context_token") >= 0 && wechatNote.indexOf("删除") >= 0 &&
+        wechatNote.indexOf("确认 编号") >= 0 && noAiSecrets;
+      wechatAiDetail = "说明含大模型=" + (wechatNote.indexOf("大模型") >= 0) +
+        " / 只出草稿=" + (wechatNote.indexOf("草稿") >= 0) +
+        " / 禁止删除等写操作=" + (wechatNote.indexOf("删除") >= 0) +
+        " / 展示态无模型密钥或聊天历史=" + noAiSecrets;
+    } catch (err) {
+      wechatAiDetail = "微信问答自检异常：" + err.message;
+    }
+    push("S6.6 微信受限模型问答说明", wechatAiOk, wechatAiDetail);
+
     var ok = checks.every(function (check) { return check.pass; });
     var result = { ok: ok, checks: checks, checkedAt: nowIso() };
 

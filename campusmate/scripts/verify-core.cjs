@@ -1067,6 +1067,14 @@ assert(
     'S6.4 微信网关卡片标注实验性、仅本机与非企业微信边界'
   );
   assert(
+    CM.render.WECHAT_CARD_NOTE.indexOf("大模型") >= 0 &&
+      CM.render.WECHAT_CARD_NOTE.indexOf("草稿") >= 0 &&
+      CM.render.WECHAT_CARD_NOTE.indexOf("确认 编号") >= 0 &&
+      CM.render.WECHAT_CARD_NOTE.indexOf("删除") >= 0 &&
+      CM.render.WECHAT_CARD_NOTE.indexOf("回退本地帮助") >= 0,
+    'S6.6 微信卡片说明受限模型只出草稿、禁止删除等写操作并会回退本地帮助'
+  );
+  assert(
     CM.seed.CHANNELS.qq === 'QQ' && CM.seed.CHANNELS.wechat === '微信' &&
       CM.seed.buildScenario('saver').messenger.channel === 'feishu',
     'S6.3 传令鸟演示渠道 qq/wechat 未被误删'

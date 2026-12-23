@@ -102,6 +102,37 @@ function derivedText(daysLeft) {
   return daysLeft + " 天后扣款";
 }
 
+/*
+ * S6.6：给模型的最小派生摘要（无 DOM，复用 render.derive 的统计口径）。
+ * 只含聚合数字与分类名，不含账目明细、原始微信用户 ID、token 或 context_token。
+ */
+function buildModelSummary(state, extra) {
+  const derived = shared.load().render.derive(state);
+  const ledger = state && state.finance && Array.isArray(state.finance.ledger) ? state.finance.ledger : [];
+  const categories = derived.categories.slice().sort(function (a, b) { return b.cents - a.cents; });
+  const top = categories[0];
+  const draftCount = extra && Number.isFinite(Number(extra.drafts)) ? Number(extra.drafts) : 0;
+
+  return {
+    today: derived.summary.date,
+    spentTodayCents: derived.summary.spendCents,
+    budgetCents: derived.budget,
+    spentCents: derived.spent,
+    remainingCents: derived.remaining,
+    ledgerCount: ledger.length,
+    topCategory: top && top.cents > 0
+      ? top.name + " " + (Math.round(top.pct * 10) / 10) + "%"
+      : "暂无",
+    urgentCount: derived.urgentCount,
+    pendingCount: derived.pendingCount,
+    draftCount: draftCount,
+    studyHours: Math.round(derived.studyHours * 10) / 10,
+    weeklyGoalHours: Math.round(derived.weeklyGoal * 10) / 10,
+    tasksDone: derived.summary.tasksDone,
+    tasksTotal: derived.summary.tasksTotal
+  };
+}
+
 // 只读查询：今日 / 本月支出直接按账本求和；其余复用 parser.answerLocal。
 function answerQuery(state, text) {
   const seed = shared.load().seed;
@@ -202,6 +233,7 @@ module.exports = {
   helpText: helpText,
   pairingHelpText: pairingHelpText,
   answerQuery: answerQuery,
+  buildModelSummary: buildModelSummary,
   makeDraft: makeDraft,
   describeDraft: describeDraft,
   checkDraft: checkDraft,

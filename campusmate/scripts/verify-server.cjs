@@ -115,7 +115,11 @@ async function main() {
     qrImageContent: 'https://weixin.example.invalid/qr-login?ticket=secret-ticket',
     updateCalls: 0,
     cursorSeq: 0,
-    nextId: 1000
+    nextId: 1000,
+    // S6.6：微信受限模型的注入响应；默认关闭，仅在 S6.6 用例中开启。
+    aiMode: '',
+    aiCalls: 0,
+    aiRequests: []
   };
 
   function wechatMockFetch(url, options, json) {
@@ -125,6 +129,28 @@ async function main() {
       text: () => Promise.resolve(data ? JSON.stringify(data) : '')
     });
     const textOk = (text) => Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(text) });
+
+    // S6.6：微信侧模型请求（OpenAI 兼容 /chat/completions），全部本地注入。
+    if (url.indexOf('/chat/completions') >= 0) {
+      wechatMock.aiCalls += 1;
+      const payload = options && options.body ? JSON.parse(options.body) : null;
+      wechatMock.aiRequests.push(payload);
+      if (wechatMock.aiMode === 'timeout') return new Promise(() => {});
+      if (wechatMock.aiMode === 'throw') return Promise.reject(new Error('network down'));
+      if (wechatMock.aiMode === 'http500') return sendFail(500);
+      if (wechatMock.aiMode === 'invalid-json') return textOk('不是 JSON 的自由文本');
+      const content = (obj) => textOk(JSON.stringify({ choices: [{ message: { content: JSON.stringify(obj) } }] }));
+      if (wechatMock.aiMode === 'suggestion') {
+        return content({
+          reply: '好的，先给你一个饮品草稿，确认后才会入账。',
+          suggestion: { note: '奶茶', amountYuan: '12', category: '饮品零食' }
+        });
+      }
+      if (wechatMock.aiMode === 'illegal-suggestion') {
+        return content({ reply: '这笔我无法确定金额。', suggestion: { note: '', amountYuan: 'abc' } });
+      }
+      return content({ reply: '本月还剩 ¥1,700 左右，建议先补记今天的餐饮。', suggestion: null });
+    }
 
     if (url.indexOf('/ilink/bot/get_bot_qrcode') >= 0) {
       if (wechatMock.qrMode === 'timeout') return new Promise(() => {});
@@ -197,6 +223,11 @@ async function main() {
         text: () => Promise.resolve(JSON.stringify(data))
       });
       const reply = (content) => json({ choices: [{ message: { content: content } }] });
+
+      // S6.6：只有在显式开启微信模型 mock 时才接管 /chat/completions，避免影响 S6 的 AI 用例。
+      if (wechatMock.aiMode && String(url).indexOf('/chat/completions') >= 0) {
+        return wechatMockFetch(String(url), options || {}, json);
+      }
 
       if (String(url).indexOf('ilinkai.weixin.qq.com') >= 0) {
         return wechatMockFetch(String(url), options || {}, json);
@@ -325,7 +356,16 @@ async function main() {
     token: '',
     silent: true,
     fetchImpl: mock.fetch,
+    aiTimeoutMs: 150,
+    wechatAiTimeoutMs: 60,
     notifyTimeoutMs: 200,
+    llm: {
+      baseUrl: 'https://llm.example.invalid/v1',
+      apiKey: 'test-key',
+      model: 'test-model',
+      visionModel: 'test-vision',
+      configured: true
+    },
     wechat: {
       enabled: true,
       baseUrl: 'https://ilinkai.weixin.qq.com',
@@ -1460,6 +1500,233 @@ async function main() {
     ok(
       afterForce.state.finance.monthlyBudgetCents === legacyPutState.finance.monthlyBudgetCents,
       'S6.5 强制覆盖后服务端采用显式提交的本地版本'
+    );
+
+    // ---------- S6.6：微信受限大模型问答与记账意图草稿 ----------
+    wechatMock.aiMode = 'reply';
+    let aiCallsBefore = wechatMock.aiCalls;
+    queueWechat('我最近花得有点多，有什么建议吗', { from_user_id: 'wx-user-b', context_token: 'ctx-b-1' });
+    let aiPoll = await wechatGateway.pollOnce({ manual: true });
+    ok(
+      aiPoll.ok === true && wechatMock.aiCalls === aiCallsBefore + 1 &&
+        lastWechatText().indexOf('本月还剩') >= 0,
+      'S6.6 已配对用户的普通问题会调用模型并把 reply 发回微信'
+    );
+
+    const firstAiRequest = wechatMock.aiRequests[wechatMock.aiRequests.length - 1];
+    const firstAiRequestText = JSON.stringify(firstAiRequest);
+    const firstAiContext = (function () {
+      try {
+        const lastMsg = firstAiRequest.messages[firstAiRequest.messages.length - 1];
+        return JSON.parse(lastMsg.content).context;
+      } catch (err) {
+        return null;
+      }
+    })();
+    ok(
+      firstAiRequestText.indexOf('ctx-b-1') < 0 && firstAiRequestText.indexOf('wx-user-') < 0 &&
+        firstAiRequestText.indexOf('wechat-bot-token-1') < 0 && firstAiRequestText.indexOf('test-key') < 0 &&
+        Boolean(firstAiContext) && Number.isFinite(Number(firstAiContext.remainingCents)) &&
+        Number.isFinite(Number(firstAiContext.ledgerCount)) &&
+        firstAiContext.topCategory !== undefined,
+      'S6.6 模型上下文只含服务端派生摘要，不含 token / 原始用户 ID / 密钥'
+    );
+
+    aiCallsBefore = wechatMock.aiCalls;
+    queueWechat('帮我看看这周该怎么安排', { from_user_id: 'wx-user-z', context_token: 'ctx-z-1' });
+    await wechatGateway.pollOnce({ manual: true });
+    ok(
+      wechatMock.aiCalls === aiCallsBefore && lastWechatText().indexOf('配对') >= 0,
+      'S6.6 未配对用户不会调用模型，只回复配对提示'
+    );
+
+    wechatMock.aiMode = 'suggestion';
+    const ledgerBeforeAiDraft = (await wechatState()).state.finance.ledger.length;
+    queueWechat('帮我记一下今天下午奶茶十二块', { from_user_id: 'wx-user-b', context_token: 'ctx-b-1' });
+    await wechatGateway.pollOnce({ manual: true });
+    const aiDraftReply = lastWechatText();
+    const aiDraftCode = (aiDraftReply.match(/编号\s*([A-Za-z0-9]+)/) || [])[1];
+    ok(
+      Boolean(aiDraftCode) && aiDraftReply.indexOf('¥12.00') >= 0 && aiDraftReply.indexOf('确认 ' + aiDraftCode) >= 0,
+      'S6.6 模型返回记账 suggestion 时只生成待确认草稿并要求确认'
+    );
+    let aiRemote = await wechatState();
+    ok(
+      aiRemote.state.finance.ledger.length === ledgerBeforeAiDraft,
+      'S6.6 模型建议不会直接写入账本'
+    );
+
+    const revBeforeAiConfirm = aiRemote.revision;
+    queueWechat('确认 ' + aiDraftCode, { from_user_id: 'wx-user-b', context_token: 'ctx-b-1' });
+    await wechatGateway.pollOnce({ manual: true });
+    aiRemote = await wechatState();
+    ok(
+      lastWechatText().indexOf('已入账') >= 0 &&
+        aiRemote.state.finance.ledger.length === ledgerBeforeAiDraft + 1 &&
+        aiRemote.revision === revBeforeAiConfirm + 1,
+      'S6.6 用户确认模型草稿后才入账并继续推进 revision'
+    );
+
+    wechatMock.aiMode = 'illegal-suggestion';
+    const draftsBeforeIllegal = wechatGateway._debug().drafts;
+    const ledgerBeforeIllegal = (await wechatState()).state.finance.ledger.length;
+    queueWechat('帮我记一笔金额说不清的东西', { from_user_id: 'wx-user-b', context_token: 'ctx-b-1' });
+    await wechatGateway.pollOnce({ manual: true });
+    ok(
+      lastWechatText().indexOf('无法确定') >= 0 &&
+        wechatGateway._debug().drafts === draftsBeforeIllegal &&
+        (await wechatState()).state.finance.ledger.length === ledgerBeforeIllegal,
+      'S6.6 模型返回非法 suggestion 时不生成草稿也不写账'
+    );
+
+    wechatMock.aiMode = 'reply';
+    aiCallsBefore = wechatMock.aiCalls;
+    queueWechat('余额', { from_user_id: 'wx-user-b', context_token: 'ctx-b-1' });
+    await wechatGateway.pollOnce({ manual: true });
+    ok(
+      wechatMock.aiCalls === aiCallsBefore && lastWechatText().indexOf('只读') >= 0,
+      'S6.6 余额只读查询不会被模型 fallback 截获'
+    );
+
+    queueWechat('今日支出', { from_user_id: 'wx-user-b', context_token: 'ctx-b-1' });
+    await wechatGateway.pollOnce({ manual: true });
+    ok(
+      wechatMock.aiCalls === aiCallsBefore && lastWechatText().indexOf('今日支出') >= 0,
+      'S6.6 今日支出查询仍走确定性统计'
+    );
+
+    queueWechat('确认 0000', { from_user_id: 'wx-user-b', context_token: 'ctx-b-1' });
+    await wechatGateway.pollOnce({ manual: true });
+    const confirmMissingReply = lastWechatText();
+    queueWechat('取消 0000', { from_user_id: 'wx-user-b', context_token: 'ctx-b-1' });
+    await wechatGateway.pollOnce({ manual: true });
+    ok(
+      wechatMock.aiCalls === aiCallsBefore &&
+        confirmMissingReply.indexOf('没有找到这个确认编号') >= 0 &&
+        lastWechatText().indexOf('没有找到这个确认编号') >= 0,
+      'S6.6 确认 / 取消命令优先于模型对话，不会被 fallback 截获'
+    );
+
+    const aiFallbackModes = [
+      ['invalid-json', 'model-invalid-json'],
+      ['timeout', 'model-timeout'],
+      ['throw', 'model-upstream-error'],
+      ['http500', 'model-upstream-status']
+    ];
+    for (let i = 0; i < aiFallbackModes.length; i += 1) {
+      const item = aiFallbackModes[i];
+      wechatMock.aiMode = item[0];
+      const sentBeforeFallback = wechatMock.sent.length;
+      queueWechat('我今天该省点什么', { from_user_id: 'wx-user-b', context_token: 'ctx-b-1' });
+      const fallbackPoll = await wechatGateway.pollOnce({ manual: true });
+      const fallbackReply = lastWechatText();
+      ok(
+        fallbackPoll.ok === true && wechatMock.sent.length === sentBeforeFallback + 1 &&
+          fallbackReply.indexOf('CampusMate 微信网关支持') >= 0 &&
+          wechatGateway.getStatus().data.lastAiErrorKind === item[1],
+        'S6.6 模型 ' + item[0] + ' 时降级为本地帮助且只回复一次：' + item[1]
+      );
+    }
+
+    wechatMock.aiMode = 'reply';
+    for (let i = 0; i < 7; i += 1) {
+      queueWechat('第 ' + i + ' 次提问：最近该怎么省钱', { from_user_id: 'wx-user-b', context_token: 'ctx-b-1' });
+      await wechatGateway.pollOnce({ manual: true });
+    }
+    const lastAiRequest = wechatMock.aiRequests[wechatMock.aiRequests.length - 1];
+    const historyMessages = lastAiRequest.messages.filter(function (msg) {
+      return msg.role === 'user' || msg.role === 'assistant';
+    }).slice(0, -1);
+    ok(
+      historyMessages.length <= 12 && lastAiRequest.messages.length <= 14 &&
+        wechatGateway._debug().aiHistoryMessages <= 12,
+      'S6.6 短期上下文最多保留 6 轮（12 条消息），不会无限增长'
+    );
+
+    const gatewayRaw = fs.readFileSync(path.join(dataDirD, 'wechat-gateway.json'), 'utf8');
+    ok(
+      gatewayRaw.indexOf('第 0 次提问') < 0 && gatewayRaw.indexOf('chatHistory') < 0 &&
+        gatewayRaw.indexOf('test-key') < 0 && gatewayRaw.indexOf('ctx-b-1') < 0 &&
+        gatewayRaw.indexOf('contextToken') < 0,
+      'S6.6 网关运行数据不保存模型聊天历史、LLM 密钥或 context_token'
+    );
+    wechatMock.aiMode = '';
+
+    // ---------- S6.6.1：Windows 原子写入重试 + 协议/存储错误分离 ----------
+    const gatewayFileD = path.join(dataDirD, 'wechat-gateway.json');
+    const realRenameSync = fs.renameSync;
+    let renameFailuresLeft = 2;
+    fs.renameSync = function (from, to) {
+      if (String(from).indexOf('wechat-gateway.json') >= 0 && renameFailuresLeft > 0) {
+        renameFailuresLeft -= 1;
+        const err = new Error('EPERM: operation not permitted, rename');
+        err.code = 'EPERM';
+        throw err;
+      }
+      return realRenameSync.apply(fs, arguments);
+    };
+    let retryPair = null;
+    try {
+      retryPair = JSON.parse((await request(serverD.port, 'POST', '/api/wechat/pair-code', {})).text);
+    } finally {
+      fs.renameSync = realRenameSync;
+    }
+    const gatewayAfterRetry = JSON.parse(fs.readFileSync(gatewayFileD, 'utf8'));
+    ok(
+      renameFailuresLeft === 0 && retryPair.ok === true && Boolean(retryPair.code) &&
+        Array.isArray(gatewayAfterRetry.pairCodes) &&
+        gatewayAfterRetry.pairCodes.some((item) => item.code === retryPair.code) &&
+        wechatGateway.getStatus().data.storageError === false,
+      'S6.6.1 rename 前两次 EPERM 后有限重试成功，写入数据完整且存储错误已清除'
+    );
+
+    // 持续失败：发消息 401 + 持久化失败，协议分类必须保留为 auth。
+    fs.renameSync = function (from, to) {
+      if (String(from).indexOf('wechat-gateway.json') >= 0) {
+        const err = new Error('EPERM: operation not permitted, rename');
+        err.code = 'EPERM';
+        throw err;
+      }
+      return realRenameSync.apply(fs, arguments);
+    };
+    let authStorageStatus = null;
+    let pairStorageFail = null;
+    try {
+      wechatMock.sendMode = 'http401';
+      queueWechat('余额', { from_user_id: 'wx-user-b', context_token: 'ctx-b-1' });
+      await wechatGateway.pollOnce({ manual: true });
+      authStorageStatus = wechatGateway.getStatus().data;
+      pairStorageFail = JSON.parse((await request(serverD.port, 'POST', '/api/wechat/pair-code', {})).text);
+    } finally {
+      wechatMock.sendMode = 'ok';
+      fs.renameSync = realRenameSync;
+    }
+    ok(
+      authStorageStatus.lastErrorKind === 'auth' && authStorageStatus.storageError === true &&
+        String(authStorageStatus.storageErrorKind).indexOf('storage-') === 0 &&
+        String(authStorageStatus.storageNote).indexOf('运行状态保存失败') >= 0 &&
+        String(authStorageStatus.storageNote).indexOf('C:') < 0 &&
+        String(authStorageStatus.storageNote).indexOf('wechat-gateway.json') < 0 &&
+        String(authStorageStatus.storageNote).indexOf('ctx-b-1') < 0,
+      'S6.6.1 发送 401 与持久化失败并存时仍保留 auth 分类，并独立暴露 storage 错误（无路径 / token）'
+    );
+    ok(
+      pairStorageFail.ok === false && String(pairStorageFail.error).indexOf('运行状态保存失败') >= 0,
+      'S6.6.1 配对码持久化失败时返回明确失败，不让用户误以为已保存'
+    );
+
+    const leftoverTmp = fs.readdirSync(dataDirD).filter(function (name) {
+      return name.indexOf('wechat-gateway.json') === 0 && name.slice(-4) === '.tmp';
+    });
+    ok(leftoverTmp.length === 0, 'S6.6.1 重试失败后不残留本次临时文件');
+
+    const recoveredPair = JSON.parse((await request(serverD.port, 'POST', '/api/wechat/pair-code', {})).text);
+    const recoveredGateway = JSON.parse(fs.readFileSync(gatewayFileD, 'utf8'));
+    ok(
+      recoveredPair.ok === true &&
+        recoveredGateway.pairCodes.some((item) => item.code === recoveredPair.code) &&
+        wechatGateway.getStatus().data.storageError === false,
+      'S6.6.1 持久化恢复后 storage 错误清除，文件仍为完整 JSON'
     );
 
     // ---------- S6.4：假时钟覆盖配对码过期、草稿过期、缺 context_token 与有限退避 ----------

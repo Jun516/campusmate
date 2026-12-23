@@ -20,13 +20,30 @@ const crypto = require("crypto");
 
 const shared = require("./shared.js");
 const commands = require("./wechat-commands.js");
+const ai = require("./ai.js");
 const { createIlink } = require("./wechat-ilink.js");
 
 const DATA_FILE = "wechat-gateway.json";
 const SEEN_LIMIT = 300;
 const DRAFT_LIMIT = 30;
 const BACKOFF_MS = [2000, 5000, 10000, 30000];
+// S6.6：每个已配对用户的短期上下文最多 6 轮（user + assistant 各一条），只在内存中。
+const AI_HISTORY_TURNS = 6;
+const AI_HISTORY_MAX_MESSAGES = AI_HISTORY_TURNS * 2;
 const CODE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
+// S6.6.1：Windows 上 rename 会偶发 EPERM/EBUSY（杀毒/索引/句柄未释放），做有限同步重试。
+const RENAME_RETRY_DELAYS = [20, 40, 80, 160, 320];
+const RETRYABLE_FS_CODES = ["EPERM", "EBUSY", "EACCES"];
+const SLEEP_BUFFER = new Int32Array(new SharedArrayBuffer(4));
+
+function sleepSync(ms) {
+  try {
+    Atomics.wait(SLEEP_BUFFER, 0, 0, ms);
+  } catch (err) {
+    const until = Date.now() + ms;
+    while (Date.now() < until) { /* 兜底自旋 */ }
+  }
+}
 
 let qrcodeLib = null;
 try {
@@ -84,9 +101,17 @@ function createWechatGateway(options) {
   let phase = enabled ? "idle" : "disabled";
   let lastError = "";
   let lastErrorKind = "";
+  let lastAiErrorKind = "";
+  // S6.6.1：本地持久化错误独立记录，绝不覆盖 iLink 协议 / 发送错误分类。
+  let storageErrorKind = "";
+  let storageError = "";
+  let storageErrorAt = "";
+  let tmpSeq = 0;
   let running = false;
   let timer = null;
   let failures = 0;
+  // S6.6 模型聊天历史：只在内存，不落盘、不进业务导出，网关重启即清空。
+  const chatHistory = new Map();
   const qr = { qrcode: "", image: "", text: "", status: "", expiresAt: "" };
 
   function iso(value) {
@@ -106,7 +131,13 @@ function createWechatGateway(options) {
         botToken: String(parsed.botToken || ""),
         ilinkBotId: String(parsed.ilinkBotId || ""),
         cursor: String(parsed.cursor || ""),
-        sessions: Array.isArray(parsed.sessions) ? parsed.sessions : [],
+        sessions: Array.isArray(parsed.sessions) ? parsed.sessions.map(function (session) {
+          const copy = Object.assign({}, session);
+          // S6.6：context_token 只允许留在内存，旧文件里残留的字段在加载时丢弃。
+          copy.contextToken = "";
+          copy.contextAt = "";
+          return copy;
+        }) : [],
         pairCodes: Array.isArray(parsed.pairCodes) ? parsed.pairCodes : [],
         seen: Array.isArray(parsed.seen) ? parsed.seen.slice(-SEEN_LIMIT) : [],
         drafts: Array.isArray(parsed.drafts) ? parsed.drafts : []
@@ -122,18 +153,65 @@ function createWechatGateway(options) {
     }
   }
 
+  function storageMark(kind) {
+    storageErrorKind = kind;
+    // 只给简短原因，不含路径、token、用户 ID 或聊天内容。
+    storageError = "本机运行状态保存失败，请稍后重试或查看服务端日志";
+    storageErrorAt = iso();
+  }
+
+  function storageClear() {
+    if (!storageErrorKind) return;
+    storageErrorKind = "";
+    storageError = "";
+    storageErrorAt = "";
+  }
+
   function persist() {
+    let temp = "";
     try {
       fs.mkdirSync(path.dirname(dataFile), { recursive: true });
       data.updatedAt = iso();
-      const temp = dataFile + ".tmp";
-      fs.writeFileSync(temp, JSON.stringify(data), "utf8");
-      fs.renameSync(temp, dataFile);
-      return true;
-    } catch (err) {
-      lastErrorKind = "storage";
-      lastError = "微信网关运行数据写入失败（本地账目未受影响）";
+      // S6.6：持久化前剥离 context_token，运行数据文件不再保存会话凭证。
+      const snapshot = JSON.parse(JSON.stringify(data));
+      snapshot.sessions = (snapshot.sessions || []).map(function (session) {
+        const copy = Object.assign({}, session);
+        delete copy.contextToken;
+        delete copy.contextAt;
+        return copy;
+      });
+
+      // S6.6.1：临时文件名加入 pid + 序号 + 随机串，避免并发/残留 .tmp 互相覆盖。
+      tmpSeq += 1;
+      temp = dataFile + "." + process.pid + "." + tmpSeq + "-" + randomCode(6) + ".tmp";
+      fs.writeFileSync(temp, JSON.stringify(snapshot), "utf8");
+
+      for (let attempt = 0; attempt <= RENAME_RETRY_DELAYS.length; attempt += 1) {
+        try {
+          fs.renameSync(temp, dataFile);
+          storageClear();
+          return true;
+        } catch (err) {
+          const code = String((err && err.code) || "");
+          const retryable = RETRYABLE_FS_CODES.indexOf(code) >= 0;
+          if (!retryable || attempt >= RENAME_RETRY_DELAYS.length) break;
+          sleepSync(RENAME_RETRY_DELAYS[attempt]);
+        }
+      }
+      // 不覆盖 lastErrorKind / lastError：协议与本地存储错误分开暴露。
+      storageMark("storage-rename");
       return false;
+    } catch (err) {
+      storageMark("storage-write");
+      return false;
+    } finally {
+      if (temp) {
+        try {
+          if (fs.existsSync(temp)) fs.rmSync(temp, { force: true });
+        } catch (err) {
+          /* 清理临时文件失败不阻断 */
+        }
+      }
     }
   }
 
@@ -194,7 +272,9 @@ function createWechatGateway(options) {
       phase: phase,
       pairedSessions: activeSessions().length,
       drafts: pendingDrafts().length,
-      errorKind: lastErrorKind || ""
+      errorKind: lastErrorKind || "",
+      // S6.6：只暴露是否配置了模型，绝不返回模型地址、Key 或聊天内容。
+      aiConfigured: Boolean(cfg.llm && cfg.llm.configured)
     };
   }
 
@@ -216,6 +296,13 @@ function createWechatGateway(options) {
         },
         lastErrorKind: lastErrorKind || "",
         lastError: lastError || "",
+        aiConfigured: Boolean(cfg.llm && cfg.llm.configured),
+        lastAiErrorKind: lastAiErrorKind || "",
+        // S6.6.1：本地持久化错误与 iLink 协议错误分开暴露，且不含路径 / token / 用户 ID。
+        storageError: Boolean(storageErrorKind),
+        storageErrorKind: storageErrorKind || "",
+        storageErrorAt: storageErrorAt || "",
+        storageNote: storageError || "",
         note: "仅本机、实验性；依赖微信 iLink 非公开能力；不能保证离线主动推送，回复依赖近期会话 context_token。"
       }
     };
@@ -290,10 +377,11 @@ function createWechatGateway(options) {
     }
 
     qr.status = result.status;
+    let tokenSaved = true;
     if (result.status === "confirmed") {
       data.botToken = result.botToken;
       if (result.ilinkBotId) data.ilinkBotId = result.ilinkBotId;
-      persist();
+      tokenSaved = persist();
       phase = "confirmed";
       lastError = "";
       lastErrorKind = "";
@@ -320,7 +408,9 @@ function createWechatGateway(options) {
         configured: Boolean(effectiveToken()),
         pairedSessions: activeSessions().length,
         note: result.status === "confirmed"
-          ? "已确认登录，凭证只保存在服务端运行数据中，现在可以启动网关。"
+          ? (tokenSaved
+            ? "已确认登录，凭证只保存在服务端运行数据中，现在可以启动网关。"
+            : "已确认登录，但本机运行状态保存失败：重启后需要重新扫码，请查看服务端日志后重试。")
           : result.status === "expired"
             ? "二维码已过期：请重新点击「扫码登录」生成新的二维码。"
             : result.status === "need-verify"
@@ -340,7 +430,17 @@ function createWechatGateway(options) {
     const expiresAtMs = nowFn() + commands.PAIR_CODE_TTL_MS;
     data.pairCodes.push({ code: code, createdAt: iso(), expiresAt: expiresAtMs, usedAt: "" });
     data.pairCodes = data.pairCodes.slice(-5);
-    persist();
+    if (!persist()) {
+      // 未落盘就不让前端误以为配对码已保存。
+      data.pairCodes = data.pairCodes.filter(function (item) { return item.code !== code; });
+      return {
+        status: 500,
+        data: {
+          ok: false,
+          error: "本机运行状态保存失败，配对码未保存，请稍后重试或查看服务端日志。"
+        }
+      };
+    }
     return {
       status: 200,
       data: {
@@ -377,13 +477,26 @@ function createWechatGateway(options) {
     session.active = false;
     session.contextToken = "";
     session.unpairedAt = at;
+    // S6.6：解绑即清空该用户的短期模型上下文。
+    chatHistory.delete(session.userId);
     data.drafts.forEach(function (draft) {
       if (draft.userId === session.userId && draft.status === "pending") {
         draft.status = "cancelled";
         draft.cancelledAt = at;
       }
     });
-    persist();
+    const removedSaved = persist();
+    if (!removedSaved) {
+      return {
+        status: 500,
+        data: {
+          ok: false,
+          id: id,
+          removed: true,
+          error: "已在内存中解绑，但本机运行状态保存失败：重启后可能恢复旧会话，请重试或查看服务端日志。"
+        }
+      };
+    }
     return {
       status: 200,
       data: { ok: true, id: id, removed: true, note: "已解绑；旧会话不会继续处理消息，待确认草稿已取消。" }
@@ -452,11 +565,13 @@ function createWechatGateway(options) {
       session.contextToken = msg.contextToken;
       session.contextAt = iso();
     }
-    persist();
+    const pairedSaved = persist();
     if (!running) phase = "idle";
     await deliver(
       msg,
-      "配对成功。可以发送：余额 / 今日支出（只读），或「晚饭 18」（先出草稿，再发送「确认 编号」才入账）。"
+      pairedSaved
+        ? "配对成功。可以发送：余额 / 今日支出（只读），或「晚饭 18」（先出草稿，再发送「确认 编号」才入账）。"
+        : "配对已在内存中生效，但本机运行状态保存失败：重启后会丢失配对，请查看服务端日志或稍后重新发送 /pair 配对码。"
     );
   }
 
@@ -515,8 +630,12 @@ function createWechatGateway(options) {
     draft.confirmedAt = savedAt;
     draft.entryId = added.entry.id;
     if (written && Number.isFinite(Number(written.revision))) draft.revision = Number(written.revision);
-    persist();
-    await deliver(msg, commands.confirmReply(added.entry, normalized.state));
+    const confirmSaved = persist();
+    await deliver(
+      msg,
+      commands.confirmReply(added.entry, normalized.state) +
+        (confirmSaved ? "" : "\n注意：本机运行状态保存失败：账单已写入，但草稿确认状态可能没有落盘，请查看服务端日志。")
+    );
   }
 
   async function handleCancel(session, msg, code) {
@@ -528,8 +647,12 @@ function createWechatGateway(options) {
     }
     draft.status = "cancelled";
     draft.cancelledAt = iso();
-    persist();
-    await deliver(msg, commands.cancelReply(draft));
+    const cancelSaved = persist();
+    await deliver(
+      msg,
+      commands.cancelReply(draft) +
+        (cancelSaved ? "" : "\n注意：本机运行状态保存失败：取消状态可能没有落盘，请查看服务端日志。")
+    );
   }
 
   function nextDraftCode() {
@@ -538,6 +661,85 @@ function createWechatGateway(options) {
       code = String(crypto.randomBytes(3).readUIntBE(0, 3) % 10000).padStart(4, "0");
     } while (data.drafts.some(function (item) { return item.code === code && item.status === "pending"; }));
     return code;
+  }
+
+  // 草稿统一入口：parser 文本与模型 suggestion 共用同一套绑定 / 过期 / 编号规则。
+  function pushDraft(userId, draftData, source, nowMs) {
+    const draft = {
+      id: "wd_" + sha1(userId + "|" + nowMs + "|" + randomCode(4)).slice(0, 12),
+      code: nextDraftCode(),
+      userId: userId,
+      note: draftData.note,
+      amountCents: draftData.amountCents,
+      category: draftData.category,
+      date: draftData.date,
+      status: "pending",
+      source: source || "parser",
+      createdAt: iso(nowMs),
+      expiresAt: nowMs + commands.DRAFT_TTL_MS
+    };
+    data.drafts.push(draft);
+    prune(nowMs);
+    const saved = persist();
+    return { draft: draft, saved: saved };
+  }
+
+  function aiHistory(userId) {
+    return chatHistory.get(userId) || [];
+  }
+
+  function rememberExchange(userId, question, reply) {
+    const list = aiHistory(userId).concat([
+      { role: "user", content: String(question || "").slice(0, 200) },
+      { role: "assistant", content: String(reply || "").slice(0, 240) }
+    ]);
+    chatHistory.set(userId, list.slice(-AI_HISTORY_MAX_MESSAGES));
+  }
+
+  /*
+   * S6.6：确定性命令与 parser 记账都处理不了时，才调用受限模型。
+   * - 只能返回自然语言或记账 suggestion；suggestion 仍走草稿 + 确认 + revision 条件写入。
+   * - 模型不可用 / 超时 / 非法 JSON：降级为本地规则问答或帮助文案，只回复一次。
+   */
+  async function handleModelFallback(session, msg, text, state) {
+    const summary = commands.buildModelSummary(state, {
+      drafts: pendingDrafts().filter(function (draft) { return draft.userId === session.userId; }).length
+    });
+
+    let result = null;
+    try {
+      result = await ai.wechatReply(cfg, {
+        question: text,
+        summary: summary,
+        history: aiHistory(session.userId),
+        timeoutMs: cfg.wechatAiTimeoutMs
+      });
+    } catch (err) {
+      result = { ok: false, reason: "internal", error: "微信问答模型内部错误，已回退本地帮助。" };
+    }
+
+    if (!result || !result.ok) {
+      lastAiErrorKind = "model-" + String((result && result.reason) || "unavailable");
+      const local = commands.answerQuery(state, text);
+      const reply = local.ok ? local.reply : commands.helpText();
+      rememberExchange(session.userId, text, reply);
+      await deliver(msg, reply);
+      return;
+    }
+
+    lastAiErrorKind = "";
+    if (result.suggestion) {
+      const nowMs = nowFn();
+      const madeDraft = pushDraft(session.userId, result.suggestion, "model", nowMs);
+      const reply = commands.describeDraft(madeDraft.draft, nowMs) +
+        (madeDraft.saved ? "" : "\n注意：本机运行状态保存失败，草稿可能无法在重启后恢复，请查看服务端日志。");
+      rememberExchange(session.userId, text, reply);
+      await deliver(msg, reply);
+      return;
+    }
+
+    rememberExchange(session.userId, text, result.reply);
+    await deliver(msg, result.reply);
   }
 
   async function handleInbound(msg) {
@@ -587,33 +789,29 @@ function createWechatGateway(options) {
 
     if (cmd.kind === "query") {
       const answer = commands.answerQuery(state, text);
-      await deliver(msg, answer.reply);
+      if (answer.ok) {
+        await deliver(msg, answer.reply);
+        return;
+      }
+      // 确定性只读查询处理不了，再交给受限模型（仍然只读）。
+      await handleModelFallback(session, msg, text, state);
       return;
     }
 
     if (cmd.kind === "text") {
       const made = commands.makeDraft(state, text);
-      if (!made.ok) {
-        await deliver(msg, made.reply);
+      if (made.ok) {
+        const nowMs = nowFn();
+        const madeDraft = pushDraft(session.userId, made.draft, "parser", nowMs);
+        await deliver(
+          msg,
+          commands.describeDraft(madeDraft.draft, nowMs) +
+            (madeDraft.saved ? "" : "\n注意：本机运行状态保存失败，草稿可能无法在重启后恢复，请查看服务端日志。")
+        );
         return;
       }
-      const nowMs = nowFn();
-      const draft = {
-        id: "wd_" + sha1(msg.userId + "|" + nowMs + "|" + randomCode(4)).slice(0, 12),
-        code: nextDraftCode(),
-        userId: msg.userId,
-        note: made.draft.note,
-        amountCents: made.draft.amountCents,
-        category: made.draft.category,
-        date: made.draft.date,
-        status: "pending",
-        createdAt: iso(nowMs),
-        expiresAt: nowMs + commands.DRAFT_TTL_MS
-      };
-      data.drafts.push(draft);
-      prune(nowMs);
-      persist();
-      await deliver(msg, commands.describeDraft(draft, nowMs));
+      // parser 稳定识别不了的自然语言才进入模型（优先级最低）。
+      await handleModelFallback(session, msg, text, state);
       return;
     }
 
@@ -767,15 +965,21 @@ function createWechatGateway(options) {
     stopGateway: stopGateway,
     pollOnce: pollOnce,
     close: close,
-    // 测试辅助：读取脱敏后的内部计数，不暴露 token / 原始用户 ID。
+    // 测试辅助：读取脱敏后的内部计数，不暴露 token / 原始用户 ID / 聊天内容。
     _debug: function () {
+      let historyMessages = 0;
+      chatHistory.forEach(function (list) { historyMessages += list.length; });
       return {
         phase: phase,
         running: running,
         cursor: data.cursor,
         sessions: data.sessions.length,
         drafts: data.drafts.length,
-        seen: data.seen.length
+        seen: data.seen.length,
+        aiHistoryUsers: chatHistory.size,
+        aiHistoryMessages: historyMessages,
+        lastAiErrorKind: lastAiErrorKind || "",
+        storageErrorKind: storageErrorKind || ""
       };
     }
   };

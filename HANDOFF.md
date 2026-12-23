@@ -1,25 +1,96 @@
-# 当前交接：S6.5 单用户状态乐观锁（revision + 409）已完成，等待复验提交
+# 当前交接：S6.6.1 微信网关原子写入重试与协议/存储错误分离已完成并通过独立复验
 
 > 每个新 TRAE 对话开始时，先完整阅读 `PROGRESS.md`、本文件和 `campusmate/README.md`。
 
 ## 一句话状态
 
-S1–S6.5 已完成；S6.3 已提交为 `b96214a`，S6.4 与 S6.5 改动都在提交前的工作区。主助手复跑核心 **231/231**、后端 **183/183**，并在 390×844 与 1440×900 复跑浏览器自检 **39/39**（无 page/script error，无横向溢出）。
+S1–S6.6.1 已完成；S6.4 已提交为 `1f0b46a`，S6.5 已提交为 `822437f`，S6.6 + S6.6.1 包含在本次提交。主助手复跑核心 **232/232**、后端 **204/204（连续 10 次全通过）**，并用独立压力脚本复跑 100 轮错误分类/持久化流程通过；浏览器自检沿用 TRAE 实测 **40/40**。
 
 ## 当前基线
 
-- Git 父提交：`b96214a`（S6.3）；S6.4 + S6.5 为本轮待提交改动，未执行 `git add` / `commit`。
-- 存档：单 Key `campusmate_trae_v1_state`，`schemaVersion=6`（`finance.learnedRules` + `preferences.confirmChatWrites`）；S6.4 / S6.5 均未改业务 schema。
+- Git 父提交：`822437f`（S6.5）；S6.6 + S6.6.1 为本次提交内容，`scripts/qq-listen-openid.cjs` 仍为未跟踪独立脚本。
+- 存档：单 Key `campusmate_trae_v1_state`，`schemaVersion=6`（`finance.learnedRules` + `preferences.confirmChatWrites`）；S6.4–S6.6.1 均未改业务 schema。
 - 并发控制：服务端单调 `revision`（SQLite `state_meta` 表 / JSON 外层），`PUT /api/state` 走 `baseRevision` 乐观锁，旧 revision 返回 **409**。
 - 真实推送渠道：**飞书 / QQ**；企业微信已移除。
-- 微信：S4 的 `seed.messenger.channel = wechat` 仍是本地演示态；真实双向能力只通过传令鸟页「微信双向网关（实验）」卡片，默认关闭。
+- 微信：S4 的 `seed.messenger.channel = wechat` 仍是本地演示态；真实双向能力只通过传令鸟页「微信双向网关（实验）」卡片，默认关闭。S6.6 起已配对用户的普通自然语言会调用本机配置的大模型（只读回答 + 记账建议草稿）。S6.6.1 起运行数据写入对 Windows 瞬时错误做有限重试。
 - 自动化基线：
-  - `node campusmate/scripts/verify-core.cjs` → **231/231 PASS**
-  - `node campusmate/scripts/verify-server.cjs` → **183/183 PASS**（临时端口、临时数据库、mock fetch；启动前清空真实 LLM / Webhook / QQ / 微信环境变量）
-  - 浏览器 `CM.debug.selfCheck()` → **39/39 PASS**（390×844 与 1440×900，无 page/script error）
+  - `node campusmate/scripts/verify-core.cjs` → **232/232 PASS**
+  - `node campusmate/scripts/verify-server.cjs` → **204/204 PASS**，连续 10 次全部通过（临时端口、临时数据库、mock fetch + 注入假模型；启动前清空真实 LLM / Webhook / QQ / 微信环境变量）
+  - 浏览器 `CM.debug.selfCheck()` → **40/40 PASS**（390×844 与 1440×900，无 page/script error）
 - 更新后端代码后必须重启 `node server/index.js`；启动旧进程会让 `GET /api/state` 不返回 `revision`，前端会退化为兼容模式（仍能写入，但没有 409 保护）。4180 被旧进程占用时先 `Get-NetTCPConnection -LocalPort 4180` 查 PID 并 `Stop-Process`，再启动。
 
-## S6.5 已实现内容（待提交）
+## S6.6.1 已实现内容（本次提交）
+
+1. **EPERM 根因**：`persist()` 固定用 `wechat-gateway.json.tmp` 再 `renameSync`，Windows 上杀毒 / 索引 / 句柄未释放会让 rename 偶发 `EPERM`；连续跑服务端测试时更容易触发。
+2. **唯一临时名**：`<文件>.<pid>.<序号>-<随机串>.tmp`，避免并发或残留临时文件互相覆盖。
+3. **有限重试**：仅对 `EPERM` / `EBUSY` / `EACCES` 重试，最多 5 次，间隔 20 / 40 / 80 / 160 / 320ms；仍失败返回 `false` 并在 `finally` 清理本次临时文件。
+4. **错误分离**：新增 `storageErrorKind` / `storageError` / `storageErrorAt`；`persist()` 不再改写 `lastErrorKind` / `lastError`，iLink 的 `auth` / `rate-limit` / `timeout` / `network` / `protocol` 分类保持原样。
+5. **状态接口**：`/api/wechat/status` 返回 `storageError`（布尔）、`storageErrorKind`、`storageErrorAt`、`storageNote`；文案固定为“本机运行状态保存失败，请稍后重试或查看服务端日志”，不含绝对路径、botToken、context_token、原始用户 ID、聊天内容或模型 Key。
+6. **诚实失败**：配对码持久化失败返回 500 并回滚内存中的码；`/pair`、取消草稿、parser/模型草稿、确认入账在落盘失败时，微信回复追加“本机运行状态保存失败…”提示。
+7. **截图纪律**：已恢复被上次浏览器脚本覆盖的 `screenshots/s6.5-conflict-390/1440.png`；本轮未改前端，未新增截图。
+
+## 修改文件清单（S6.6.1）
+
+- 修改：`campusmate/server/wechat-gateway.js`、`campusmate/scripts/verify-server.cjs`、`campusmate/README.md`、`PROGRESS.md`、`HANDOFF.md`
+- 未改：`.env`、业务 schema、QQ / 飞书推送、`server/wechat-ilink.js` 协议字段、记账确认规则、`scripts/qq-listen-openid.cjs`。
+
+## S6.6.1 测试结果
+
+- 服务端 **204/204**（199 + 5）：rename 前两次 EPERM 后恢复并写入完整数据；发送 401 与持久化失败并存时仍保留 `auth` 且独立暴露 storage 错误；配对码持久化失败返回 500；失败后无残留 `.tmp`；恢复后 storage 错误清除、文件可解析。
+- 连续 10 次 `node scripts/verify-server.cjs`：每次 **204/204**，退出码 0，无偶发失败。
+- 核心 **232/232**（未减少）。
+- 浏览器 **40/40**（本轮未改前端）。
+
+## S6.6.1 仍存在的限制
+
+1. **账目已写入但草稿确认状态落盘失败**：`handleConfirm` 先写账本 + 推进 revision，再持久化草稿；若持久化最终失败，文件中的草稿仍为 pending，重启后再次「确认 编号」可能重复入账。当前只有微信回复提示，尚未幂等；后续可用草稿 `entryId` / `revision` 或账本去重键补救。
+2. 重试是同步阻塞（最坏 620ms），仅影响失败路径；正常保存无感。
+3. 长时间独占导致的 Windows 瞬时错误可能超过 5 次重试；此时只保证不崩溃、不留临时文件、状态可观测。
+4. 多实例共写同一 `wechat-gateway.json` 仍不在支持范围。
+
+## S6.6 已实现内容（本次提交）
+
+1. **路由优先级**：已配对用户 `/pair`、`确认 编号`、`取消 编号` → 余额/今日支出/本月支出 → `parser.parseNl()` 能识别的记账文本 → 受限大模型 → 降级本地帮助。未配对用户始终只进配对流程，不调用模型。
+2. **复用 ai.js**：新增 `ai.wechatReply(cfg, { question, summary, history, timeoutMs })`，复用 `postJson` / `endpoint` / `extractJson` / `validateSuggestion`；要求模型只输出 `{ reply, suggestion }` JSON，非法 JSON / 空 reply / 超时 / 非 2xx 均返回 `ok:false`。
+3. **摘要口径复用**：`wechat-commands.buildModelSummary()` 基于 `render.derive()` 生成今日/本月支出、预算、剩余、账目数、分类占比、任务完成数、草稿数；不含账本明细、token、原始用户 ID、context_token。
+4. **记账建议仍走草稿**：模型 suggestion 经 `validateSuggestion()` 后由 `pushDraft(userId, draft, "model")` 生成 pending 草稿（绑定用户、15 分钟、4 位编号），仍需「确认 编号」才入账并推进 revision。parser 草稿也改为走同一 `pushDraft()`，规则完全一致。
+5. **模型只读边界**：系统提示明确禁止写操作；删除 / 任务 / 日记 / 规矩 / 导入 / 恢复类请求统一回复「目前微信只支持查询和记账草稿确认」。
+6. **短期上下文**：每个用户最多 6 轮（12 条消息），存在 `chatHistory` Map；解绑与重启清空；不写入 `wechat-gateway.json`。
+7. **超时与降级**：新增 `CAMPUSMATE_WECHAT_AI_TIMEOUT_MS`（默认 8000ms，且不超过 `CAMPUSMATE_AI_TIMEOUT_MS`）；失败时记录 `lastAiErrorKind`（`model-timeout` / `model-invalid-json` / `model-upstream-error` / `model-upstream-status`）并回退 `parser.answerLocal()` 或帮助文案，只回复一次。
+8. **context_token 仅内存**：持久化前剥离 `contextToken` / `contextAt`，加载旧文件时也丢弃；网关重启后需用户在微信里再发一条消息恢复发送。
+9. **状态接口**：`/api/wechat/status` 增加 `aiConfigured`、`lastAiErrorKind`；健康检查 `wechat.aiConfigured` 只返回布尔值。
+10. **前端诚实标注**：微信卡片说明增加“大模型只出草稿、模型不可用回退本地帮助、模型不能删除 / 勾选任务 / 导入 / 恢复”；自检新增 S6.6 断言。
+
+## 修改文件清单（S6.6）
+
+- 修改：`campusmate/server/ai.js`、`campusmate/server/config.js`、`campusmate/server/wechat-commands.js`、`campusmate/server/wechat-gateway.js`、`campusmate/js/render.js`、`campusmate/js/app.js`、`campusmate/scripts/verify-server.cjs`、`campusmate/scripts/verify-core.cjs`、`campusmate/.env.example`、`campusmate/README.md`、`PROGRESS.md`、`HANDOFF.md`
+- 未改：`.env`、QQ / 飞书推送、`server/wechat-ilink.js` 协议适配、业务 schema、记账 / XP / OCR / 导入导出规则、`scripts/qq-listen-openid.cjs`（独立辅助脚本）。
+
+## S6.6 测试结果
+
+- 服务端 **199/199**（183 + 16 项，S6.6 当时结果；S6.6.1 后为 204/204）：普通问题调用模型并回复、上下文脱敏、未配对不调用、suggestion 只出草稿、确认后入账并推进 revision、非法 suggestion 不出草稿、余额 / 今日支出 / 确认 / 取消不被截获、invalid-json / timeout / throw / http500 降级且只回复一次、6 轮上下文上限、`wechat-gateway.json` 无聊天历史 / LLM Key / context_token。
+- 核心 **232/232**：新增卡片边界文案断言。
+- 浏览器 **40/40**（390×844 / 1440×900）：新增「S6.6 微信受限模型问答说明」断言。
+
+## S6.6 真机验证例句（请 Qiu 用测试小号）
+
+1. `/pair ABC123` → 配对成功。
+2. `余额` → 只读查询（不触发模型）。
+3. `我今天是不是花太多了？` → 模型回答，引用服务端摘要。
+4. `帮我记一下今天下午奶茶十二块` → 只出草稿与「确认 编号」提示；发送「确认 编号」后才入账。
+5. `取消 编号` → 取消不写账。
+6. `帮我把明天的任务都删了` → 回复「目前微信只支持查询和记账草稿确认」，不执行删除。
+7. 临时断开网络或清空 `CAMPUSMATE_LLM_API_KEY` → 同一句话回退本地帮助，不报错、不重复回复。
+
+## S6.6 仍存在的限制
+
+1. 自动化全部为注入假模型响应，未用真实 API Key / 真实微信做端到端验证。
+2. 模型可能误判“明确支出”，依靠草稿 + 本人确认兜底；不做字段级合并或金额二次校验。
+3. 短期上下文只在进程内存，重启或多实例不共享。
+4. `context_token` 不再持久化，网关重启后第一次发送前需要用户在微信里再发一条消息。
+5. 未做模型输出内容审核以外的安全过滤，仍建议只用测试小号。
+
+## S6.5 已实现内容（已提交 `822437f`）
 
 1. **问题复现**：微信「晚饭 80」确认入账后，旧浏览器标签页的静默 `PUT /api/state`（防抖保存 + `pagehide` keepalive 补存）用旧 localStorage 整份覆盖服务端，SQLite 账本从微信新状态回退到旧的 13 笔。
 2. **服务端 revision**：`server/store.js` 新增单调 `revision`，SQLite 用独立 `state_meta(id, revision, updated_at)`，文件模式写在 `state.json` 外层；不提升业务 schema。旧库首次读取用 `state_versions` 计数推断初始 revision。`write(state, text, savedAt, expected)` 支持按 `revision` / `updatedAt` 条件写入。
@@ -66,7 +137,7 @@ S1–S6.5 已完成；S6.3 已提交为 `b96214a`，S6.4 与 S6.5 改动都在�
    - `POST /api/wechat/pair-code`
    - `GET /api/wechat/sessions`、`DELETE /api/wechat/sessions/:id`
    - `GET /api/health` 增加 `wechat: { enabled, configured, phase, pairedSessions, drafts, errorKind }`。
-4. **运行数据**：`server/data/wechat-gateway.json`（已被 `.gitignore` 忽略）保存 botToken、ilinkBotId、游标、配对码、已绑定会话、`context_token`、去重集合与待确认草稿；不写前端 localStorage 主存档，不进入 Markdown/SQLite 业务导出。
+4. **运行数据**：`server/data/wechat-gateway.json`（已被 `.gitignore` 忽略）保存 botToken、ilinkBotId、游标、配对码、已绑定会话、去重集合与待确认草稿（S6.6 起 `context_token` 与模型聊天历史只在内存）；不写前端 localStorage 主存档，不进入 Markdown/SQLite 业务导出。
 5. **微信内行为**
    - `/pair 配对码`：10 分钟有效、一次性；错误 / 过期 / 重复使用均拒绝。
    - 余额、今日支出、本月支出：只读查询，不写账。
@@ -74,7 +145,7 @@ S1–S6.5 已完成；S6.3 已提交为 `b96214a`，S6.4 与 S6.5 改动都在�
    - `确认 编号`：仅本人、未过期、未重复确认才写入 `ledger`，`source=wechat`、金额整数分；重复确认幂等。
    - `取消 编号`：取消草稿，不写账；重复取消幂等。
    - 其他消息：只返回帮助，不调用危险写操作。
-   - 未配对消息只回复配对提示，不进入问答、解析或记账；`context_token` 只在配对成功后缓存。
+   - 未配对消息只回复配对提示，不进入问答、解析或记账；`context_token` 只在配对成功后缓存于内存。
 6. **服务端记账**：`server/shared.js` 额外加载 `model.js` / `render.js`；读取 store 当前状态 → `parser.parseNl()`（含学习规则）→ `model.addLedger()` → `storage.normalize()` → 覆盖前版本备份（SQLite `state_versions` / JSON backups）。**不调用整份 `PUT /api/state` 覆盖**。
 7. **失败处理**：二维码 / 长轮询 / 发送的超时、5xx、401/403、频控、非 JSON、业务码非 0 均分类；长轮询有限退避（2s / 5s / 10s / 30s），401/403 停止并标记会话失效；错误文案不含 botToken、Authorization、二维码敏感参数或绝对路径。
 8. **前端**：传令鸟页新增「微信双向网关（实验）」卡片，展示运行阶段、配对码、二维码（本地 `qrcode` 生成）、扫码状态、会话脱敏标识与解绑；明确标注仅本机、实验性、非企业微信/公众号、依赖 `context_token`、建议测试小号。390px 无横向溢出。
@@ -121,10 +192,10 @@ S1–S6.5 已完成；S6.3 已提交为 `b96214a`，S6.4 与 S6.5 改动都在�
 ## 常用命令
 
 ```powershell
-# 前端核心逻辑（231 项）
+# 前端核心逻辑（232 项）
 node campusmate/scripts/verify-core.cjs
 
-# 后端接口（183 项，mock fetch + 假时钟）
+# 后端接口（204 项，mock fetch + 假时钟）
 node campusmate/scripts/verify-server.cjs
 
 # 启动完整本地服务（SQLite 同步 + AI/OCR/飞书/QQ + 微信网关开关）
@@ -152,3 +223,5 @@ node server/index.js
 ## 已知延后项
 
 撤销栈刷新失效；订阅确认后不顺延扣费日；静默时段不能 UI 编辑；任务无 `doneAt`；390px 触控热区偏小；toast 可能短暂遮挡；NOW/日记重渲染会丢失未保存草稿；状态同步为整体覆盖而非字段合并（S6.5 只保证不静默覆盖，不做字段级合并）；学习规则只做关键词包含匹配；QQ 仅单向出站且主动消息受频控/额度限制；微信网关仅 mock 闭环、未真机验证；revision 仅在单机单进程内可靠，旧客户端兼容写入仍可能覆盖新状态。
+
+
