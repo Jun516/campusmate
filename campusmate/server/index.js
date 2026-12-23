@@ -2,15 +2,17 @@
 "use strict";
 
 /*
- * CampusMate S5 可选本地后端骨架（实验性）。
+ * CampusMate S6 本地完整集成后端（零依赖，只监听 127.0.0.1）。
  *
- * 定位：
- * - 零依赖、只监听 127.0.0.1，用于本地导出与 Webhook 载荷落盘，不参与业务写入。
- * - 存档仍然只存在浏览器 localStorage；前端在 file:// 下不依赖本服务。
- * - 不接真实 OCR、大模型或第三方推送，也不发起任何出站网络请求。
+ * 能力：
+ * - 静态托管前端（纯静态 file:// 方式仍然可用，后端只是增强）
+ * - GET /api/state / PUT /api/state：SQLite（或 JSON 文件）单用户状态持久化 + 覆盖前备份
+ * - POST /api/ai/chat：OpenAI 兼容大模型代理，失败自动标记 fallback
+ * - POST /api/ai/receipt-ocr：视觉模型小票 OCR，只返回待确认草稿
+ * - POST /api/notify/test、POST /api/notify/briefing：飞书 / 企业微信单向手动推送
+ * - S5 保留：POST /api/export/markdown、POST /api/export/sqlite、POST /api/webhook/experimental
  *
- * 启动：node server/index.js
- * 配置：参考 campusmate/.env.example（占位符，不提交真实密钥）
+ * 安全：Key / Webhook 只从服务端 .env 读取；健康检查只返回是否已配置。
  */
 
 const http = require("http");
@@ -18,9 +20,11 @@ const fs = require("fs");
 const path = require("path");
 
 const exporters = require("../js/exporters.js");
-
-const APP_ROOT = path.join(__dirname, "..");
-const BODY_LIMIT = 2 * 1024 * 1024;
+const { config, APP_ROOT } = require("./config.js");
+const shared = require("./shared.js");
+const { createStore } = require("./store.js");
+const ai = require("./ai.js");
+const notify = require("./notify.js");
 
 const MIME = {
   ".html": "text/html; charset=utf-8",
@@ -37,48 +41,7 @@ const MIME = {
   ".ico": "image/x-icon"
 };
 
-function parseEnvFile(file) {
-  if (!fs.existsSync(file)) return 0;
-  let loaded = 0;
-  const text = fs.readFileSync(file, "utf8");
-  text.split(/\r?\n/).forEach((line) => {
-    const trimmed = line.trim();
-    if (!trimmed || trimmed.startsWith("#")) return;
-    const at = trimmed.indexOf("=");
-    if (at <= 0) return;
-    const key = trimmed.slice(0, at).trim();
-    let value = trimmed.slice(at + 1).trim();
-    if ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'"))) {
-      value = value.slice(1, -1);
-    }
-    if (!Object.prototype.hasOwnProperty.call(process.env, key)) {
-      process.env[key] = value;
-      loaded += 1;
-    }
-  });
-  return loaded;
-}
-
-// 先读 campusmate/.env，再读工作区根目录 .env；已存在的环境变量优先。
-parseEnvFile(path.join(APP_ROOT, ".env"));
-parseEnvFile(path.join(APP_ROOT, "..", ".env"));
-
-function resolveDataDir(raw) {
-  const value = String(raw || "").trim() || "server/out";
-  return path.isAbsolute(value) ? value : path.join(APP_ROOT, value);
-}
-
-function config(overrides) {
-  const base = {
-    host: process.env.CAMPUSMATE_HOST || "127.0.0.1",
-    port: Number(process.env.CAMPUSMATE_PORT || 4180),
-    token: String(process.env.CAMPUSMATE_LOCAL_TOKEN || "").trim(),
-    dataDir: resolveDataDir(process.env.CAMPUSMATE_DATA_DIR),
-    webhookEnabled: /^(1|true|yes|on)$/i.test(String(process.env.CAMPUSMATE_WEBHOOK_ENABLED || "").trim()),
-    silent: false
-  };
-  return Object.assign(base, overrides || {});
-}
+const CHANNELS = ["feishu", "wecom"];
 
 function send(res, status, body, headers) {
   const payload = Buffer.isBuffer(body) ? body : Buffer.from(String(body), "utf8");
@@ -96,14 +59,17 @@ function sendJson(res, status, data, headers) {
   }, headers || {}));
 }
 
-function readBody(req) {
+function readBody(req, limit) {
+  const max = limit || 2 * 1024 * 1024;
   return new Promise((resolve, reject) => {
     let size = 0;
     const chunks = [];
     req.on("data", (chunk) => {
       size += chunk.length;
-      if (size > BODY_LIMIT) {
-        reject(new Error("请求体超过 2MB 限制"));
+      if (size > max) {
+        const error = new Error("请求体超过 " + Math.round(max / (1024 * 1024)) + "MB 限制");
+        error.status = 413;
+        reject(error);
         req.destroy();
         return;
       }
@@ -114,8 +80,8 @@ function readBody(req) {
   });
 }
 
-function readJsonBody(req) {
-  return readBody(req).then((text) => {
+function readJsonBody(req, limit) {
+  return readBody(req, limit).then((text) => {
     if (!text.trim()) return {};
     try {
       return JSON.parse(text);
@@ -140,6 +106,13 @@ function relFromApp(file) {
   return rel.split(path.sep).join("/");
 }
 
+// 健康检查 / 状态接口只暴露数据目录名，不泄露服务器绝对路径。
+function dataDirName(cfg) {
+  const rel = path.relative(APP_ROOT, cfg.dataDir);
+  if (!rel || rel.startsWith("..") || path.isAbsolute(rel)) return path.basename(cfg.dataDir) || "data";
+  return rel.split(path.sep).join("/");
+}
+
 function writeArtifact(cfg, filename, text) {
   ensureDir(cfg.dataDir);
   const file = path.join(cfg.dataDir, filename);
@@ -153,13 +126,55 @@ function requireToken(cfg, req) {
   return provided === cfg.token;
 }
 
+function isLoopback(req) {
+  const address = req.socket && req.socket.remoteAddress ? req.socket.remoteAddress : "";
+  return (
+    address === "127.0.0.1" ||
+    address === "::1" ||
+    address === "::ffff:127.0.0.1" ||
+    address === ""
+  );
+}
+
 function stateOf(body) {
   if (!body || typeof body !== "object") return null;
   if (body.state && typeof body.state === "object") return body.state;
   return null;
 }
 
-function serveStatic(req, res, pathname) {
+// 服务端写入前复用前端 normalize，并额外做「缺字段 / 非法版本 / 无法解析」的硬校验。
+function validateStatePayload(raw) {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    return { ok: false, error: "state 必须是 JSON 对象" };
+  }
+
+  const lib = shared.load();
+  const version = Number(raw.schemaVersion);
+  if (!Number.isInteger(version) || version < 1 || version > lib.schemaVersion) {
+    return { ok: false, error: "schemaVersion 非法（支持 1–" + lib.schemaVersion + "）" };
+  }
+
+  const missing = [];
+  if (!raw.settings || typeof raw.settings !== "object") missing.push("settings");
+  if (!raw.finance || typeof raw.finance !== "object") {
+    missing.push("finance");
+  } else {
+    if (!Array.isArray(raw.finance.ledger)) missing.push("finance.ledger");
+    if (!Number.isInteger(Number(raw.finance.monthlyBudgetCents))) missing.push("finance.monthlyBudgetCents");
+  }
+  if (!Array.isArray(raw.tasks)) missing.push("tasks");
+  if (!Array.isArray(raw.subscriptions)) missing.push("subscriptions");
+  if (missing.length) return { ok: false, error: "缺少必要字段：" + missing.join("、") };
+
+  try {
+    const normalized = lib.storage.normalize(raw);
+    return { ok: true, state: normalized.state, issues: normalized.issues };
+  } catch (err) {
+    return { ok: false, error: "状态无法解析：" + (err && err.message ? err.message : "未知错误") };
+  }
+}
+
+function serveStatic(cfg, req, res, pathname) {
   let decoded;
   try {
     decoded = decodeURIComponent(pathname);
@@ -187,6 +202,11 @@ function serveStatic(req, res, pathname) {
   }
 
   const target = path.resolve(APP_ROOT, relative);
+  const dataRoot = path.resolve(cfg.dataDir);
+  if (target === dataRoot || target.startsWith(dataRoot + path.sep)) {
+    sendJson(res, 403, { ok: false, error: "数据目录不对外提供" });
+    return;
+  }
   if (target !== APP_ROOT && !target.startsWith(APP_ROOT + path.sep)) {
     sendJson(res, 404, { ok: false, error: "未找到该资源" });
     return;
@@ -208,23 +228,51 @@ function serveStatic(req, res, pathname) {
   });
 }
 
-function healthPayload(cfg) {
+function healthPayload(cfg, store) {
+  const current = store.read();
   return {
     ok: true,
     service: "campusmate-local-backend",
+    version: "s6",
     mode: "local-only",
     experimental: true,
     host: cfg.host,
-    dataDir: relFromApp(cfg.dataDir),
     tokenRequired: Boolean(cfg.token),
+    dataDir: dataDirName(cfg),
+    storage: {
+      mode: store.mode,
+      dataDir: dataDirName(cfg),
+      hasState: Boolean(current),
+      updatedAt: current ? current.updatedAt : "",
+      versions: store.versions().length
+    },
+    ai: {
+      configured: cfg.llm.configured,
+      model: cfg.llm.configured ? cfg.llm.model : "",
+      fallback: "parser.answerLocal"
+    },
+    ocr: {
+      configured: cfg.ocr.configured,
+      model: cfg.ocr.configured ? cfg.llm.visionModel : ""
+    },
+    notify: {
+      feishu: { configured: cfg.notify.feishu.configured },
+      wecom: { configured: cfg.notify.wecom.configured }
+    },
     webhook: {
       enabled: cfg.webhookEnabled,
       experimental: true,
       delivery: "local-preview-only",
-      note: "仅写入本地 outbox 文件，不接第三方推送，也不发起网络请求。"
+      note: "仅写入本地 outbox 文件；真实推送走 /api/notify/*。"
     },
     endpoints: [
       "GET /api/health",
+      "GET /api/state",
+      "PUT /api/state",
+      "POST /api/ai/chat",
+      "POST /api/ai/receipt-ocr",
+      "POST /api/notify/test",
+      "POST /api/notify/briefing",
       "POST /api/export/markdown",
       "POST /api/export/sqlite",
       "POST /api/webhook/experimental"
@@ -232,7 +280,12 @@ function healthPayload(cfg) {
   };
 }
 
-function createHandler(cfg) {
+function channelOf(body) {
+  const channel = String((body && body.channel) || "").trim().toLowerCase();
+  return CHANNELS.indexOf(channel) >= 0 ? channel : "";
+}
+
+function createHandler(cfg, store) {
   return function handler(req, res) {
     let pathname = "/";
     try {
@@ -247,7 +300,7 @@ function createHandler(cfg) {
         sendJson(res, 405, { ok: false, error: "只接受 GET" }, { Allow: "GET, HEAD" });
         return;
       }
-      sendJson(res, 200, healthPayload(cfg));
+      sendJson(res, 200, healthPayload(cfg, store));
       return;
     }
 
@@ -257,12 +310,118 @@ function createHandler(cfg) {
         return;
       }
 
+      if (pathname === "/api/state") {
+        if (!isLoopback(req)) {
+          sendJson(res, 403, { ok: false, error: "状态接口只允许本机回环访问" });
+          return;
+        }
+
+        if (req.method === "GET" || req.method === "HEAD") {
+          const current = store.read();
+          sendJson(res, 200, {
+            ok: true,
+            mode: store.mode,
+            dataDir: dataDirName(cfg),
+            hasState: Boolean(current),
+            state: current ? current.state : null,
+            updatedAt: current ? current.updatedAt : "",
+            bytes: current ? current.bytes : 0,
+            versions: store.versions()
+          });
+          return;
+        }
+
+        if (req.method !== "PUT") {
+          sendJson(res, 405, { ok: false, error: "只接受 GET / PUT" }, { Allow: "GET, PUT" });
+          return;
+        }
+
+        readJsonBody(req, cfg.bodyLimit).then((body) => {
+          const raw = body && body.state !== undefined ? body.state : body;
+          const checked = validateStatePayload(raw);
+          if (!checked.ok) {
+            sendJson(res, 400, { ok: false, error: checked.error });
+            return;
+          }
+          const text = JSON.stringify(checked.state);
+          const savedAt = new Date().toISOString();
+          const saved = store.write(checked.state, text, savedAt);
+          sendJson(res, 200, {
+            ok: true,
+            mode: store.mode,
+            dataDir: dataDirName(cfg),
+            savedAt: savedAt,
+            bytes: saved.bytes,
+            issues: checked.issues,
+            versions: store.versions().length
+          });
+        }).catch((err) => sendJson(res, err.status || 500, { ok: false, error: err.message }));
+        return;
+      }
+
+      if (pathname === "/api/ai/chat") {
+        if (req.method !== "POST") {
+          sendJson(res, 405, { ok: false, error: "只接受 POST" }, { Allow: "POST" });
+          return;
+        }
+        readJsonBody(req, cfg.bodyLimit)
+          .then((body) => ai.chat(cfg, body))
+          .then((result) => sendJson(res, result.status, result.data))
+          .catch((err) => sendJson(res, err.status || 500, { ok: false, fallback: true, error: err.message }));
+        return;
+      }
+
+      if (pathname === "/api/ai/receipt-ocr") {
+        if (req.method !== "POST") {
+          sendJson(res, 405, { ok: false, error: "只接受 POST" }, { Allow: "POST" });
+          return;
+        }
+        readJsonBody(req, cfg.ocrBodyLimit)
+          .then((body) => ai.receiptOcr(cfg, body))
+          .then((result) => sendJson(res, result.status, result.data))
+          .catch((err) => sendJson(res, err.status || 500, { ok: false, error: err.message }));
+        return;
+      }
+
+      if (pathname === "/api/notify/test" || pathname === "/api/notify/briefing") {
+        if (req.method !== "POST") {
+          sendJson(res, 405, { ok: false, error: "只接受 POST" }, { Allow: "POST" });
+          return;
+        }
+        readJsonBody(req, cfg.bodyLimit).then((body) => {
+          const channel = channelOf(body);
+          if (!channel) {
+            sendJson(res, 400, { ok: false, error: "channel 只能是 feishu 或 wecom" });
+            return;
+          }
+
+          const isTest = pathname === "/api/notify/test";
+          const lines = isTest
+            ? [
+                "这是一条手动测试消息，来自 CampusMate 本地服务。",
+                "收到即表示群机器人配置可用，本消息不会触发任何记账写入。"
+              ]
+            : notify.normalizeLines(body && body.lines);
+
+          if (!isTest && !lines.length) {
+            sendJson(res, 400, { ok: false, error: "lines 为空：请先在前端生成今日摘要" });
+            return;
+          }
+
+          const title = isTest ? notify.TEST_TITLE : String((body && body.title) || notify.SUMMARY_TITLE);
+          notify.send(cfg, channel, title, lines, { format: isTest ? "text" : "markdown" })
+            .then((result) => sendJson(res, result.status, result.data))
+            .catch((err) => sendJson(res, 502, { ok: false, channel: channel, error: err.message }));
+        }).catch((err) => sendJson(res, err.status || 500, { ok: false, error: err.message }));
+        return;
+      }
+
       if (pathname === "/api/export/markdown") {
         if (req.method !== "POST") {
           sendJson(res, 405, { ok: false, error: "只接受 POST" }, { Allow: "POST" });
           return;
         }
-        readJsonBody(req).then((body) => {
+        readJsonBody(req, cfg.bodyLimit).then((body) => {
           const state = stateOf(body);
           if (!state) {
             sendJson(res, 400, { ok: false, error: "缺少 state 对象" });
@@ -293,7 +452,7 @@ function createHandler(cfg) {
           sendJson(res, 405, { ok: false, error: "只接受 POST" }, { Allow: "POST" });
           return;
         }
-        readJsonBody(req).then((body) => {
+        readJsonBody(req, cfg.bodyLimit).then((body) => {
           const state = stateOf(body);
           if (!state) {
             sendJson(res, 400, { ok: false, error: "缺少 state 对象" });
@@ -370,7 +529,7 @@ function createHandler(cfg) {
           });
           return;
         }
-        readJsonBody(req).then((body) => {
+        readJsonBody(req, cfg.bodyLimit).then((body) => {
           const state = stateOf(body);
           const payload = state
             ? exporters.buildWebhookPayload(state, { generatedAt: new Date().toISOString() })
@@ -402,7 +561,7 @@ function createHandler(cfg) {
         return;
       }
 
-      sendJson(res, 404, { ok: false, error: "未知接口", endpoints: healthPayload(cfg).endpoints });
+      sendJson(res, 404, { ok: false, error: "未知接口", endpoints: healthPayload(cfg, store).endpoints });
       return;
     }
 
@@ -410,13 +569,14 @@ function createHandler(cfg) {
       sendJson(res, 405, { ok: false, error: "静态资源只接受 GET / HEAD" }, { Allow: "GET, HEAD" });
       return;
     }
-    serveStatic(req, res, pathname);
+    serveStatic(cfg, req, res, pathname);
   };
 }
 
 function start(overrides) {
   const cfg = config(overrides);
-  const server = http.createServer(createHandler(cfg));
+  const store = createStore(cfg);
+  const server = http.createServer(createHandler(cfg, store));
 
   return new Promise((resolve, reject) => {
     server.once("error", reject);
@@ -424,22 +584,25 @@ function start(overrides) {
       const port = server.address().port;
       if (!cfg.silent) {
         console.log("");
-        console.log("CampusMate S5 本地后端骨架（实验性 · 仅本机）");
+        console.log("CampusMate S6 本地完整集成后端（仅本机 127.0.0.1）");
         console.log("  前端页面：http://" + cfg.host + ":" + port + "/");
-        console.log("  健康检查：GET  /api/health");
-        console.log("  Markdown：POST /api/export/markdown  body: {\"state\": {...}}");
-        console.log("  SQLite ：POST /api/export/sqlite    body: {\"state\": {...}}");
-        console.log("  Webhook：POST /api/webhook/experimental" +
-          (cfg.webhookEnabled ? "（已开启，仅写本地 outbox）" : "（默认关闭，CAMPUSMATE_WEBHOOK_ENABLED=1 可开启）"));
-        console.log("  输出目录：" + relFromApp(cfg.dataDir));
-        console.log("  说明：不接真实 OCR / 大模型 / 第三方推送，也不会发起任何出站网络请求。");
+        console.log("  数据目录：" + dataDirName(cfg) + "（存储模式：" + store.mode + "）");
+        console.log("  大模型  ：" + (cfg.llm.configured ? "已配置（" + cfg.llm.model + "）" : "未配置 → 前端回退本地规则问答"));
+        console.log("  小票 OCR：" + (cfg.ocr.configured ? "已配置（" + cfg.llm.visionModel + "）" : "未配置 → OCR 按钮不可用"));
+        console.log("  飞书推送：" + (cfg.notify.feishu.configured ? "已配置" : "未配置") +
+          " · 企业微信：" + (cfg.notify.wecom.configured ? "已配置" : "未配置"));
+        console.log("  说明：不会打印 API Key / Webhook；真实推送只在你点击按钮时发生。");
         console.log("");
       }
       resolve({
         cfg: cfg,
         port: port,
         server: server,
-        close: () => new Promise((done) => server.close(done))
+        store: store,
+        close: () => new Promise((done) => server.close(() => {
+          store.close();
+          done();
+        }))
       });
     });
   });
@@ -458,4 +621,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { start: start, config: config, createHandler: createHandler };
+module.exports = { start: start, config: config, createHandler: createHandler, validateStatePayload: validateStatePayload };

@@ -61,6 +61,22 @@
   function saveState() {
     app.state.updatedAt = nowIso();
     CM.storage.save(app.state);
+    syncRemote();
+  }
+
+  // S6：本地后端可用时防抖同步；失败只提示，不阻塞本地写入。
+  var syncWarned = false;
+
+  function syncRemote() {
+    if (!CM.sync || typeof CM.sync.getInfo !== "function") return;
+    if (!CM.sync.getInfo().available) return;
+    CM.sync.queueSave(app.state, function (error) {
+      if (syncWarned) return;
+      syncWarned = true;
+      toast("后端同步失败：" + error + "（本地存档已保留）");
+      showNlNote("后端同步失败：" + error + "。浏览器本地存档完好，可稍后点「立即保存到后端」重试。");
+      render();
+    });
   }
 
   function setUndo(label, ops) {
@@ -335,7 +351,7 @@
 
   /* ---------- S2: ledger writes ---------- */
 
-  function expenseFieldsHtml(draft) {
+  function expenseFieldsHtml(draft, hintText) {
     var options = seed.CATEGORIES.map(function (name) {
       return '<option value="' + CM.render.esc(name) + '"' + (name === draft.category ? " selected" : "") + ">" +
         CM.render.esc(name) + "</option>";
@@ -349,7 +365,7 @@
         '<select class="px-select" id="cfCategory">' + options + "</select></div>" +
       '<div class="confirm-field"><label for="cfDate">日期</label>' +
         '<input type="date" class="px-input" id="cfDate" value="' + CM.render.esc(draft.date) + '"></div>' +
-      '<p class="confirm-hint">来源：自然语言解析（本地规则，无网络）· 确认后写入道具账本。</p>';
+      '<p class="confirm-hint">' + CM.render.esc(hintText || "来源：自然语言解析（本地规则，无网络）· 确认后写入道具账本。") + "</p>";
   }
 
   function collectExpenseFields(root) {
@@ -407,8 +423,31 @@
     toast("学习 +" + result.hours + "h" + (result.xp ? " · XP +" + result.xp : " · 今日 XP 已满"));
   }
 
+  /* ---------- S6: 学习规则沉淀 ---------- */
+
+  // 只有最终确认写入成功后才调用；取消确认 / 写入失败不会生成规则。
+  function applyLearnedRule(built, ops) {
+    if (!built || !built.ok || !built.rule) return "";
+    var added = CM.model.addLearnedRule(app.state, built.rule);
+    if (!added.ok || added.unchanged) return "";
+    if (added.updated) {
+      ops.push({ kind: "learned-rule-replace", rule: added.prev });
+      return "（已更新学习规则「" + added.rule.matchText + "」→ " + added.rule.category + "）";
+    }
+    ops.push({ kind: "learned-rule-remove", id: added.rule.id });
+    return "（已学习「" + added.rule.matchText + "」→ " + added.rule.category + "）";
+  }
+
+  function bumpLearnedRuleUsage(ruleId, ops) {
+    if (!ruleId) return;
+    if (CM.model.bumpLearnedRuleUsage(app.state, ruleId, 1).ok) {
+      ops.push({ kind: "learned-rule-usage", id: ruleId, delta: -1 });
+    }
+  }
+
   function handleNlSubmit(text) {
-    var parsed = CM.parser.parseNl(text);
+    var learnedRules = app.state.finance.learnedRules;
+    var parsed = CM.parser.parseNl(text, { learnedRules: learnedRules });
 
     if (parsed.kind === "unknown") {
       showNlNote("未写入：" + parsed.message);
@@ -442,9 +481,15 @@
       collect: collectExpenseFields
     }).then(function (value) {
       if (!value) {
-        showNlNote("已取消：「" + text + "」没有写入账本。");
+        showNlNote("已取消：「" + text + "」没有写入账本，也没有生成学习规则。");
         return;
       }
+      var builtRule = CM.model.buildLearnedRule({
+        originalNote: parsed.draft.note,
+        finalNote: value.note,
+        originalCategory: parsed.draft.category,
+        finalCategory: value.category
+      });
       var result = CM.model.addLedger(app.state, {
         note: value.note,
         amountCents: value.amountCents,
@@ -456,16 +501,21 @@
         toast("记账失败：" + result.error);
         return;
       }
-      setUndo("自然语言 · " + result.entry.note + " " + money(result.entry.amountCents), [
-        { kind: "ledger-remove", id: result.entry.id }
-      ]);
+
+      var ops = [{ kind: "ledger-remove", id: result.entry.id }];
+      var learned = applyLearnedRule(builtRule, ops);
+      if (!learned && value.category === parsed.draft.category) {
+        bumpLearnedRuleUsage(parsed.draft.learnedRuleId, ops);
+      }
+
+      setUndo("自然语言 · " + result.entry.note + " " + money(result.entry.amountCents), ops);
       saveState();
       render();
       var input = qs("nlInput");
       if (input) input.value = "";
       showNlNote("已写入账本：" + result.entry.note + " " + money(result.entry.amountCents) +
-        " · " + result.entry.category + "。可在下方撤销。");
-      toast("已记一笔 " + money(result.entry.amountCents) + "（可撤销）");
+        " · " + result.entry.category + learned + "。可在下方撤销。");
+      toast("已记一笔 " + money(result.entry.amountCents) + (learned ? " · 已学习规则" : "（可撤销）"));
     });
   }
 
@@ -491,10 +541,19 @@
       return;
     }
 
+    var category = catEl ? catEl.value : "";
+    var detected = CM.parser.detectCategory(note, app.state.finance.learnedRules);
+    var builtRule = CM.model.buildLearnedRule({
+      originalNote: note,
+      finalNote: note,
+      originalCategory: detected,
+      finalCategory: category
+    });
+
     var result = CM.model.addLedger(app.state, {
       note: note,
       amountCents: amount.cents,
-      category: catEl ? catEl.value : "",
+      category: category,
       date: todayIso(),
       source: "manual"
     });
@@ -503,13 +562,13 @@
       return;
     }
 
-    setUndo("手动 · " + result.entry.note + " " + money(result.entry.amountCents), [
-      { kind: "ledger-remove", id: result.entry.id }
-    ]);
+    var ops = [{ kind: "ledger-remove", id: result.entry.id }];
+    var learned = applyLearnedRule(builtRule, ops);
+    setUndo("手动 · " + result.entry.note + " " + money(result.entry.amountCents), ops);
     saveState();
     render();
-    showNlNote("手动记账：" + result.entry.note + " " + money(result.entry.amountCents) + " 已写入道具账本。");
-    toast("已记一笔 " + money(result.entry.amountCents) + "（可撤销）");
+    showNlNote("手动记账：" + result.entry.note + " " + money(result.entry.amountCents) + " 已写入道具账本" + learned + "。");
+    toast("已记一笔 " + money(result.entry.amountCents) + (learned ? " · 已学习规则" : "（可撤销）"));
   }
 
   function onDeleteLedger(id) {
@@ -540,9 +599,125 @@
     });
   }
 
+  /* ---------- S6: 小票确认卡（模拟文本 / 视觉 OCR 共用，条目可编辑） ---------- */
+
+  function receiptFieldsHtml(items, metaText) {
+    var rows = items.map(function (item, index) {
+      var options = seed.CATEGORIES.map(function (name) {
+        return '<option value="' + CM.render.esc(name) + '"' + (name === item.category ? " selected" : "") + ">" +
+          CM.render.esc(name) + "</option>";
+      }).join("");
+      return '<div class="confirm-item" data-item-row="' + index + '" data-orig-note="' + CM.render.esc(item.note) +
+          '" data-orig-cat="' + CM.render.esc(item.category) + '">' +
+        '<label class="confirm-item-check"><input type="checkbox" class="cf-keep" checked aria-label="写入第 ' + (index + 1) + ' 条"></label>' +
+        '<input type="text" class="px-input cf-note" maxlength="40" value="' + CM.render.esc(item.note) + '" aria-label="第 ' + (index + 1) + ' 条事由">' +
+        '<input type="text" class="px-input cf-amount" inputmode="decimal" value="' + (item.amountCents / 100).toFixed(2) + '" aria-label="第 ' + (index + 1) + ' 条金额（元）">' +
+        '<select class="px-select cf-cat" aria-label="第 ' + (index + 1) + ' 条分类">' + options + "</select>" +
+      "</div>";
+    }).join("");
+
+    return '<div class="confirm-list is-editable">' + rows + "</div>" +
+      (metaText ? '<p class="confirm-hint">' + CM.render.esc(metaText) + "</p>" : "") +
+      '<p class="confirm-hint">可修改条目名称、金额与分类；取消勾选则不写入该条。修改后确认会沉淀学习规则。</p>';
+  }
+
+  function collectReceiptFields(root) {
+    var rows = root.querySelectorAll("[data-item-row]");
+    var items = [];
+    for (var i = 0; i < rows.length; i++) {
+      var row = rows[i];
+      var keep = row.querySelector(".cf-keep");
+      if (keep && !keep.checked) continue;
+      var noteEl = row.querySelector(".cf-note");
+      var amountEl = row.querySelector(".cf-amount");
+      var catEl = row.querySelector(".cf-cat");
+      var note = noteEl ? noteEl.value.trim() : "";
+      if (!note) return { ok: false, error: "第 " + (i + 1) + " 条事由不能为空（或取消勾选跳过）" };
+      var amount = CM.parser.amountToCents(amountEl ? amountEl.value : "");
+      if (!amount.ok) return { ok: false, error: "第 " + (i + 1) + " 条金额无效：" + amount.error };
+      items.push({
+        originalNote: row.getAttribute("data-orig-note") || note,
+        originalCategory: row.getAttribute("data-orig-cat") || "",
+        note: note,
+        amountCents: amount.cents,
+        category: catEl ? catEl.value : "订阅其他"
+      });
+    }
+    if (!items.length) return { ok: false, error: "至少保留一条要写入的小票条目" };
+    return { ok: true, value: { items: items } };
+  }
+
+  function openReceiptWrite(items, options) {
+    var opts = options || {};
+    var total = items.reduce(function (sum, item) { return sum + item.amountCents; }, 0);
+
+    askConfirm({
+      mandatory: true,
+      title: opts.title || "小票识别确认",
+      body: "共识别 " + items.length + " 笔，合计 " + money(total) + "。" + (opts.body || ""),
+      okText: "确认写入",
+      fields: receiptFieldsHtml(items, opts.meta),
+      collect: collectReceiptFields
+    }).then(function (value) {
+      if (!value) {
+        showNlNote("已取消：小票结果没有写入账本，也没有生成学习规则。");
+        return;
+      }
+
+      var written = [];
+      var builtRules = [];
+      value.items.forEach(function (item) {
+        var built = CM.model.buildLearnedRule({
+          originalNote: item.originalNote,
+          finalNote: item.note,
+          originalCategory: item.originalCategory,
+          finalCategory: item.category
+        });
+        var result = CM.model.addLedger(app.state, {
+          note: item.note,
+          amountCents: item.amountCents,
+          category: item.category,
+          date: opts.date || todayIso(),
+          source: "receipt"
+        });
+        if (!result.ok) return;
+        written.push(result.entry);
+        if (built.ok && built.rule) builtRules.push(built.rule);
+      });
+
+      if (!written.length) {
+        toast("小票写入失败：全部条目被拒绝");
+        return;
+      }
+
+      var ops = written.map(function (entry) { return { kind: "ledger-remove", id: entry.id }; });
+      var learnedCount = 0;
+      builtRules.forEach(function (rule) {
+        var added = CM.model.addLearnedRule(app.state, rule);
+        if (!added.ok || added.unchanged) return;
+        learnedCount += 1;
+        ops.push(added.updated
+          ? { kind: "learned-rule-replace", rule: added.prev }
+          : { kind: "learned-rule-remove", id: added.rule.id });
+      });
+
+      var totalWritten = written.reduce(function (sum, entry) { return sum + entry.amountCents; }, 0);
+      setUndo("小票 · " + written.length + " 笔 " + money(totalWritten), ops);
+      saveState();
+      render();
+      var box = qs("receiptInput");
+      if (box) box.value = "";
+      var ocrFile = qs("ocrFile");
+      if (ocrFile) ocrFile.value = "";
+      showNlNote("小票已写入 " + written.length + " 笔，合计 " + money(totalWritten) +
+        (learnedCount ? "，并沉淀 " + learnedCount + " 条学习规则" : "") + "。可在下方撤销。");
+      toast("小票已写入 " + written.length + " 笔" + (learnedCount ? " · 已学习规则" : ""));
+    });
+  }
+
   function onReceiptParse() {
     var input = qs("receiptInput");
-    var parsed = CM.parser.parseReceipt(input ? input.value : "");
+    var parsed = CM.parser.parseReceipt(input ? input.value : "", { learnedRules: app.state.finance.learnedRules });
 
     if (!parsed.ok) {
       showNlNote("小票模拟识别失败：" + parsed.error);
@@ -550,59 +725,113 @@
       return;
     }
 
-    var rows = parsed.items.map(function (item) {
-      return '<div class="confirm-list-row">' +
-        '<span class="confirm-list-note">' + CM.render.esc(item.note) + '<br><span class="confirm-hint">' + CM.render.esc(item.category) + "</span></span>" +
-        '<span class="confirm-list-amt">' + CM.render.esc(money(item.amountCents)) + "</span></div>";
-    }).concat(parsed.rejected.map(function (line) {
-      return '<div class="confirm-list-row is-reject">' +
-        '<span class="confirm-list-note">未识别：' + CM.render.esc(line) + "</span>" +
-        '<span class="confirm-list-amt">—</span></div>';
-    })).join("");
-
-    askConfirm({
-      mandatory: true,
+    var rejected = parsed.rejected.length
+      ? "；" + parsed.rejected.length + " 行未识别（不会写入）：" + parsed.rejected.slice(0, 3).join(" / ")
+      : "";
+    openReceiptWrite(parsed.items, {
       title: "小票模拟识别确认",
-      body: "共识别 " + parsed.items.length + " 笔，合计 " + money(parsed.totalCents) +
-        (parsed.rejected.length ? "；" + parsed.rejected.length + " 行未识别（不会写入）" : "") + "。",
-      okText: "确认写入",
-      fields: '<div class="confirm-list">' + rows + "</div>" +
-        '<p class="confirm-hint">模拟识别：纯本地文本解析，不是真实 OCR，也不会访问网络。</p>'
-    }).then(function (ok) {
-      if (!ok) {
-        showNlNote("已取消：小票模拟识别结果没有写入账本。");
-        return;
-      }
-      var ids = [];
-      var total = 0;
-      parsed.items.forEach(function (item) {
-        var result = CM.model.addLedger(app.state, {
-          note: item.note,
-          amountCents: item.amountCents,
-          category: item.category,
-          date: todayIso(),
-          source: "receipt"
-        });
-        if (result.ok) {
-          ids.push(result.entry.id);
-          total += result.entry.amountCents;
+      body: rejected,
+      meta: "模拟识别：纯本地文本解析，不是真实 OCR，也不会访问网络。"
+    });
+  }
+
+  /* ---------- S6: 小票视觉 OCR ---------- */
+
+  function setOcrHint(text) {
+    var node = qs("ocrHint");
+    if (!node) return;
+    node.textContent = text;
+  }
+
+  function compressReceiptImage(file) {
+    return new Promise(function (resolve, reject) {
+      var url = URL.createObjectURL(file);
+      var img = new Image();
+      img.onload = function () {
+        try {
+          var maxSide = 1280;
+          var scale = Math.min(1, maxSide / Math.max(img.width || 1, img.height || 1));
+          var width = Math.max(1, Math.round((img.width || 1) * scale));
+          var height = Math.max(1, Math.round((img.height || 1) * scale));
+          var canvas = document.createElement("canvas");
+          canvas.width = width;
+          canvas.height = height;
+          var ctx = canvas.getContext("2d");
+          ctx.drawImage(img, 0, 0, width, height);
+          var dataUrl = canvas.toDataURL("image/jpeg", 0.72);
+          URL.revokeObjectURL(url);
+          resolve(dataUrl);
+        } catch (err) {
+          URL.revokeObjectURL(url);
+          reject(err);
         }
-      });
+      };
+      img.onerror = function () {
+        URL.revokeObjectURL(url);
+        reject(new Error("图片加载失败"));
+      };
+      img.src = url;
+    });
+  }
 
-      if (!ids.length) {
-        toast("小票写入失败：全部条目被拒绝");
+  function onOcrStart() {
+    var input = qs("ocrFile");
+    var file = input && input.files ? input.files[0] : null;
+    if (!file) {
+      toast("先选择一张小票图片");
+      setOcrHint("请先选择 PNG / JPEG / WEBP 小票图片。");
+      return;
+    }
+    if (!/^image\/(png|jpeg|jpg|webp)$/i.test(file.type)) {
+      toast("只支持 PNG / JPEG / WEBP 图片");
+      setOcrHint("只支持 PNG / JPEG / WEBP 图片。");
+      return;
+    }
+    if (file.size > 8 * 1024 * 1024) {
+      toast("图片过大，请先压缩到 8MB 以内");
+      setOcrHint("图片超过 8MB：请先裁剪或压缩。");
+      return;
+    }
+
+    var info = CM.sync && CM.sync.getInfo ? CM.sync.getInfo() : null;
+    if (!info || !info.available || !info.capabilities.ocr) {
+      toast("OCR 不可用：请先启动本地后端并配置视觉模型");
+      showNlNote("OCR 不可用：需要 node server/index.js 与 CAMPUSMATE_VISION_MODEL 配置。");
+      return;
+    }
+
+    setOcrHint("正在压缩图片并请求视觉模型…");
+    toast("正在识别小票…");
+
+    compressReceiptImage(file).then(function (dataUrl) {
+      return CM.sync.receiptOcr(dataUrl);
+    }).then(function (res) {
+      if (!res.ok || !res.data || !res.data.ok) {
+        var reason = (res.data && res.data.error) || res.error || "OCR 失败";
+        setOcrHint("OCR 失败：" + reason);
+        showNlNote("OCR 失败：" + reason + "（未生成任何账目）");
+        toast("OCR 失败");
         return;
       }
-
-      setUndo("小票模拟 · " + ids.length + " 笔 " + money(total), ids.map(function (id) {
-        return { kind: "ledger-remove", id: id };
-      }));
-      saveState();
-      render();
-      var box = qs("receiptInput");
-      if (box) box.value = "";
-      showNlNote("模拟识别已写入 " + ids.length + " 笔，合计 " + money(total) + "。可在下方撤销。");
-      toast("模拟识别：已写入 " + ids.length + " 笔");
+      var receipt = res.data.receipt;
+      if (!receipt || !receipt.items || !receipt.items.length) {
+        setOcrHint("OCR 未返回可用条目");
+        showNlNote("OCR 未返回可用条目，未生成任何账目。");
+        return;
+      }
+      setOcrHint("识别到 " + receipt.items.length + " 笔，合计 " + money(receipt.totalCents) + "，请在确认卡中核对。");
+      var warn = receipt.warnings && receipt.warnings.length ? "；提示：" + receipt.warnings.join("；") : "";
+      openReceiptWrite(receipt.items, {
+        title: "小票 OCR 确认",
+        body: (receipt.merchant ? "商户「" + receipt.merchant + "」· " : "") + "日期 " + receipt.date + warn,
+        meta: "OCR 草稿：视觉模型识别并已由服务端校验为整数分，确认后才入账（来源仍为小票）。",
+        date: receipt.date
+      });
+    }).catch(function (err) {
+      var reason = err && err.message ? err.message : "未知错误";
+      setOcrHint("OCR 失败：" + reason);
+      showNlNote("OCR 失败：" + reason + "（未生成任何账目）");
+      toast("OCR 失败");
     });
   }
 
@@ -1026,13 +1255,115 @@
     };
   }
 
-  function submitChat(text) {
-    var value = typeof text === "string" ? text.trim() : "";
-    if (!value) {
-      toast("先输入问题，例如「还剩多少钱」");
+  function chatSummary() {
+    var d = CM.render.derive(app.state);
+    var top = d.categories.slice().sort(function (a, b) { return b.cents - a.cents; })[0];
+    return {
+      today: todayIso(),
+      budgetCents: d.budget,
+      spentCents: d.spent,
+      remainingCents: d.remaining,
+      topCategory: top ? top.name : "暂无",
+      urgentCount: d.urgentCount,
+      pendingCount: d.pendingCount,
+      studyHours: Math.round(d.studyHours * 10) / 10,
+      weeklyGoalHours: Math.round(d.weeklyGoal * 10) / 10,
+      tasksDone: d.summary.tasksDone,
+      tasksTotal: d.summary.tasksTotal,
+      ledgerCount: app.state.finance.ledger.length
+    };
+  }
+
+  function writeChatExchange(userText, botText, note) {
+    var result = CM.model.addChatExchange(app.state, { userText: userText, botText: botText });
+    if (!result.ok) {
+      toast("对话写入失败：" + result.error);
+      return false;
+    }
+    commitWrite({
+      undo: {
+        label: "对话 · " + userText.slice(0, 10),
+        ops: [{ kind: "messages-remove", ids: result.messages.map(function (msg) { return msg.id; }) }]
+      },
+      note: note,
+      toast: "已写入 1 轮对话（可撤销）"
+    });
+    var input = qs("chatInput");
+    if (input) input.value = "";
+    return true;
+  }
+
+  function handleAiReply(userText, data) {
+    var suggestion = data.suggestion;
+    if (suggestion) {
+      askConfirm({
+        mandatory: true,
+        title: "确认大模型建议的支出",
+        body: "模型回答：" + data.reply + "。已转成待确认草稿，确认后才写入账本。",
+        okText: "确认记账",
+        fields: expenseFieldsHtml(suggestion, "来源：大模型建议（本地服务代理）· 金额已由服务端转整数分 · 确认后写入道具账本。"),
+        collect: collectExpenseFields
+      }).then(function (value) {
+        if (!value) {
+          showNlNote("已取消：大模型建议没有写入账本，也没有生成学习规则。");
+          return;
+        }
+        var built = CM.model.buildLearnedRule({
+          originalNote: suggestion.note,
+          finalNote: value.note,
+          originalCategory: suggestion.category,
+          finalCategory: value.category
+        });
+        var written = CM.model.addLedger(app.state, {
+          note: value.note,
+          amountCents: value.amountCents,
+          category: value.category,
+          date: value.date,
+          source: "nl"
+        });
+        if (!written.ok) {
+          toast("记账失败：" + written.error);
+          return;
+        }
+
+        var ops = [{ kind: "ledger-remove", id: written.entry.id }];
+        var learned = applyLearnedRule(built, ops);
+        var chat = CM.model.addChatExchange(app.state, {
+          userText: userText,
+          botText: data.reply + "（建议已确认入账）"
+        });
+        if (chat.ok) {
+          ops.push({ kind: "messages-remove", ids: chat.messages.map(function (msg) { return msg.id; }) });
+        }
+
+        commitWrite({
+          undo: {
+            label: "AI 记账 · " + written.entry.note + " " + money(written.entry.amountCents),
+            ops: ops
+          },
+          note: "大模型建议已确认入账：" + written.entry.note + " " + money(written.entry.amountCents) + learned + "。可在下方撤销。",
+          toast: "大模型建议已入账" + (learned ? " · 已学习规则" : "（可撤销）")
+        });
+        var input = qs("chatInput");
+        if (input) input.value = "";
+      });
       return;
     }
 
+    askConfirm({
+      title: "写入对话记录",
+      body: "「" + userText + "」→ " + data.reply + "（大模型回复，经本地服务代理；确认后追加到 chat.messages）",
+      okText: "写入对话"
+    }).then(function (ok) {
+      if (!ok) {
+        showNlNote("已取消：这句话没有写入对话。");
+        return;
+      }
+      writeChatExchange(userText, data.reply, "已写入 1 轮大模型问答，可在下方撤销。");
+    });
+  }
+
+  function submitLocalChat(value) {
     var answer = CM.parser.answerLocal(value, chatFacts());
     if (!answer.ok) {
       toast(answer.error);
@@ -1049,22 +1380,37 @@
         showNlNote("已取消：这句话没有写入对话。");
         return;
       }
-      var result = CM.model.addChatExchange(app.state, { userText: value, botText: answer.reply });
-      if (!result.ok) {
-        toast("对话写入失败：" + result.error);
-        return;
-      }
-      commitWrite({
-        undo: {
-          label: "对话 · " + value.slice(0, 10),
-          ops: [{ kind: "messages-remove", ids: [result.messages[0].id, result.messages[1].id] }]
-        },
-        note: "已写入 1 轮本地问答对话，可在下方撤销。",
-        toast: "已写入 1 轮对话（可撤销）"
-      });
-      var input = qs("chatInput");
-      if (input) input.value = "";
+      writeChatExchange(value, answer.reply, "已写入 1 轮本地问答对话，可在下方撤销。");
     });
+  }
+
+  function submitChat(text) {
+    var value = typeof text === "string" ? text.trim() : "";
+    if (!value) {
+      toast("先输入问题，例如「还剩多少钱」");
+      return;
+    }
+    if (value.length > seed.CHAT_TEXT_MAX) {
+      toast("单条消息最多 " + seed.CHAT_TEXT_MAX + " 字");
+      return;
+    }
+
+    var info = CM.sync && CM.sync.getInfo ? CM.sync.getInfo() : null;
+    if (info && info.available && info.capabilities.ai) {
+      showNlNote("正在请求大模型（本地服务代理）…");
+      CM.sync.chat(value, chatSummary()).then(function (res) {
+        if (res.ok && res.data && res.data.ok && !res.data.fallback) {
+          handleAiReply(value, res.data);
+          return;
+        }
+        var reason = res.ok ? (res.data && res.data.error) : res.error;
+        showNlNote("已回退本地规则问答：" + (reason || "模型不可用"));
+        submitLocalChat(value);
+      });
+      return;
+    }
+
+    submitLocalChat(value);
   }
 
   /* ---------- S4: 订阅待确认账单 ---------- */
@@ -1353,6 +1699,153 @@
     } catch (err) {
       toast("Webhook 载荷生成失败：" + (err && err.message ? err.message : "未知错误"));
     }
+  }
+
+  /* ---------- S6: 后端同步 / 群机器人推送 / 学习规则管理 ---------- */
+
+  function syncModeLabel() {
+    var info = CM.sync && CM.sync.getInfo ? CM.sync.getInfo() : null;
+    if (!info || !info.available) return "浏览器本地模式";
+    return info.mode === "file" ? "JSON 文件同步" : "SQLite 同步";
+  }
+
+  function onSyncSave() {
+    var info = CM.sync && CM.sync.getInfo ? CM.sync.getInfo() : null;
+    if (!info || !info.available) {
+      toast("本地后端未连接：先运行 node server/index.js");
+      showNlNote("保存到后端失败：本地后端未连接，继续使用浏览器本地存档。");
+      return;
+    }
+
+    CM.sync.saveRemote(app.state).then(function (res) {
+      if (!res.ok) {
+        toast("保存失败：" + res.error);
+        showNlNote("保存到后端失败：" + res.error + "（浏览器本地存档未受影响）。");
+        render();
+        return;
+      }
+      syncWarned = false;
+      toast("已保存到后端（" + syncModeLabel() + "）");
+      showNlNote("已保存到本地后端：" + syncModeLabel() + "，" + (res.versions || 0) +
+        " 个历史版本可用（自动保留最近 10 个）。");
+      render();
+    });
+  }
+
+  function notifyChannelValue() {
+    var select = qs("notifyChannel");
+    return select && select.value === "wecom" ? "wecom" : "feishu";
+  }
+
+  function showNotifyResult(message, tone) {
+    var node = qs("notifyResult");
+    if (!node) return;
+    node.textContent = message;
+    node.hidden = false;
+    node.classList.toggle("is-error", tone === "error");
+    node.classList.toggle("is-ok", tone === "ok");
+  }
+
+  function onNotifyTest() {
+    var channel = notifyChannelValue();
+    var info = CM.sync && CM.sync.getInfo ? CM.sync.getInfo() : null;
+    if (!info || !info.available) {
+      showNotifyResult("本地后端未连接：先运行 node server/index.js", "error");
+      return;
+    }
+
+    showNotifyResult("正在发送测试消息…", "");
+    CM.sync.notifyTest(channel).then(function (res) {
+      if (res.ok && res.data && res.data.ok) {
+        showNotifyResult("测试消息已发送：" + (channel === "feishu" ? "飞书" : "企业微信") + "（标题含 CampusMate）", "ok");
+        toast("测试消息已发送");
+        return;
+      }
+      var reason = (res.data && res.data.error) || res.error || "未知错误";
+      showNotifyResult("发送失败：" + reason, "error");
+      toast("测试消息发送失败");
+    });
+  }
+
+  function onNotifyBriefing() {
+    var channel = notifyChannelValue();
+    var info = CM.sync && CM.sync.getInfo ? CM.sync.getInfo() : null;
+    if (!info || !info.available) {
+      showNotifyResult("本地后端未连接：先运行 node server/index.js", "error");
+      return;
+    }
+
+    var lines = briefingLines(CM.render.derive(app.state));
+    showNotifyResult("正在推送今日摘要…", "");
+    CM.sync.notifyBriefing(channel, "CampusMate · 今日摘要", lines).then(function (res) {
+      if (res.ok && res.data && res.data.ok) {
+        showNotifyResult("今日摘要已推送（" + lines.length + " 条 · " + (channel === "feishu" ? "飞书" : "企业微信") + "）", "ok");
+        toast("今日摘要已推送");
+        return;
+      }
+      var reason = (res.data && res.data.error) || res.error || "未知错误";
+      showNotifyResult("推送失败：" + reason, "error");
+      toast("今日摘要推送失败");
+    });
+  }
+
+  function findLearnedRule(id) {
+    var found = null;
+    (app.state.finance.learnedRules || []).forEach(function (rule) {
+      if (rule.id === id) found = rule;
+    });
+    return found;
+  }
+
+  function onLearnedToggle(id, enabled) {
+    var rule = findLearnedRule(id);
+    if (!rule) return;
+
+    var result = CM.model.setLearnedRuleEnabled(app.state, id, enabled);
+    if (!result.ok) {
+      toast(result.error);
+      return;
+    }
+    if (result.unchanged) {
+      toast("学习规则状态没有变化");
+      return;
+    }
+
+    commitWrite({
+      undo: {
+        label: "学习规则 · " + (enabled ? "启用" : "停用"),
+        ops: [{ kind: "learned-rule-toggle", id: id, prev: result.prev }]
+      },
+      note: "学习规则「" + rule.matchText + "」已" + (enabled ? "启用" : "停用，解析时回退内置关键词") + "，可在下方撤销。",
+      toast: "已" + (enabled ? "启用" : "停用") + "学习规则（可撤销）"
+    });
+  }
+
+  function onLearnedDelete(id) {
+    var rule = findLearnedRule(id);
+    if (!rule) return;
+
+    askConfirm({
+      mandatory: true,
+      title: "删除学习规则",
+      body: "「" + rule.matchText + "」→ " + rule.category + " 将被移除，之后的解析会回退内置关键词。删除后可单步撤销。",
+      okText: "确认删除"
+    }).then(function (ok) {
+      if (!ok) return;
+      var result = CM.model.removeLearnedRule(app.state, id);
+      if (!result.ok) {
+        toast(result.error);
+        return;
+      }
+      commitWrite({
+        undo: {
+          label: "删除学习规则 · " + result.rule.matchText,
+          ops: [{ kind: "learned-rule-restore", rule: result.rule, index: result.index }]
+        },
+        note: "学习规则已删除，可在下方撤销恢复。",
+        toast: "已删除学习规则（可撤销）"
+      });
+    });
   }
 
   /* ---------- self check ---------- */
@@ -1815,6 +2308,102 @@
         info.key + " · schema v" + info.schemaVersion + " · " + info.bytes + " B"
     );
 
+    var learnGuard = clone();
+    learnGuard.finance.learnedRules = [];
+    var learnAdd = CM.model.addLearnedRule(learnGuard, { matchText: "瑞幸", category: "学习书本", matchType: "merchant" });
+    var learnHit = CM.parser.detectCategory("瑞幸咖啡 9.9", learnGuard.finance.learnedRules);
+    var learnHitOk = learnAdd.ok && learnHit === "学习书本";
+    var learnOff = learnAdd.ok ? CM.model.setLearnedRuleEnabled(learnGuard, learnAdd.rule.id, false) : null;
+    var learnMiss = CM.parser.detectCategory("瑞幸咖啡 9.9", learnGuard.finance.learnedRules);
+    var learnOn = learnAdd.ok ? CM.model.setLearnedRuleEnabled(learnGuard, learnAdd.rule.id, true) : null;
+    var learnBack = CM.parser.detectCategory("瑞幸咖啡 9.9", learnGuard.finance.learnedRules);
+    var learnDup = learnAdd.ok ? CM.model.addLearnedRule(learnGuard, { matchText: "瑞幸", category: "学习书本" }) : null;
+    var learnBadAmount = CM.model.addLearnedRule(learnGuard, { matchText: "18.50", category: "餐饮" });
+    var learnBadLong = CM.model.addLearnedRule(learnGuard, { matchText: "一二三四五六七八九十一二三", category: "餐饮" });
+    var learnRemoved = learnAdd.ok ? CM.model.removeLearnedRule(learnGuard, learnAdd.rule.id) : null;
+    var learnFallback = CM.parser.detectCategory("瑞幸咖啡 9.9", learnGuard.finance.learnedRules);
+    var learnOk = learnHitOk &&
+      Boolean(learnOff && learnOff.ok) && learnMiss === "饮品零食" &&
+      Boolean(learnOn && learnOn.ok) && learnBack === "学习书本" &&
+      Boolean(learnDup && learnDup.ok && learnDup.unchanged) &&
+      !learnBadAmount.ok && !learnBadLong.ok &&
+      Boolean(learnRemoved && learnRemoved.ok) && learnFallback === "饮品零食";
+    push(
+      "学习规则优先级与回退",
+      learnOk,
+      learnOk
+        ? "「瑞幸」学习规则优先命中「学习书本」，停用/删除后回退内置「饮品零食」；纯金额与超长关键词被拒绝"
+        : "学习规则优先级或校验异常"
+    );
+
+    var unchangedBuild = CM.model.buildLearnedRule({
+      originalNote: "食堂晚饭",
+      finalNote: "食堂晚饭",
+      originalCategory: "餐饮",
+      finalCategory: "餐饮"
+    });
+    var noKeywordBuild = CM.model.buildLearnedRule({
+      originalNote: "",
+      finalNote: "18.50",
+      originalCategory: "餐饮",
+      finalCategory: "交通社交"
+    });
+    var validBuild = CM.model.buildLearnedRule({
+      originalNote: "瑞幸拿铁",
+      finalNote: "瑞幸拿铁",
+      originalCategory: "饮品零食",
+      finalCategory: "学习书本"
+    });
+    var rulesBeforeCancel = state.finance.learnedRules.length;
+    var cancelLearnOk = unchangedBuild.ok && unchangedBuild.rule === null &&
+      noKeywordBuild.ok && noKeywordBuild.rule === null &&
+      validBuild.ok && Boolean(validBuild.rule) &&
+      validBuild.rule.matchText === "瑞幸拿铁" && validBuild.rule.category === "学习书本" &&
+      state.finance.learnedRules.length === rulesBeforeCancel;
+    push(
+      "取消确认不学习",
+      cancelLearnOk,
+      cancelLearnOk
+        ? "未修改分类/事由或关键词只剩金额时不产生规则；取消确认不调用学习入口，规则仍为 " + rulesBeforeCancel + " 条"
+        : "学习判定异常"
+    );
+
+    var syncInfo = CM.sync && CM.sync.getInfo ? CM.sync.getInfo() : null;
+    var syncModeOk = Boolean(syncInfo) &&
+      ["sqlite", "file", "local"].indexOf(syncInfo.mode) >= 0 &&
+      Boolean(syncInfo.capabilities) && typeof syncInfo.capabilities.ai === "boolean";
+    push(
+      "S6 后端同步模式",
+      syncModeOk,
+      syncModeOk
+        ? (syncInfo.available
+            ? "已连接本地后端 · " + (syncInfo.mode === "file" ? "JSON 文件同步" : "SQLite 同步")
+            : "本地模式（未连接后端，继续使用 localStorage，功能不降级）")
+        : "同步模块未加载或状态非法"
+    );
+
+    var syncSnapshot = syncInfo ? JSON.stringify(syncInfo) : "";
+    var secretPattern = /(api[_-]?key|authorization|bearer|webhook|secret)/i;
+    var urlPattern = /https?:\/\//i;
+    var ocrDraft = CM.parser.parseOcrResult({
+      merchant: "瑞幸咖啡",
+      date: seed.todayISO(0),
+      totalYuan: "34.40",
+      items: [{ name: "生椰拿铁", amountYuan: "9.9" }, { name: "打印真题", amount: "24.50" }]
+    });
+    var ocrBad = CM.parser.parseOcrResult({ items: [{ name: "乱码", amountYuan: "abc" }] });
+    var ocrDraftOk = ocrDraft.ok && ocrDraft.items.length === 2 &&
+      ocrDraft.items[0].amountCents === 990 && ocrDraft.items[1].amountCents === 2450 &&
+      Number.isInteger(ocrDraft.totalCents) && ocrDraft.totalCents === 3440 && !ocrBad.ok;
+    var secretOk = Boolean(syncInfo) && !secretPattern.test(syncSnapshot) && !urlPattern.test(syncSnapshot) && ocrDraftOk;
+    push(
+      "配置脱敏与 OCR 整数分",
+      secretOk,
+      secretOk
+        ? "前端配置快照只有布尔状态，不含 Key/Webhook/地址；OCR 草稿金额为整数分（3440），非法金额被拒绝"
+        : "脱敏或 OCR 校验异常"
+    );
+
     var root = document.documentElement;
     var overflow = root.scrollWidth - root.clientWidth;
     push(
@@ -2033,6 +2622,12 @@
         if (target.closest("#receiptParseBtn")) {
           event.preventDefault();
           onReceiptParse();
+          return;
+        }
+
+        if (target.closest("#ocrBtn")) {
+          event.preventDefault();
+          onOcrStart();
         }
       });
     }
@@ -2119,6 +2714,18 @@
         if (delBtn) {
           event.preventDefault();
           onRuleDelete(delBtn.getAttribute("data-del-rule"));
+          return;
+        }
+
+        if (target.closest("#notifyTestBtn")) {
+          event.preventDefault();
+          onNotifyTest();
+          return;
+        }
+
+        if (target.closest("#notifyBriefingBtn")) {
+          event.preventDefault();
+          onNotifyBriefing();
         }
       });
     }
@@ -2177,6 +2784,26 @@
         if (target.closest("#webhookPreviewBtn")) {
           event.preventDefault();
           onWebhookPreview();
+          return;
+        }
+
+        if (target.closest("#syncSaveBtn")) {
+          event.preventDefault();
+          onSyncSave();
+          return;
+        }
+
+        var learnedToggle = target.closest("[data-learned-toggle]");
+        if (learnedToggle) {
+          event.preventDefault();
+          onLearnedToggle(learnedToggle.getAttribute("data-learned-toggle"), learnedToggle.getAttribute("data-learned-next") === "1");
+          return;
+        }
+
+        var learnedDel = target.closest("[data-del-learned]");
+        if (learnedDel) {
+          event.preventDefault();
+          onLearnedDelete(learnedDel.getAttribute("data-del-learned"));
         }
       });
 
@@ -2199,6 +2826,51 @@
     if (ok) ok.addEventListener("click", acceptConfirm);
   }
 
+  function initSync() {
+    if (!CM.sync || typeof CM.sync.init !== "function") return;
+    CM.sync.init(app.state).then(function (result) {
+      if (result.action === "remote-loaded" && result.state) {
+        var normalized = CM.storage.normalize(result.state);
+        app.state = normalized.state;
+        app.meta = {
+          initialized: false,
+          corrupted: false,
+          repaired: normalized.issues.length > 0,
+          issues: normalized.issues
+        };
+        app.undo = null;
+        app.selfCheckResult = null;
+        CM.storage.save(app.state);
+        render();
+        var label = result.mode === "file" ? "JSON 文件" : "SQLite";
+        toast("已从本地后端加载 " + label + " 存档");
+        showNlNote("已载入本地后端存档（" + label + "），之后的保存会自动同步。");
+        return;
+      }
+      if (result.action === "uploaded") {
+        render();
+        showNlNote("已把当前浏览器存档初始化到本地后端，后续保存自动同步。");
+        toast("本地后端已初始化同步");
+        return;
+      }
+      if (result.action === "upload-failed") {
+        render();
+        showNlNote("本地后端可用但初始上传失败：" + result.error + "（继续使用浏览器本地存档）");
+        return;
+      }
+      render();
+      if (result.error && CM.sync.getInfo().supported) {
+        showNlNote("本地模式：" + result.error);
+      }
+    }).catch(function (err) {
+      // 同步层异常不应导致白屏：保留本地状态并提示。
+      if (window.console && window.console.warn) {
+        window.console.warn("[CampusMate] sync init failed", err);
+      }
+      render();
+    });
+  }
+
   function init() {
     var loaded = CM.storage.load();
     app.state = loaded.state;
@@ -2210,7 +2882,7 @@
     render();
 
     if (window.console && window.console.info) {
-      window.console.info("[CampusMate] S5 ready · storage=" + CM.storage.KEY + " · schema=v" + CM.storage.SCHEMA_VERSION);
+      window.console.info("[CampusMate] S6 ready · storage=" + CM.storage.KEY + " · schema=v" + CM.storage.SCHEMA_VERSION);
       window.console.info("[CampusMate] 运行 CM.debug.selfCheck() 可执行自检");
     }
 
@@ -2219,18 +2891,22 @@
     } else if (app.meta.repaired) {
       toast("存档结构已修复 " + app.meta.issues.length + " 项，页面已恢复");
     }
+
+    initSync();
   }
 
   CM.debug = {
     selfCheck: runSelfCheck,
     getState: function () { return app.state; },
     getUndo: function () { return app.undo; },
+    getSync: function () { return CM.sync && CM.sync.getInfo ? CM.sync.getInfo() : null; },
     getSummary: function () { return CM.render.derive(app.state).summary; },
     getInfo: function () {
       var info = CM.storage.getInfo();
       info.meta = app.meta;
       info.derived = CM.render.derive(app.state);
       info.undo = app.undo;
+      info.sync = CM.sync && CM.sync.getInfo ? CM.sync.getInfo() : null;
       return info;
     }
   };

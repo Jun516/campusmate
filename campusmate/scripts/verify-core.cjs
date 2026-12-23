@@ -163,9 +163,10 @@ delete migratedInput.study.xpDay;
 delete migratedInput.study.xpToday;
 delete migratedInput.preferences;
 delete migratedInput.diary.nowNoteUpdatedAt;
+delete migratedInput.finance.learnedRules;
 
 const migrated = CM.storage.normalize(migratedInput);
-assert(migrated.state.schemaVersion === 4, '旧存档迁移到 schema v4');
+assert(migrated.state.schemaVersion === 5, '旧存档迁移到 schema v5');
 assert(
   migrated.state.settings.skin === 'shiba' && migrated.state.settings.activeTab === 'quests',
   '迁移保留皮肤和页签'
@@ -183,6 +184,7 @@ assert(
   '缺失确认偏好时回退默认开启'
 );
 assert(migrated.state.diary.nowNoteUpdatedAt === '', '缺失 NOW 更新时间时安全初始化');
+assert(Array.isArray(migrated.state.finance.learnedRules), '缺失学习规则时按 v5 补空数组');
 assert(migrated.issues.length > 0, '迁移问题被记录，页面可提示修复');
 
 // ---------- S3：NOW 纸条 ----------
@@ -296,15 +298,15 @@ assert(!CM.model.setPreference(state, 'notExistPreference', true).ok, '未知偏
 
 const prefKept = CM.storage.normalize(JSON.parse(JSON.stringify(state)));
 assert(prefKept.state.preferences.confirmOptionalWrites === false, 'normalize 保留用户关闭的确认偏好');
-assert(prefKept.state.schemaVersion === 4, 'normalize 输出 schema v4');
+assert(prefKept.state.schemaVersion === 5, 'normalize 输出 schema v5');
 
 const v2State = freshState();
 delete v2State.preferences;
 v2State.schemaVersion = 2;
 const v2Norm = CM.storage.normalize(v2State);
 assert(
-  v2Norm.state.preferences.confirmOptionalWrites === true && v2Norm.state.schemaVersion === 4,
-  'v2 存档迁移时补默认确认偏好并升到 v4'
+  v2Norm.state.preferences.confirmOptionalWrites === true && v2Norm.state.schemaVersion === 5,
+  'v2 存档迁移时补默认确认偏好并升到 v5'
 );
 
 // ---------- S4：静默判定与早报落库 ----------
@@ -449,7 +451,7 @@ assert(
 
 const goodImport = CM.storage.validateImport(CM.storage.exportText(freshState()));
 assert(
-  goodImport.ok && goodImport.state.schemaVersion === 4 && goodImport.summary.ledger > 0,
+  goodImport.ok && goodImport.state.schemaVersion === 5 && goodImport.summary.ledger > 0,
   '合法 JSON 可导入并输出摘要'
 );
 
@@ -512,5 +514,192 @@ assert(hook.experimental === true && hook.delivery === 'local-preview-only', 'We
 assert(hook.summary.budgetCents === exportState.finance.monthlyBudgetCents, 'Webhook 摘要预算取整数分');
 assert(Array.isArray(hook.digest) && hook.digest.length >= 2, 'Webhook 摘要包含多条本地派生简报');
 assert(JSON.stringify(hook).indexOf('http') < 0, 'Webhook 载荷不含任何外部地址');
+
+// ---------- S6：v4 → v5 迁移与学习规则默认值 ----------
+const v4State = freshState();
+delete v4State.finance.learnedRules;
+v4State.schemaVersion = 4;
+const v4Norm = CM.storage.normalize(v4State);
+assert(Array.isArray(v4Norm.state.finance.learnedRules), 'v4 存档迁移补齐 finance.learnedRules 数组');
+assert(v4Norm.state.finance.learnedRules.length === 0, '学习规则默认值为空数组');
+assert(v4Norm.state.schemaVersion === 5, 'v4 存档迁移到 schema v5');
+assert(v4Norm.issues.some((issue) => issue.indexOf('学习规则') >= 0), 'v4 → v5 迁移问题被记录');
+
+const ruleShape = freshState();
+const shaped = CM.model.addLearnedRule(ruleShape, { matchText: '瑞幸', category: '学习书本', matchType: 'merchant' });
+assert(
+  shaped.ok && shaped.rule.source === 'learned' && shaped.rule.enabled === true &&
+    shaped.rule.usageCount === 0 && typeof shaped.rule.createdAt === 'string' && shaped.rule.id,
+  '学习规则包含 id/matchText/category/source/enabled/createdAt/usageCount 完整字段'
+);
+
+// ---------- S6：学习规则优先于内置关键词 ----------
+const learnedState = freshState();
+const learnedRule = CM.model.addLearnedRule(learnedState, { matchText: '瑞幸', category: '学习书本', matchType: 'merchant' });
+const nlLearned = CM.parser.parseNl('瑞幸生椰拿铁 9.9', { learnedRules: learnedState.finance.learnedRules });
+assert(
+  nlLearned.kind === 'expense' && nlLearned.draft.category === '学习书本' &&
+    nlLearned.draft.learnedRuleId === learnedRule.rule.id,
+  'parser 分类时优先命中启用的学习规则'
+);
+assert(nlLearned.draft.amountCents === 990 && Number.isInteger(nlLearned.draft.amountCents), '学习规则命中后金额仍为整数分');
+assert(CM.parser.detectCategory('瑞幸生椰拿铁 9.9') === '饮品零食', '不带学习规则时仍按内置关键词归类');
+
+const nlDefault = CM.parser.parseNl('食堂晚饭 18');
+assert(nlDefault.draft.category === '餐饮' && nlDefault.draft.learnedRuleId === '', '未配置学习规则时行为不变');
+
+// ---------- S6：停用 / 删除规则后回退 ----------
+const learnedOff = CM.model.setLearnedRuleEnabled(learnedState, learnedRule.rule.id, false);
+const nlOff = CM.parser.parseNl('瑞幸生椰拿铁 9.9', { learnedRules: learnedState.finance.learnedRules });
+assert(learnedOff.ok && learnedOff.prev === true && nlOff.draft.category === '饮品零食', '停用学习规则后回退内置分类');
+assert(nlOff.draft.learnedRuleId === '', '停用后不再返回学习规则 ID');
+
+CM.model.setLearnedRuleEnabled(learnedState, learnedRule.rule.id, true);
+const learnedRemoved = CM.model.removeLearnedRule(learnedState, learnedRule.rule.id);
+const nlRemoved = CM.parser.parseNl('瑞幸生椰拿铁 9.9', { learnedRules: learnedState.finance.learnedRules });
+assert(
+  learnedRemoved.ok && learnedState.finance.learnedRules.length === 0 && nlRemoved.draft.category === '饮品零食',
+  '删除学习规则后回退内置分类'
+);
+
+// ---------- S6：学习规则校验与去重 ----------
+const guardState = freshState();
+assert(!CM.model.addLearnedRule(guardState, { matchText: '18.50', category: '餐饮' }).ok, '纯金额关键词不生成学习规则');
+assert(!CM.model.addLearnedRule(guardState, { matchText: 'A', category: '餐饮' }).ok, '过短关键词被拒绝');
+assert(
+  !CM.model.addLearnedRule(guardState, { matchText: '一二三四五六七八九十一二三', category: '餐饮' }).ok,
+  '过长整句不生成学习规则'
+);
+assert(!CM.model.addLearnedRule(guardState, { matchText: '食堂', category: '不存在的分类' }).ok, '非法分类被拒绝');
+
+const dupFirst = CM.model.addLearnedRule(guardState, { matchText: '瑞幸', category: '学习书本' });
+const dupSame = CM.model.addLearnedRule(guardState, { matchText: '瑞幸', category: '学习书本' });
+const dupMove = CM.model.addLearnedRule(guardState, { matchText: '瑞幸', category: '交通社交' });
+assert(
+  dupFirst.ok && dupSame.ok && dupSame.unchanged === true && guardState.finance.learnedRules.length === 1,
+  '相同关键词与分类不重复新增'
+);
+assert(
+  dupMove.ok && dupMove.updated === true && dupMove.prev.category === '学习书本' &&
+    guardState.finance.learnedRules[0].category === '交通社交',
+  '同一关键词修正分类时更新原有规则并保留上一版用于撤销'
+);
+
+const dupUndo = CM.model.undo(guardState, { ops: [{ kind: 'learned-rule-replace', rule: dupMove.prev }] });
+assert(dupUndo.ok && guardState.finance.learnedRules[0].category === '学习书本', '撤销学习规则更新后回到原分类');
+
+// ---------- S6：取消确认不学习 ----------
+const cancelState = freshState();
+assert(cancelState.finance.learnedRules.length === 0, '新存档默认没有学习规则');
+const unchangedBuild = CM.model.buildLearnedRule({
+  originalNote: '食堂晚饭',
+  finalNote: '食堂晚饭',
+  originalCategory: '餐饮',
+  finalCategory: '餐饮'
+});
+const noKeywordBuild = CM.model.buildLearnedRule({
+  originalNote: '',
+  finalNote: '18.50',
+  originalCategory: '餐饮',
+  finalCategory: '交通社交'
+});
+const validBuild = CM.model.buildLearnedRule({
+  originalNote: '瑞幸拿铁',
+  finalNote: '瑞幸拿铁',
+  originalCategory: '饮品零食',
+  finalCategory: '学习书本'
+});
+assert(unchangedBuild.ok && unchangedBuild.rule === null, '未修改分类或事由时不产生学习草稿');
+assert(noKeywordBuild.ok && noKeywordBuild.rule === null, '关键词只剩金额时不产生学习草稿');
+assert(
+  validBuild.ok && validBuild.rule && validBuild.rule.matchText === '瑞幸拿铁' &&
+    validBuild.rule.category === '学习书本' && validBuild.rule.matchType === 'keyword',
+  '修正分类时给出关键词学习草稿'
+);
+assert(cancelState.finance.learnedRules.length === 0, '取消确认（未调用学习入口）不会生成规则');
+
+const renameBuild = CM.model.buildLearnedRule({
+  originalNote: '瑞幸咖啡 9.9',
+  finalNote: '瑞幸生椰拿铁',
+  originalCategory: '饮品零食',
+  finalCategory: '饮品零食'
+});
+assert(
+  renameBuild.ok && renameBuild.rule && renameBuild.rule.matchType === 'merchant' &&
+    renameBuild.rule.matchText === '瑞幸生椰拿铁',
+  '仅修正商户时按 merchant 类型学习清洗后的关键词'
+);
+
+// ---------- S6：学习规则删除撤销与命中计数 ----------
+const undoLearnState = freshState();
+const undoRule = CM.model.addLearnedRule(undoLearnState, { matchText: '瑞幸拿铁', category: '学习书本' });
+const undoRemoved = CM.model.removeLearnedRule(undoLearnState, undoRule.rule.id);
+const undoRestored = CM.model.undo(undoLearnState, {
+  ops: [{ kind: 'learned-rule-restore', rule: undoRemoved.rule, index: undoRemoved.index }]
+});
+assert(
+  undoRestored.ok && undoLearnState.finance.learnedRules[0].id === undoRule.rule.id,
+  '删除学习规则可撤销并按原位置恢复'
+);
+const usageBump = CM.model.bumpLearnedRuleUsage(undoLearnState, undoRule.rule.id, 1);
+const usageUndo = CM.model.undo(undoLearnState, { ops: [{ kind: 'learned-rule-usage', id: undoRule.rule.id, delta: -1 }] });
+assert(usageBump.ok && usageBump.usageCount === 1 && usageUndo.ok && undoLearnState.finance.learnedRules[0].usageCount === 0, '学习规则命中计数可随撤销回退');
+
+// ---------- S6：OCR 草稿校验（整数分 / 日期 / 非法金额） ----------
+const ocrDraft = CM.parser.parseOcrResult({
+  merchant: '瑞幸咖啡',
+  date: CM.seed.todayISO(0),
+  totalYuan: '34.40',
+  items: [
+    { name: '生椰拿铁', amountYuan: '9.9' },
+    { name: '打印真题', amount: '24.50' }
+  ]
+});
+assert(
+  ocrDraft.ok && ocrDraft.items.length === 2 && ocrDraft.items[0].amountCents === 990 &&
+    ocrDraft.items[1].amountCents === 2450,
+  'OCR 草稿把模型返回的元金额解析为整数分'
+);
+assert(ocrDraft.totalCents === 3440 && ocrDraft.merchant === '瑞幸咖啡', 'OCR 合计由条目整数分求和');
+assert(!CM.parser.parseOcrResult({ items: [{ name: '乱码', amountYuan: 'abc' }] }).ok, 'OCR 金额非法时拒绝生成账目');
+assert(!CM.parser.parseOcrResult({ items: [] }).ok, 'OCR 空条目时拒绝生成账目');
+assert(!CM.parser.parseOcrResult(null).ok, 'OCR 非对象结果被拒绝');
+
+const ocrBadDate = CM.parser.parseOcrResult({
+  date: '2026-13-40',
+  items: [{ name: '食堂晚饭', amountYuan: '15' }]
+});
+assert(
+  ocrBadDate.ok && ocrBadDate.date === CM.seed.todayISO(0) && ocrBadDate.warnings.length > 0,
+  'OCR 非法日期回退今日并给出警告'
+);
+const ocrMismatch = CM.parser.parseOcrResult({
+  totalYuan: '99.00',
+  items: [{ name: '食堂晚饭', amountYuan: '15' }]
+});
+assert(
+  ocrMismatch.ok && ocrMismatch.totalCents === 1500 &&
+    ocrMismatch.warnings.some((item) => item.indexOf('合计') >= 0),
+  'OCR 合计与条目不一致时以条目为准并给出警告'
+);
+
+// ---------- S6：normalize 丢弃非法学习规则 ----------
+const badRulesState = freshState();
+badRulesState.finance.learnedRules = [
+  { id: 'lr_bad', matchText: '9', category: '餐饮' },
+  { id: 'lr_ok', matchText: '瑞幸', category: '学习书本', matchType: 'merchant' }
+];
+const badRulesNorm = CM.storage.normalize(badRulesState);
+assert(
+  badRulesNorm.state.finance.learnedRules.length === 1 &&
+    badRulesNorm.state.finance.learnedRules[0].matchText === '瑞幸',
+  'normalize 丢弃过短/非法学习规则'
+);
+assert(
+  badRulesNorm.state.finance.learnedRules[0].enabled === true &&
+    badRulesNorm.state.finance.learnedRules[0].source === 'learned' &&
+    Number.isInteger(badRulesNorm.state.finance.learnedRules[0].usageCount),
+  'normalize 为学习规则补齐默认字段'
+);
 
 console.log(`\n${passed} assertions passed`);

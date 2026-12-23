@@ -9,9 +9,10 @@ trae/
 ├─ campusmate/             # TRAE 实际生成和迭代的项目代码
 │  ├─ index.html           # 掌机入口（纯静态，双击 file:// 可运行）
 │  ├─ js/ css/             # 前端脚本与像素风样式
-│  ├─ server/              # 可选本地后端骨架（实验性，仅监听 127.0.0.1）
+│  ├─ server/              # 可选本地后端（S6：SQLite 同步 / AI / OCR / 群机器人）
 │  ├─ scripts/             # verify-core / verify-server 零依赖复验脚本
 │  ├─ screenshots/         # 各阶段验收截图
+│  ├─ README.md            # S6 本地完整集成说明（配置 / 降级 / 测试 / 演示路径）
 │  └─ .env.example         # 本地后端配置占位符（不含真实密钥）
 ├─ reference/
 │  └─ d-version/           # D 版像素掌机 RPG 风参考材料
@@ -23,6 +24,18 @@ trae/
 ├─ HANDOFF.md              # 当前阶段交接，每个新 TRAE 对话先读它
 └─ .gitignore
 ```
+
+## 快速开始
+
+```powershell
+# 完整集成模式（S6：SQLite 同步 + AI/OCR/推送代理）
+cd campusmate
+Copy-Item .env.example .env   # 不填也能启动，未配置的能力自动降级
+node server/index.js          # http://127.0.0.1:4180/
+```
+
+纯静态模式：`python -m http.server 4173` 或直接双击 `campusmate/index.html`。
+配置项、备份位置、降级行为与测试命令见 [campusmate/README.md](campusmate/README.md)。
 
 ## 参考材料用途
 

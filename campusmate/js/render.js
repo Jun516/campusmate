@@ -171,6 +171,11 @@
       ruleTotal: state.messenger.rules.length,
       ruleEnabled: state.messenger.rules.filter(function (rule) { return rule.enabled; }).length,
       pendingCount: Array.isArray(state.finance.pending) ? state.finance.pending.length : 0,
+      learnedRules: Array.isArray(state.finance.learnedRules) ? state.finance.learnedRules : [],
+      learnedRuleTotal: Array.isArray(state.finance.learnedRules) ? state.finance.learnedRules.length : 0,
+      learnedRuleEnabled: Array.isArray(state.finance.learnedRules)
+        ? state.finance.learnedRules.filter(function (rule) { return rule.enabled; }).length
+        : 0,
       briefing: state.messenger.briefing || { date: "", at: "", silent: false, channel: state.messenger.channel }
     };
   }
@@ -390,6 +395,8 @@
   }
 
   function renderQuests(state, d) {
+    var syncInfo = CM.sync && CM.sync.getInfo ? CM.sync.getInfo() : null;
+    var ocrReady = Boolean(syncInfo && syncInfo.available && syncInfo.capabilities && syncInfo.capabilities.ocr);
     var ledgerRows = state.finance.ledger.map(function (item) {
       var source = seed.SOURCES[item.source] || "示例";
       return '<li class="ledger-row">' +
@@ -457,6 +464,17 @@
           '<div class="receipt-actions">' +
             '<button type="button" class="px-btn" id="receiptParseBtn">模拟识别</button>' +
             '<span class="receipt-hint">纯本地文本解析，结果先进入确认卡再落账。</span>' +
+          "</div>" +
+        "</details>" +
+        '<details class="receipt-box ocr-box">' +
+          "<summary>小票 OCR 识别 " + badge(ocrReady ? "已配置视觉模型" : "需本地后端 + 视觉模型", ocrReady ? "ok" : "honest") + "</summary>" +
+          '<input type="file" id="ocrFile" class="ocr-file" accept="image/png,image/jpeg,image/webp" aria-label="选择小票图片">' +
+          '<div class="receipt-actions">' +
+            '<button type="button" class="px-btn" id="ocrBtn"' + (ocrReady ? "" : " disabled") + ">识别小票图片</button>" +
+            '<span class="receipt-hint" id="ocrHint">' + (ocrReady
+              ? "图片在浏览器内压缩后转发给本机服务端的视觉模型，服务端不保存图片；结果仍需确认。"
+              : "未检测到可用的视觉模型：先运行 node server/index.js，并在 campusmate/.env 配置 CAMPUSMATE_LLM_* 与 CAMPUSMATE_VISION_MODEL。") +
+            "</span>" +
           "</div>" +
         "</details>" +
         '<div class="summary-line"><span>本月已花 <b>' + esc(money(d.spent)) + "</b></span>" +
@@ -572,6 +590,16 @@
 
   function renderMessenger(state, d) {
     var channel = seed.CHANNELS[state.messenger.channel] || "飞书";
+    var syncInfo = CM.sync && CM.sync.getInfo ? CM.sync.getInfo() : null;
+    var notifyFeishuReady = Boolean(syncInfo && syncInfo.available && syncInfo.capabilities && syncInfo.capabilities.feishu);
+    var notifyWecomReady = Boolean(syncInfo && syncInfo.available && syncInfo.capabilities && syncInfo.capabilities.wecom);
+    var notifyChannel = state.messenger.channel === "wechat" ? "wecom" : "feishu";
+    var notifyAnyReady = notifyFeishuReady || notifyWecomReady;
+    var notifyHint = !syncInfo || !syncInfo.available
+      ? "本地后端未连接：先运行 node server/index.js，并在 campusmate/.env 配置群机器人 Webhook。"
+      : notifyAnyReady
+        ? "推送为手动单向操作，标题固定包含 CampusMate，兼容群机器人关键词安全设置；不接收消息、不做定时任务。"
+        : "两个渠道都未配置 Webhook：在 campusmate/.env 填写后重启服务；前端只能看到「是否已配置」。";
     var firstUrgent = d.subscriptions.filter(function (sub) { return sub.daysLeft <= 3; })[0];
     var clock = seed.nowTime();
     var silentNow = CM.model.isSilentTime(state.messenger.dnd.start, state.messenger.dnd.end, clock);
@@ -658,6 +686,24 @@
         '<ul class="rule-list">' + (rules || '<li class="empty-note">暂无提醒规矩</li>') + "</ul>" +
         '<p class="disabled-hint">新增、启用/停用与删除均可撤销；删除二次确认。渠道切换与早报落库已在本轮接入。</p>' +
       "</article>" +
+
+      '<article class="px-card">' +
+        cardHead("S6 · 群机器人手动推送", badge("单向 · 手动触发", "honest")) +
+        '<p class="card-note">飞书自定义机器人 / 企业微信群机器人单向推送。Webhook 与签名密钥只存在服务端 .env，前端只能看到是否已配置。</p>' +
+        '<div class="notify-row">' +
+          '<label class="form-label" for="notifyChannel">推送渠道</label>' +
+          '<select class="px-select" id="notifyChannel" aria-label="选择推送渠道">' +
+            '<option value="feishu"' + (notifyChannel === "feishu" ? " selected" : "") + ">飞书" +
+              (notifyFeishuReady ? " · 已配置" : " · 未配置") + "</option>" +
+            '<option value="wecom"' + (notifyChannel === "wecom" ? " selected" : "") + ">企业微信" +
+              (notifyWecomReady ? " · 已配置" : " · 未配置") + "</option>" +
+          "</select>" +
+          '<button type="button" class="px-btn" id="notifyTestBtn"' + (notifyAnyReady ? "" : " disabled") + ">发送测试消息</button>" +
+          '<button type="button" class="px-btn primary" id="notifyBriefingBtn"' + (notifyAnyReady ? "" : " disabled") + ">推送今日摘要</button>" +
+        "</div>" +
+        '<p class="notify-result" id="notifyResult" role="status" hidden></p>' +
+        '<p class="disabled-hint">' + esc(notifyHint) + "</p>" +
+      "</article>" +
     "</div>";
   }
 
@@ -689,6 +735,47 @@
     var info = CM.storage.getInfo();
     var backupText = info.backup ? formatStamp(info.backup.savedAt) : "无";
     var storageMode = info.memory ? "内存回退（localStorage 不可用）" : "localStorage";
+    var syncInfo = CM.sync && CM.sync.getInfo ? CM.sync.getInfo() : null;
+    var syncActive = Boolean(syncInfo && syncInfo.available);
+    var syncModeText = syncActive
+      ? (syncInfo.mode === "file" ? "JSON 文件同步" : "SQLite 同步")
+      : "浏览器本地模式";
+    var learned = Array.isArray(state.finance.learnedRules) ? state.finance.learnedRules : [];
+    var learnedEnabled = learned.filter(function (rule) { return rule.enabled; }).length;
+
+    var syncHint = !syncInfo || !syncInfo.supported
+      ? "file:// 纯静态模式：数据只存浏览器 localStorage，本地后端未启用（功能不受影响）。"
+      : syncActive
+        ? "后端可用（" + (syncInfo.dataDir || "server/data") + "）：账务写入后自动防抖同步；失败时本地数据仍保留。"
+        : "本地后端未连接：" + (syncInfo.lastError || "请运行 node server/index.js") + "。当前继续使用浏览器本地存档。";
+
+    var capItems = [
+      ["AI 对话", "ai", "未配置时回退本地规则问答"],
+      ["小票 OCR", "ocr", "需视觉模型，结果仍走确认卡"],
+      ["飞书推送", "feishu", "自定义机器人 Webhook"],
+      ["企业微信推送", "wecom", "群机器人 Markdown"]
+    ].map(function (row) {
+      var ready = Boolean(syncActive && syncInfo.capabilities && syncInfo.capabilities[row[1]]);
+      return '<div class="cap-item">' +
+        '<span class="cap-name">' + esc(row[0]) + "</span>" +
+        badge(ready ? "已配置" : "未配置", ready ? "ok" : "muted") +
+        '<span class="cap-note">' + esc(row[2]) + "</span>" +
+      "</div>";
+    }).join("");
+
+    var learnedRows = learned.map(function (rule) {
+      return '<li class="learned-row' + (rule.enabled ? "" : " is-off") + '">' +
+        '<span class="learned-key">' + esc(rule.matchText) + "</span>" +
+        '<span class="learned-meta">→ ' + esc(rule.category) +
+          (rule.merchant ? " · " + esc(rule.merchant) : "") +
+          " · 命中 " + (Number(rule.usageCount) || 0) + " 次</span>" +
+        badge(rule.enabled ? "启用" : "停用", rule.enabled ? "ok" : "muted") +
+        '<button type="button" class="mini-btn" data-learned-toggle="' + esc(rule.id) + '" data-learned-next="' +
+          (rule.enabled ? "0" : "1") + '" aria-label="' + (rule.enabled ? "停用学习规则：" : "启用学习规则：") + esc(rule.matchText) + '">' +
+          (rule.enabled ? "停用" : "启用") + "</button>" +
+        '<button type="button" class="row-x" data-del-learned="' + esc(rule.id) + '" aria-label="删除学习规则：' + esc(rule.matchText) + '">×</button>' +
+      "</li>";
+    }).join("");
 
     var kv = [
       ["存储 Key", info.key],
@@ -707,6 +794,8 @@
       ["损坏 JSON 备份", backupText],
       ["导入覆盖备份", info.overwrite ? formatStamp(info.overwrite.savedAt) : "无"],
       ["档位切换备份", info.scenarioBackup ? formatStamp(info.scenarioBackup.savedAt) : "无"],
+      ["学习规则", learnedEnabled + " / " + learned.length + " 条启用"],
+      ["后端同步", syncModeText],
       ["存储模式", storageMode]
     ].map(function (pair) {
       return '<div class="kv-box' + (pair[0] === "存储 Key" ? " is-wide" : "") + '"><div class="kv-k">' + esc(pair[0]) + "</div>" +
@@ -767,6 +856,28 @@
           "</ul>" +
         "</details>" +
       "</div>" +
+      '<div class="io-block s6-block">' +
+        '<div class="briefing-head"><span class="briefing-title">S6 · 状态同步与真实能力</span>' +
+          badge(syncModeText, syncActive ? "ok" : "muted") + "</div>" +
+        '<p class="io-hint">' + esc(syncHint) + "</p>" +
+        '<div class="io-actions">' +
+          '<button type="button" class="px-btn primary" id="syncSaveBtn"' + (syncActive ? "" : " disabled") + ">立即保存到后端</button>" +
+          '<span class="io-hint">' + (syncInfo && syncInfo.lastSavedAt
+            ? "最近远端保存：" + esc(formatStamp(syncInfo.lastSavedAt))
+            : "尚未向本地后端保存") + "</span>" +
+        "</div>" +
+        '<div class="cap-grid">' + capItems + "</div>" +
+        '<p class="io-hint">API Key / 模型地址 / Webhook 只存在服务端 .env；未配置 AI 时自动回退本地规则问答，未配置 OCR 或群机器人时对应按钮禁用。' +
+          "本地后端只有在你手动启动时才会同步。</p>" +
+        '<div class="learned-block">' +
+          '<div class="briefing-head"><span class="briefing-title">学习规则（修正分类/商户后沉淀）</span>' +
+            badge(learnedEnabled + " / " + learned.length + " 条启用", learned.length ? "ok" : "muted") + "</div>" +
+          '<p class="io-hint">只有你修改并确认了分类或商户时才学习，且只记关键词（2–' + seed.LEARNED_MATCH_MAX +
+            " 字），不学金额、日期和长整句；停用或删除后自动回退内置关键词。</p>" +
+          '<ul class="learned-list">' + (learnedRows || '<li class="empty-note">还没有学习规则：在确认卡里改一次分类或事由试试</li>') + "</ul>" +
+          '<p class="disabled-hint">停用/启用可撤销；删除为破坏性操作，需二次确认并可单步撤销。</p>' +
+        "</div>" +
+      "</div>" +
       '<div class="action-row">' +
         '<button type="button" class="px-btn primary" id="selfCheckBtn">运行自检</button>' +
       "</div>" +
@@ -777,6 +888,7 @@
         "<div><b>S3 已完成：</b>今日冒险摘要（派生）、NOW 纸条编辑落库、手动日记增删、长期规矩增删启停、统一确认与撤销复用。</div>" +
         "<div><b>S4 已完成：</b>传令鸟早报落库与按日去重、静默时段判定、渠道切换、本地规则问答、订阅待确认账单、导入分流与旧档位恢复。</div>" +
         "<div><b>S5 已完成：</b>可选本地后端骨架与 .env.example、Markdown/SQLite 导出、实验性 Webhook 载荷（仅本地预览，不接真实推送）。</div>" +
+        "<div><b>S6 已完成：</b>SQLite 状态同步（覆盖前留 10 版备份）、大模型问答代理（失败回退本地）、小票视觉 OCR（草稿进确认卡）、飞书/企微单向手动推送、修正分类后的记账规则学习。</div>" +
       "</div>" +
     "</article>";
   }

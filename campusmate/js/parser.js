@@ -13,6 +13,9 @@
   ];
 
   var MAX_CENTS = 100000000;
+  var MAX_OCR_ITEMS = 30;
+  var CATEGORY_SET = Object.create(null);
+  seed.CATEGORIES.forEach(function (name) { CATEGORY_SET[name] = true; });
 
   function amountToCents(rawText) {
     var text = String(rawText == null ? "" : rawText).trim();
@@ -34,7 +37,25 @@
     return { ok: true, cents: cents };
   }
 
-  function detectCategory(text) {
+  // S6：学习规则优先命中（停用规则跳过；同一文本取最长匹配，避免短词抢先）。
+  function matchLearnedRule(text, learnedRules) {
+    if (!Array.isArray(learnedRules) || !learnedRules.length) return null;
+    var value = String(text || "");
+    var best = null;
+    learnedRules.forEach(function (rule) {
+      if (!rule || rule.enabled === false) return;
+      if (rule.source !== "learned") return;
+      if (typeof rule.matchText !== "string" || !rule.matchText) return;
+      if (value.indexOf(rule.matchText) < 0) return;
+      if (!best || rule.matchText.length > best.matchText.length) best = rule;
+    });
+    return best;
+  }
+
+  function detectCategory(text, learnedRules) {
+    var matched = matchLearnedRule(text, learnedRules);
+    if (matched && CATEGORY_SET[matched.category]) return matched.category;
+
     var value = String(text || "");
     for (var i = 0; i < CATEGORY_KEYWORDS.length; i++) {
       var group = CATEGORY_KEYWORDS[i];
@@ -45,8 +66,9 @@
     return "订阅其他";
   }
 
-  function parseNl(rawText) {
+  function parseNl(rawText, options) {
     var text = String(rawText == null ? "" : rawText).trim();
+    var learnedRules = options && Array.isArray(options.learnedRules) ? options.learnedRules : [];
     if (!text) {
       return { kind: "unknown", reason: "empty", message: "先输入一句指令，例如「食堂晚饭 18」或「学习 1.5h」。" };
     }
@@ -91,19 +113,22 @@
     var note = text.split(token).join(" ").replace(/[¥￥]/g, " ").replace(/(元|块钱|块)/g, " ").replace(/\s+/g, " ").trim();
     if (!note) note = "随手记账";
 
+    var matchedRule = matchLearnedRule(text, learnedRules);
     return {
       kind: "expense",
       source: "nl",
       draft: {
         note: note,
         amountCents: amount.cents,
-        category: detectCategory(text),
-        date: seed.todayISO(0)
+        category: matchedRule ? matchedRule.category : detectCategory(text),
+        date: seed.todayISO(0),
+        learnedRuleId: matchedRule ? matchedRule.id : ""
       }
     };
   }
 
-  function parseReceipt(rawText) {
+  function parseReceipt(rawText, options) {
+    var learnedRules = options && Array.isArray(options.learnedRules) ? options.learnedRules : [];
     var lines = String(rawText == null ? "" : rawText)
       .split(/\r?\n/)
       .map(function (line) { return line.trim(); })
@@ -134,10 +159,12 @@
         return;
       }
       var note = line.split(token).join(" ").replace(/[¥￥]/g, " ").replace(/[元块钱:：xX*·]/g, " ").replace(/\s+/g, " ").trim();
+      var lineRule = matchLearnedRule(line, learnedRules);
       items.push({
         note: note || "小票项目",
         amountCents: amount.cents,
-        category: detectCategory(line)
+        category: lineRule ? lineRule.category : detectCategory(line),
+        learnedRuleId: lineRule ? lineRule.id : ""
       });
     });
 
@@ -147,6 +174,98 @@
 
     var total = items.reduce(function (sum, item) { return sum + item.amountCents; }, 0);
     return { ok: true, items: items, rejected: rejected, skipped: skipped, totalCents: total };
+  }
+
+  // S6：把视觉模型返回的 OCR JSON 校验成「整数分 + 合法分类 + ISO 日期」的待确认草稿。
+  function parseOcrResult(payload) {
+    if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
+      return { ok: false, error: "OCR 结果不是 JSON 对象" };
+    }
+
+    var rawItems = Array.isArray(payload.items)
+      ? payload.items
+      : (Array.isArray(payload.entries) ? payload.entries : null);
+    if (!rawItems) return { ok: false, error: "OCR 结果缺少 items 数组" };
+    if (!rawItems.length) return { ok: false, error: "OCR 未识别到任何条目" };
+
+    var warnings = [];
+    var items = [];
+    rawItems.slice(0, MAX_OCR_ITEMS).forEach(function (raw, index) {
+      if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+        warnings.push("第 " + (index + 1) + " 条结构非法，已跳过");
+        return;
+      }
+      var name = String(raw.name || raw.note || raw.title || "").trim();
+      var amount = ocrAmountCents(raw);
+      if (!amount.ok) {
+        warnings.push("第 " + (index + 1) + " 条金额无法解析，已跳过");
+        return;
+      }
+      if (!name) name = "小票项目";
+      items.push({
+        note: name.slice(0, 40),
+        amountCents: amount.cents,
+        category: CATEGORY_SET[raw.category] ? raw.category : detectCategory(name)
+      });
+    });
+
+    if (!items.length) {
+      return { ok: false, error: "OCR 未返回可入账的金额条目，未生成任何账目" };
+    }
+
+    var date = typeof payload.date === "string" && isIsoDateString(payload.date) ? payload.date : seed.todayISO(0);
+    if (date !== payload.date) warnings.push("日期无法识别，已回退今日，可在确认卡中修改");
+
+    var totalCents = items.reduce(function (sum, item) { return sum + item.amountCents; }, 0);
+    var modelTotal = ocrAmountCents({
+      amountCents: payload.totalCents,
+      amountYuan: payload.totalYuan,
+      amount: payload.total,
+      total: payload.total
+    });
+    if (modelTotal.ok && modelTotal.cents !== totalCents) {
+      warnings.push("小票合计与条目金额不一致，以条目合计为准");
+    }
+
+    var merchant = typeof payload.merchant === "string" ? payload.merchant.trim().slice(0, 40) : "";
+    var confidence = Number(payload.confidence);
+    if (!Number.isFinite(confidence) || confidence < 0 || confidence > 1) confidence = null;
+
+    var extra = Array.isArray(payload.warnings)
+      ? payload.warnings.filter(function (item) { return typeof item === "string" && item.trim(); }).slice(0, 5)
+      : [];
+
+    return {
+      ok: true,
+      merchant: merchant,
+      date: date,
+      totalCents: totalCents,
+      items: items,
+      warnings: warnings.concat(extra),
+      confidence: confidence,
+      rawCount: rawItems.length
+    };
+  }
+
+  function isIsoDateString(value) {
+    if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+    return !Number.isNaN(new Date(value + "T12:00:00").getTime());
+  }
+
+  // 模型可能返回元金额字符串、整数分或浮点元；统一走 amountToCents，禁止直接保存浮点。
+  function ocrAmountCents(raw) {
+    var item = raw || {};
+    var cents = Number(item.amountCents);
+    if (Number.isInteger(cents) && cents > 0) return { ok: true, cents: cents };
+
+    var candidates = [item.amountYuan, item.amount, item.price, item.totalYuan, item.total, item.amountText];
+    for (var i = 0; i < candidates.length; i++) {
+      var value = candidates[i];
+      if (value === undefined || value === null || value === "") continue;
+      var parsed = amountToCents(String(value));
+      if (parsed.ok) return parsed;
+    }
+    return { ok: false };
   }
 
   // 本地规则问答：只做关键词匹配，不联网、不调用大模型；facts 由调用方从派生值组装。
@@ -216,8 +335,10 @@
   CM.parser = {
     amountToCents: amountToCents,
     detectCategory: detectCategory,
+    matchLearnedRule: matchLearnedRule,
     parseNl: parseNl,
     parseReceipt: parseReceipt,
+    parseOcrResult: parseOcrResult,
     answerLocal: answerLocal
   };
 })();

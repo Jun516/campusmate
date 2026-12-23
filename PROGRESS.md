@@ -10,11 +10,11 @@
 
 | 项目 | 内容 |
 |---|---|
-| 当前阶段 | S5 可选本地后端、导出与实验 Webhook（已完成） |
-| 状态 | S1–S5 全部完成并通过人工复验，待提交与材料收尾 |
-| 当前存储 Key | `campusmate_trae_v1_state`（schemaVersion v4）；损坏备份 `campusmate_trae_v1_state_corrupt_backup`；档位切换备份 `campusmate_trae_v1_state_scenario_backup`；导入覆盖/恢复前备份 `campusmate_trae_v1_state_overwrite_backup` |
-| 预览方式 | 纯静态：`cd campusmate` 后执行 `python -m http.server 4173`，访问 `http://127.0.0.1:4173/`；或直接双击 `campusmate/index.html`（无模块和 fetch，file:// 可运行）。可选本地后端：`node campusmate/server/index.js` 后访问 `http://127.0.0.1:4180/` |
-| Git 基线提交 | S5 提交见 Git 历史；上一阶段为 `9679b06 feat(s4): 传令鸟早报落库、订阅待确认与导入恢复` |
+| 当前阶段 | S6 已通过主助手独立复验，待提交并由用户配置真实凭证体验 |
+| 状态 | S1–S6 已完成；主助手复跑核心 148/148、后端 57/57、390px 浏览器 27/27 均 PASS |
+| 当前存储 Key | `campusmate_trae_v1_state`（schemaVersion v5，新增 `finance.learnedRules`）；损坏备份 `campusmate_trae_v1_state_corrupt_backup`；档位切换备份 `campusmate_trae_v1_state_scenario_backup`；导入覆盖/恢复前备份 `campusmate_trae_v1_state_overwrite_backup` |
+| 预览方式 | 纯静态：`cd campusmate` 后执行 `python -m http.server 4173`，访问 `http://127.0.0.1:4173/`；或直接双击 `campusmate/index.html`。完整集成模式：`node campusmate/server/index.js` 后访问 `http://127.0.0.1:4180/`（SQLite 同步 + AI/OCR/推送代理） |
+| Git 基线提交 | `caeb181 feat(s5): 本地后端骨架、Markdown/SQLite 导出与实验 Webhook`；S6 待提交 |
 | 最近更新 | 2026-12-23 |
 
 ## 已锁定产品与技术决策
@@ -50,6 +50,18 @@
 29. 导出统一以整数分为金额单位：Markdown 展示两位小数，SQLite 使用 `*_cents INTEGER`；浏览器与后端复用同一份 `js/exporters.js`。
 30. Webhook 实验接口默认关闭（`CAMPUSMATE_WEBHOOK_ENABLED=0`），开启后只把载荷追加到本地 `server/out/webhook-outbox.jsonl`，载荷固定标记 `experimental` 与 `local-preview-only`。
 31. 自检只追加不替换：S5 在 20 项基础上追加 3 项（Markdown 导出完整性、SQLite 脚本与整数分、Webhook 实验载荷），共 23 项。
+32. S6 冻结为“可现场演示的真实集成闭环”：SQLite 状态持久化、OpenAI 兼容大模型代理、视觉小票 OCR、飞书/企微手动推送、用户修正后的记账分类规则学习；不做多用户账号。
+33. 大模型与 OCR 只能生成建议或结构化草稿，不能绕过确认卡直接写账；所有账务、删除、导入覆盖和订阅确认仍走既有 `askConfirm()` + `commitWrite()` 管道。
+34. 第三方密钥、模型地址和群 Webhook 只允许存在于服务端 `.env` 或服务端配置；前端只能获得“是否已配置”的布尔状态，不能读取完整密钥/Webhook。
+35. S6 消息通道只做飞书自定义机器人与企业微信群机器人的单向手动推送；QQ、个人微信、公众号订阅通知、双向应用机器人和常驻定时任务不进入本轮。
+36. Markdown 双向同步、夜间自动整理、订阅扣费日自动顺延、多用户账号、完整 Agent/MCP/技能系统、支付/银行/爬虫均进入赛后 Backlog，不默认承诺为 S7。
+37. schemaVersion 从 v4 升到 v5：新增 `finance.learnedRules`，全部在 `normalize()` 内做缺省迁移；学习规则只记关键词（2–12 字），不记金额、日期和长整句。
+38. S6 前后端共用同一份业务纯函数：`server/shared.js` 用 `vm` 加载 `js/seed.js` / `js/parser.js` / `js/storage.js`，服务端写入前复用 `normalize()` 并额外硬校验必填字段与版本，避免两套金额/存档逻辑。
+39. SQLite 存储优先 `node:sqlite`（数据文件 `server/data/campusmate.sqlite3`），不可用时回退 JSON 文件；每次覆盖前保留上一版，最多保留 10 个版本（`state_versions` 表或 `server/data/backups/`）。
+40. 后端密钥只在服务端：`GET /api/health` 仅返回各能力 `configured` 布尔值、存储模式与数据目录名；AI/OCR/通知错误信息统一脱敏（不含 Key、Authorization、Webhook URL）。
+41. 大模型/OCR 只能返回文本或待确认草稿：`/api/ai/chat` 的 `suggestion` 与 `/api/ai/receipt-ocr` 的 `receipt` 都经 `amountToCents` / `parseOcrResult` 转整数分，前端必须走确认卡与 `commitWrite()` 才能落账。
+42. S6 自动化测试全部 mock `fetch`（`start({ fetchImpl })`），不访问真实模型、OCR 或群机器人；截图所需的成功态由本地 mock 服务提供，真实凭证由用户手动验收。
+43. 自检继续只追加不替换：S6 在 23 项基础上追加 4 项（学习规则优先级与回退、取消确认不学习、S6 后端同步模式、配置脱敏与 OCR 整数分），共 27 项。
 
 ## 阶段计划
 
@@ -59,7 +71,8 @@
 | S2 | 记账确认、A/B/Y、小票模拟、任务拆解、XP 防刷与预算联动 | 完成（人工复验通过） | 6b2a96f65ba45bbad92af5fb | `5e87a57 feat(s2): 记账确认卡、快捷记账撤销与任务 XP 防刷` | 浏览器自检 12/12 PASS；固化核心断言 29/29 PASS；v1→v2 迁移、撤销、非法输入与 XP 幂等通过 |
 | S3 | 冒险日记、每日摘要、长期规矩、NOW 纸条、统一确认偏好 | 完成（人工复验通过） | 6b2a9bcb5ba45bbad92af6b8 | `ac36d03 feat(s3): 冒险日记摘要、NOW 纸条与长期规矩统一确认` | 浏览器自检 16/16 PASS；固化核心断言 57/57 PASS；v2→v3 迁移、NOW/日记/规矩增删启停与撤销、偏好开关通过 |
 | S4 | 传令鸟早报与静默判定、渠道切换、本地规则问答、订阅待确认、导入导出与档位恢复 | 完成（人工复验通过） | 6b2a9f4b5ba45bbad92af7d2 | `9679b06 feat(s4): 传令鸟早报落库、订阅待确认与导入恢复` | 浏览器自检 20/20 PASS（390 实测）；核心断言 96/96 PASS；v3→v4 迁移、早报去重、静默判定、渠道/订阅撤销、导入分流与档位恢复通过 |
-| S5 | 可选本地后端骨架、`.env.example`、Markdown/SQLite、Webhook 实验接口 | 完成（人工复验通过） | `6b2aa2d15ba45bbad92af8a3`（TRAE 标注为附件目录 ID，提交比赛材料前需在会话列表核对） | `feat(s5): 本地后端骨架、Markdown/SQLite 导出与实验 Webhook` | 人工复跑核心 111/111、后端 21/21、390px 浏览器 23/23；导出、目录穿越防护、Webhook 本地 outbox 与产物忽略规则通过 |
+| S5 | 可选本地后端骨架、`.env.example`、Markdown/SQLite、Webhook 实验接口 | 完成（人工复验通过） | `6b2aa2d15ba45bbad92af8a3`（TRAE 标注为附件目录 ID，提交比赛材料前需在会话列表核对） | `caeb181 feat(s5): 本地后端骨架、Markdown/SQLite 导出与实验 Webhook` | 人工复跑核心 111/111、后端 21/21、390px 浏览器 23/23；导出、目录穿越防护、Webhook 本地 outbox 与产物忽略规则通过 |
+| S6 | SQLite 同步、AI/OCR 代理、飞书/企微推送、记账规则学习 | 完成（人工复验通过） | `6b2b7ec577828a95927f98ab`（TRAE 会话附件目录 ID，提交材料前需在会话列表核对） | `feat(s6): SQLite 状态同步、AI/OCR 代理、群机器人推送与记账规则学习` | 主助手复跑核心 148/148、后端 57/57、真实 390px CDP 自检 27/27；确认写接口鉴权、密钥脱敏、AI/OCR 不直接写账、`.env`/`server/data` 忽略；真实凭证由用户本地验收 |
 
 ## S1 范围
 
@@ -363,6 +376,109 @@
   6. 后端除可选固定令牌外无限流/HTTPS；只应监听 `127.0.0.1`，不要改成 `0.0.0.0`。
   7. 390px 下 Webhook 预览为限高滚动区，长载荷需要内部滚动查看。
 
+### S6（2026-12-23）
+
+- 完成时间：2026-12-23（Asia/Shanghai）
+- Session ID：`6b2b7ec577828a95927f98ab`（TRAE 标注为“本轮会话附件目录 ID”，不是已核实的比赛 Session ID；提交材料前需在 TRAE 会话列表核对真实会话 ID）
+- Git Commit：待主助手复验后提交（建议 `feat(s6): SQLite 同步、AI/OCR 代理、群机器人推送与记账规则学习`）
+- 修改/新增文件：
+  - 新增 `campusmate/js/sync.js`：前端同步层（health/state 探测、远端加载与初始化上传、防抖保存、AI/OCR/通知调用、`file://` 与后端不可用降级）。
+  - 新增 `campusmate/server/config.js`：`.env` 解析与服务端配置（强制回环监听、能力布尔状态、超时与 Body 上限）。
+  - 新增 `campusmate/server/shared.js`：用 `vm` 加载 `js/seed.js` / `parser.js` / `storage.js`，前后端共用 `normalize` / 金额解析 / OCR 草稿校验。
+  - 新增 `campusmate/server/store.js`：`node:sqlite` 优先、JSON 文件回退的状态存储，覆盖前保留最近 10 版。
+  - 新增 `campusmate/server/ai.js`：OpenAI 兼容 `/chat/completions` 代理（对话 + 视觉 OCR）、超时、脱敏与 `fallback` 降级。
+  - 新增 `campusmate/server/notify.js`：飞书文本 / Markdown 卡片（含可选签名）与企业微信 Markdown 群机器人适配、失败处理。
+  - 重写 `campusmate/server/index.js`：新增 `GET/PUT /api/state`、`POST /api/ai/chat`、`POST /api/ai/receipt-ocr`、`POST /api/notify/test`、`POST /api/notify/briefing`；保留 S5 导出与实验 Webhook；健康检查脱敏。
+  - 修改 `campusmate/js/seed.js`：schemaVersion 5、`LEARNED_MATCH_MIN/MAX`、`LEARNED_RULE_CAP`、`LEARNED_MATCH_TYPES`、`finance.learnedRules` 默认值。
+  - 修改 `campusmate/js/storage.js`：v5 归一化学习规则（长度/分类/类型/启用/计数），迁移问题提示。
+  - 修改 `campusmate/js/parser.js`：`matchLearnedRule()` / `detectCategory(text, rules)` 学习规则优先、`parseNl/parseReceipt` 支持规则与 `learnedRuleId`、新增 `parseOcrResult()`（整数分 / 日期 / 警告）。
+  - 修改 `campusmate/js/model.js`：`buildLearnedRule()` / `addLearnedRule()` / 启停 / 删除 / 恢复 / 替换 / 命中计数，新增 5 种撤销 op。
+  - 修改 `campusmate/js/render.js`：存档页 S6 区块（同步状态、立即保存、能力配置、学习规则列表）、道具页 OCR 上传、传令鸟页推送按钮与结果区、范围清单。
+  - 修改 `campusmate/js/app.js`：启动同步探测与远端加载、保存防抖同步、AI 优先问答与本地回退、OCR 压缩上传 + 可编辑确认卡、推送/学习规则事件、自检 23 → 27 项。
+  - 修改 `campusmate/index.html`：引入 `js/sync.js`。
+  - 修改 `campusmate/css/styles.css`：S6 同步区块、能力网格、学习规则、OCR、推送结果与可编辑确认卡样式（含 420px 适配）。
+  - 修改 `campusmate/.env.example`：补全 LLM/Vision/飞书/企微/Token/数据目录与可选超时说明。
+  - 修改 `campusmate/scripts/verify-core.cjs`：schema 断言升 v5，新增 37 项 S6 断言（111 → 148）。
+  - 修改 `campusmate/scripts/verify-server.cjs`：新增状态 API/备份/脱敏/AI 降级/OCR 校验/通知 payload 等 36 项（21 → 57）。
+  - 新增 `campusmate/README.md`：Node 要求、启动命令、`.env` 说明、备份位置、降级行为、飞书/企微注意事项、测试与演示路径。
+  - 修改 `README.md`：目录说明与快速开始指向 `campusmate/README.md`。
+- 自动化复验：
+  - `node campusmate/scripts/verify-core.cjs`：**148/148 PASS**（含 v4→v5 迁移与默认值、学习规则优先/停用/删除回退、取消确认不学习、重复与非法关键词拒绝、OCR 草稿整数分与非法金额拒绝、金额仍为整数分）。
+  - `node campusmate/scripts/verify-server.cjs`：**57/57 PASS**（含状态保存/读取/非法拒绝、覆盖前备份与版本表、health 脱敏、AI 未配置/超时/上游 5xx/非法 JSON/网络失败降级、OCR 非图片/超大/非法 JSON、飞书签名与企微 Markdown payload、未配置 503、上游失败 502 且不回显 Webhook、临时目录清理）。
+  - 主助手独立复验：从仓库根目录复跑上述两组测试分别为 148/148、57/57；通过 CDP 在真实 390px 移动模拟下复跑 `CM.debug.selfCheck()` 为 27/27，`scrollWidth === clientWidth === 390`，console error 为空；检查服务端写接口 Token 校验、无硬编码外部地址、AI/OCR 服务端不直接写账、`.env` 与 `server/data/` 均被忽略，并查看同步、OCR 确认、推送结果、学习规则和移动端截图。
+- 浏览器实测（Chrome headless + CDP，`http://127.0.0.1:4180/` 与 mock 后端 `:4181`）：
+  - 桌面 1440×900：`CM.debug.selfCheck()` **27/27 PASS**，FAIL 项为空，`scrollWidth === clientWidth === 1440`，console error **0**。
+  - 移动 390×844：**27/27 PASS**，`scrollWidth === clientWidth === 390`，自检页与 S6 区块均无横向溢出，console error 0。
+  - 首次连接后端：存档页显示「SQLite 同步」，远端为空时自动上传当前存档，提示「本地后端已初始化同步」。
+  - 学习规则：在手动记账中把「瑞幸拿铁」分类改为「学习书本」并确认后生成规则 `matchText=瑞幸拿铁 / matchType=keyword / category=学习书本`；存档页显示「1 / 1 条启用」，停用/删除入口可用。
+  - OCR（mock 视觉模型）：选择图片 → 识别 → 弹出「小票 OCR 确认」卡，2 条可编辑条目（9.90 / 24.50，合计 ¥34.40）与商户/日期；取消不写入。
+  - 推送（mock 群机器人）：传令鸟页选择「飞书 · 已配置」→ 发送测试消息 → 结果区显示「测试消息已发送：飞书（标题含 CampusMate）」。
+  - 真实浏览器模式下未配置 AI/OCR/Webhook 时：按钮禁用、提示去 `.env` 配置，AI 自动回退本地规则问答。
+- 截图路径：
+  - 桌面 1440px 集成设置与 SQLite 同步状态：`campusmate/screenshots/s6-desktop-save-sync.png`
+  - 桌面 1440px 学习规则列表：`campusmate/screenshots/s6-desktop-learned-rules.png`
+  - 桌面 1440px 小票 OCR 确认卡（可编辑条目）：`campusmate/screenshots/s6-desktop-ocr-confirm.png`
+  - 桌面 1440px 群机器人推送成功结果：`campusmate/screenshots/s6-desktop-notify-result.png`
+  - 桌面 1440px 27/27 自检通过：`campusmate/screenshots/s6-desktop-selfcheck.png`
+  - 移动 390px S6 同步区块与学习规则：`campusmate/screenshots/s6-mobile-390-s6.png`
+  - 移动 390px 存档页：`campusmate/screenshots/s6-mobile-390-save.png`
+  - 移动 390px 27/27 自检通过：`campusmate/screenshots/s6-mobile-390-selfcheck.png`
+- 已知问题：
+  1. 大模型与 OCR 的真实效果依赖用户配置的服务与模型质量；本轮截图使用本地 mock 视觉模型，真实模型需用户手动验收。
+  2. 学习规则只做关键词包含匹配（最长优先），不做分词、模糊匹配或上下文；同一关键词改分类会更新原规则而不是新增。
+  3. 状态同步为「整体覆盖」而非字段级合并；多浏览器/多设备同时编辑会以后写入者为准。
+  4. 设置 `CAMPUSMATE_LOCAL_TOKEN` 后，前端需手动把同一值写入 localStorage，否则会降级为浏览器本地模式（页面有提示）。
+  5. `node:sqlite` 在 Node 22 为实验特性并打印警告；低版本 Node 自动回退 JSON 文件存储。
+  6. 群机器人推送为单向手动触发，无重试队列、投递状态机与定时调度；Webhook 失败只在页面提示原因。
+  7. 小票图片不落盘，但会以 Data URL 形式进入浏览器内存与本地后端内存；超大图片会被 4MB 上限拒绝。
+- 用户真实凭证手动验收步骤：
+  1. 复制 `campusmate/.env.example` 为 `campusmate/.env`，填写 `CAMPUSMATE_LLM_BASE_URL` / `_API_KEY` / `_MODEL` / `_VISION_MODEL`。
+  2. `cd campusmate && node server/index.js`，打开 `http://127.0.0.1:4180/`，存档页确认 AI 与 OCR 显示「已配置」。
+  3. 在冒险日记页输入「还剩多少钱」确认走真实模型；再输入「食堂晚饭 18」确认模型建议进入确认卡并落账。
+  4. 道具与任务页选择一张真实小票图片 → OCR → 修改分类/金额 → 确认入账，检查来源仍为「小票」。
+  5. 填写飞书或企微 Webhook（飞书如开签名则填 `_SECRET`），在传令鸟页点「发送测试消息」「推送今日摘要」，确认群内收到含 CampusMate 的消息。
+  6. 在确认卡中改一次分类并确认，回到存档页检查学习规则新增；停用后再次输入同一商户，确认分类回退内置关键词。
+  7. 重启 `node server/index.js` 并刷新页面，确认数据从 `server/data/campusmate.sqlite3` 恢复；`server/data/` 不应出现在 `git status` 中。
+
+## S6 计划（2026-12-23 冻结，已按此执行）
+
+### 目标
+
+在不破坏纯静态 `file://` 演示方式和既有确认/撤销红线的前提下，补齐可真实联调、可录屏的本地完整集成闭环。
+
+1. **SQLite 状态持久化**：Node 后端提供单用户状态读取/保存 API，SQLite 作为完整模式主存储；前端无后端时继续使用 localStorage。
+2. **真实大模型代理**：服务端读取 OpenAI 兼容配置，支持校园记账问答/结构化记账建议；未配置、超时或返回非法结构时回退本地规则。
+3. **小票 OCR**：上传图片到视觉模型，返回商户、日期、金额和条目草稿；必须进入既有确认卡，用户确认后才入账。
+4. **飞书/企微单向推送**：支持测试消息和手动推送当前早报/临期订阅摘要；Webhook 仅存服务端，前端不回显。
+5. **记账规则学习**：用户在确认卡中修正分类/商户后，可沉淀为本地学习规则；parser 下次优先命中，规则可停用/删除，取消确认不学习。
+6. **验收与文档**：自动化测试不得真实调用外部模型或 IM；真实 Key/OCR/Webhook 由用户本地手动验收并截图，README 写清配置和降级方式。
+
+### 明确不做
+
+- QQ、个人微信、公众号/订阅通知、飞书双向应用机器人。
+- 多用户注册登录、租户隔离、云端权限体系。
+- Markdown 双向同步、文件监听、冲突合并。
+- 常驻定时任务、夜间自动整理、订阅扣费日自动顺延。
+- 完整 CowAgent 式 Agent/MCP/技能/容器系统。
+- 支付、银行账单、爬虫抓账单和任何自动扣款。
+
+### 数据与接口红线
+
+- `schemaVersion` 若新增 `finance.learnedRules` 等字段，从 v4 升到 v5，并在 `normalize()` 内补迁移和默认值。
+- 金额继续使用整数分；模型/OCR 返回的元金额必须经统一解析转换，不得直接写浮点。
+- 模型和 OCR 不得直接调用 `addLedger()` 等写入函数；只能生成待确认草稿。
+- `GET /api/health` 只返回 `ai.configured`、`ocr.configured`、`notify.feishu.configured`、`notify.wecom.configured` 等布尔状态，不返回 Key、完整 Webhook 或 Authorization。
+- 外部请求只允许发往用户配置的模型地址和官方机器人地址；错误响应不得泄漏密钥、Webhook query 或服务器绝对路径。
+- SQLite 数据文件、`.env`、上传图片临时文件、`server/out/`、`server/data/` 均不得提交。
+- 自动化测试使用临时数据库、临时端口和 mock `fetch`，禁止消耗真实模型额度或向真实群发送消息。
+
+### 建议验收
+
+- `node campusmate/scripts/verify-core.cjs`：原 111 项不回退，并新增 v5 迁移、学习规则优先级、取消不学习等断言。
+- `node campusmate/scripts/verify-server.cjs`：原 21 项不回退，并新增状态 API、配置脱敏、AI 降级、OCR 参数校验、通知 payload/失败处理等断言。
+- 浏览器 `CM.debug.selfCheck()`：原 23 项不减少，按新增 UI 追加；390px 与 1440px 无横向溢出、console error 为 0。
+- 用户手动验收：配置 `.env` 后完成一次真实模型问答、一次小票 OCR 确认入账、一次飞书或企微测试推送、一次分类修正后再次解析命中、重启服务数据仍在。
+
 ## S5 交接（下一轮入口）
 
 - 先读：`PROGRESS.md`、`HANDOFF.md`、`campusmate/js/seed.js`、`campusmate/js/storage.js`、`campusmate/js/model.js`、`campusmate/js/render.js`、`campusmate/js/app.js`、`campusmate/js/exporters.js`、`campusmate/server/index.js`、`campusmate/scripts/verify-core.cjs`、`campusmate/scripts/verify-server.cjs`。
@@ -373,14 +489,14 @@
 - 后端约定：`campusmate/server/` 只做本地导出与实验载荷落盘，不持久化存档、不写业务数据、不发起出站请求；默认可不启动。
 - 自检基线：`CM.debug.selfCheck()` 必须继续保持 23 项全 PASS；新增功能请追加检查项而不是替换。
 
-## 收尾与提交交接（S6 入口）
+## 收尾与提交交接（S6 完成后）
 
-- 先读：`PROGRESS.md`、`HANDOFF.md`、`campusmate/js/exporters.js`、`campusmate/server/index.js`、`campusmate/scripts/verify-server.cjs`。
-- 数据红线：金额整数分、日期 ISO、派生值不落库、XP 幂等、`preferences.confirmOptionalWrites` 只影响非账务写入；S5 未改 `schemaVersion`，仍为 v4。
-- S5 提交文件：`js/exporters.js`、`server/index.js`、`.env.example`、`index.html`、`render.js`、`app.js`、`styles.css`、`scripts/verify-core.cjs`、`scripts/verify-server.cjs`、`.gitignore`、5 张 S5 截图、`PROGRESS.md`、`HANDOFF.md`、`README.md`；不提交 `server/out/`、`*.sqlite3` 或 `.env`。
-- 提交前自检：`node campusmate/scripts/verify-core.cjs`（111 项）、`node campusmate/scripts/verify-server.cjs`（21 项）、浏览器 `CM.debug.selfCheck()`（23 项）。
-- 提交建议：单次提交 `feat(s5): 本地后端骨架、Markdown/SQLite 导出与实验 Webhook`；不要提交 `.env`、`server/out/`、`*.sqlite3`。
-- 材料收尾项：录屏/演示脚本补 S5 导出段落、确认 390px 截图、核对提交树中无密钥与运行产物。
+- 先读：`PROGRESS.md`、`HANDOFF.md`、`campusmate/README.md`、`campusmate/server/index.js`、`campusmate/js/sync.js`、`campusmate/scripts/verify-server.cjs`。
+- 数据红线：金额整数分、日期 ISO、派生值不落库、XP 幂等、`preferences.confirmOptionalWrites` 只影响非账务写入；S6 已升 `schemaVersion=5`（`finance.learnedRules`）。
+- S6 提交文件：`campusmate/js/sync.js`、`campusmate/server/{index,config,shared,store,ai,notify}.js`、`js/{seed,storage,parser,model,render,app}.js`、`index.html`、`css/styles.css`、`.env.example`、`scripts/verify-core.cjs`、`scripts/verify-server.cjs`、`campusmate/README.md`、8 张 S6 截图、`PROGRESS.md`、`HANDOFF.md`、`README.md`；不提交 `.env`、`server/data/`、`server/out/`、`*.sqlite3`、临时图片和真实 Webhook。
+- 提交前自检：`node campusmate/scripts/verify-core.cjs`（148 项）、`node campusmate/scripts/verify-server.cjs`（57 项）、浏览器 `CM.debug.selfCheck()`（27 项）。
+- 提交建议：单次提交 `feat(s6): SQLite 同步、AI/OCR 代理、群机器人推送与记账规则学习`。
+- 材料收尾项：录屏补「SQLite 同步 → OCR 确认 → 推送成功 → 学习规则命中」段落；确认 390px 截图；核对提交树中无密钥、`server/data/` 与运行产物。
 
 ## 变更日志
 
@@ -401,3 +517,6 @@
 - 2026-12-23：S5 实测：1440 / 390 / `file://` 三种运行方式均 23/23 PASS 且 console error 为 0；`node:sqlite` 导出 `.sqlite3` 后查询 ledger=6、meta=13，验证整数分方案可用；目录穿越与 `server/` 源码目录访问均被拒绝。
 - 2026-12-23：S5 依赖边界确认：零 npm 依赖、无 fetch、无 CDN，`file://` 双击运行方式未受影响；未提交任何真实密钥，`.env` 与 `server/out/` 已被忽略。
 - 2026-12-23：人工复验 S5，核心 111 项、后端 21 项与真实 390px 浏览器 23 项自检均通过；确认目录穿越防护、本地 Webhook outbox、SQLite 产物忽略和 `.env.example` 占位符安全。
+- 2026-12-23：完成 S6，`schemaVersion` v4→v5（`finance.learnedRules`）；新增 `js/sync.js` 与 `server/{config,shared,store,ai,notify}.js`，后端扩到 `GET/PUT /api/state`、AI 对话、视觉 OCR、飞书/企微推送；前端新增 SQLite 同步状态、立即保存、OCR 上传 + 可编辑确认卡、推送按钮与学习规则管理；自检 23 → 27 项，核心断言 111 → 148 项，后端断言 21 → 57 项，新增 8 张 S6 截图与 `campusmate/README.md`。
+- 2026-12-23：S6 实测使用本地 mock fetch 服务生成 OCR/AI/推送成功态截图，未消耗任何真实模型额度；真实凭证联调步骤写入 `campusmate/README.md` 与 PROGRESS 的 S6 验收段。
+- 2026-12-23：S6 浏览器实测 1440×900 与 390×844 均 27/27 PASS，`scrollWidth === clientWidth`，console error 0；`file://` 纯静态回归仍可用且自动显示本地模式。

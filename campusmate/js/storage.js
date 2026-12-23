@@ -177,6 +177,44 @@
       issues.push("待确认订阅账单结构缺失，已按 v" + SCHEMA_VERSION + " 补空数组");
     }
 
+    // S6：用户修正分类/商户后沉淀的学习规则（只学关键词，不学金额与日期）。
+    var learnedRules = [];
+    if (Array.isArray(rawFinance.learnedRules)) {
+      learnedRules = rawFinance.learnedRules.reduce(function (list, rule, index) {
+        if (!isObj(rule)) {
+          issues.push("学习规则 #" + index + " 结构非法，已丢弃");
+          return list;
+        }
+        var matchText = typeof rule.matchText === "string" ? rule.matchText.trim() : "";
+        if (
+          !matchText ||
+          matchText.length < seed.LEARNED_MATCH_MIN ||
+          matchText.length > seed.LEARNED_MATCH_MAX
+        ) {
+          issues.push("学习规则 #" + index + " 关键词长度非法，已丢弃");
+          return list;
+        }
+        if (seed.CATEGORIES.indexOf(rule.category) < 0) {
+          issues.push("学习规则 #" + index + " 分类非法，已丢弃");
+          return list;
+        }
+        list.push({
+          id: claimId(rule.id, "lr", index),
+          matchText: matchText,
+          matchType: seed.LEARNED_MATCH_TYPES.indexOf(rule.matchType) >= 0 ? rule.matchType : "keyword",
+          category: rule.category,
+          merchant: asString(rule.merchant, ""),
+          source: "learned",
+          enabled: rule.enabled !== false,
+          createdAt: asString(rule.createdAt, new Date().toISOString()),
+          usageCount: Math.max(0, asInt(rule.usageCount, 0))
+        });
+        return list;
+      }, []);
+    } else {
+      issues.push("学习规则结构缺失，已按 v" + SCHEMA_VERSION + " 补空数组");
+    }
+
     var rawStudy = isObj(raw.study) ? raw.study : {};
     var xpToday = Math.max(0, asInt(rawStudy.xpToday, 0));
     var study = {
@@ -347,7 +385,8 @@
         monthKey: asString(rawFinance.monthKey, fallback.finance.monthKey),
         monthlyBudgetCents: budget,
         ledger: ledger,
-        pending: pending
+        pending: pending,
+        learnedRules: learnedRules
       },
       study: study,
       tasks: tasks,

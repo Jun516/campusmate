@@ -34,4 +34,5 @@ Thumbs.db
 
 # CampusMate local backend runtime output (S5 experimental)
 campusmate/server/out/
+campusmate/server/data/
 *.sqlite3

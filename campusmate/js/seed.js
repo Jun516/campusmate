@@ -3,7 +3,7 @@
 
   var CM = (window.CM = window.CM || {});
 
-  var SCHEMA_VERSION = 4;
+  var SCHEMA_VERSION = 5;
   var CATEGORIES = ["餐饮", "饮品零食", "学习书本", "交通社交", "订阅其他"];
   var MOODS = ["稳", "燃", "急", "爽", "记"];
   var NOW_NOTE_MAX = 200;
@@ -11,6 +11,10 @@
   var RULE_TEXT_MAX = 60;
   var CHAT_TEXT_MAX = 80;
   var CHAT_MESSAGE_CAP = 60;
+  var LEARNED_MATCH_MIN = 2;
+  var LEARNED_MATCH_MAX = 12;
+  var LEARNED_RULE_CAP = 40;
+  var LEARNED_MATCH_TYPES = ["merchant", "keyword"];
   var SOURCES = {
     seed: "示例",
     manual: "手动",
@@ -244,7 +248,8 @@
             source: "seed"
           };
         }),
-        pending: []
+        pending: [],
+        learnedRules: []
       },
       study: {
         weekKey: weekKey(),
@@ -317,6 +322,10 @@
     RULE_TEXT_MAX: RULE_TEXT_MAX,
     CHAT_TEXT_MAX: CHAT_TEXT_MAX,
     CHAT_MESSAGE_CAP: CHAT_MESSAGE_CAP,
+    LEARNED_MATCH_MIN: LEARNED_MATCH_MIN,
+    LEARNED_MATCH_MAX: LEARNED_MATCH_MAX,
+    LEARNED_RULE_CAP: LEARNED_RULE_CAP,
+    LEARNED_MATCH_TYPES: LEARNED_MATCH_TYPES,
     SOURCES: SOURCES,
     SCENARIOS: SCENARIOS,
     SKINS: SKINS,

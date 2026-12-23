@@ -11,6 +11,7 @@ const path = require('path');
 const vm = require('vm');
 
 const { start } = require('../server/index.js');
+const notify = require('../server/notify.js');
 
 const APP_ROOT = path.join(__dirname, '..');
 let passed = 0;
@@ -75,8 +76,100 @@ async function main() {
   const state = buildState();
   const dataDirA = fs.mkdtempSync(path.join(os.tmpdir(), 'campusmate-server-a-'));
   const dataDirB = fs.mkdtempSync(path.join(os.tmpdir(), 'campusmate-server-b-'));
+  const dataDirC = fs.mkdtempSync(path.join(os.tmpdir(), 'campusmate-server-c-'));
   const serverA = await start({ port: 0, host: '127.0.0.1', dataDir: dataDirA, webhookEnabled: false, token: '', silent: true });
   const serverB = await start({ port: 0, host: '127.0.0.1', dataDir: dataDirB, webhookEnabled: true, token: 'demo-token', silent: true });
+
+  // S6：用 mock fetch 模拟模型 / OCR / 群机器人，全部走本机回环，不消耗真实额度。
+  const mock = {
+    mode: 'chat-ok',
+    calls: [],
+    fetch: (url, options) => {
+      const body = options && options.body ? JSON.parse(options.body) : null;
+      mock.calls.push({ url: url, options: options || {}, body: body });
+      const reply = (content) => Promise.resolve({
+        ok: true,
+        status: 200,
+        text: () => Promise.resolve(JSON.stringify({ choices: [{ message: { content: content } }] }))
+      });
+
+      if (mock.mode === 'timeout') return new Promise(() => {});
+      if (mock.mode === 'throw') return Promise.reject(new Error('network down'));
+      if (mock.mode === 'http500') {
+        return Promise.resolve({ ok: false, status: 500, text: () => Promise.resolve('') });
+      }
+      if (mock.mode === 'not-json') {
+        return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve('not-json') });
+      }
+      if (mock.mode === 'chat-ok') {
+        return reply(JSON.stringify({
+          reply: '本月还剩 ¥1,686.10，可以再记一笔食堂晚饭。',
+          suggestion: { note: '食堂晚饭', amountYuan: '18.5', category: '餐饮', date: state.finance.ledger[0].date }
+        }));
+      }
+      if (mock.mode === 'ocr-ok') {
+        return reply(JSON.stringify({
+          merchant: '瑞幸咖啡',
+          date: state.finance.ledger[0].date,
+          totalYuan: '34.40',
+          items: [
+            { name: '生椰拿铁', amountYuan: '9.9', category: '饮品零食' },
+            { name: '打印真题', amountYuan: '24.50', category: '学习书本' }
+          ],
+          confidence: 0.82,
+          warnings: []
+        }));
+      }
+      if (mock.mode === 'ocr-garbage') return reply('我无法识别这张图片');
+      if (mock.mode === 'feishu-ok') {
+        return Promise.resolve({
+          ok: true,
+          status: 200,
+          text: () => Promise.resolve(JSON.stringify({ code: 0, msg: 'success' }))
+        });
+      }
+      if (mock.mode === 'wecom-ok') {
+        return Promise.resolve({
+          ok: true,
+          status: 200,
+          text: () => Promise.resolve(JSON.stringify({ errcode: 0, errmsg: 'ok' }))
+        });
+      }
+      if (mock.mode === 'feishu-fail') {
+        return Promise.resolve({
+          ok: true,
+          status: 200,
+          text: () => Promise.resolve(JSON.stringify({ code: 19001, msg: 'param invalid' }))
+        });
+      }
+      return reply('{}');
+    }
+  };
+
+  const serverC = await start({
+    port: 0,
+    host: '127.0.0.1',
+    dataDir: dataDirC,
+    webhookEnabled: false,
+    token: '',
+    silent: true,
+    fetchImpl: mock.fetch,
+    aiTimeoutMs: 80,
+    ocrTimeoutMs: 200,
+    notifyTimeoutMs: 200,
+    llm: {
+      baseUrl: 'https://llm.example.invalid/v1',
+      apiKey: 'test-key',
+      model: 'test-model',
+      visionModel: 'test-vision',
+      configured: true
+    },
+    ocr: { configured: true },
+    notify: {
+      feishu: { webhook: 'https://example.invalid/feishu-hook', secret: 'test-secret', configured: true },
+      wecom: { webhook: 'https://example.invalid/wecom-hook', configured: true }
+    }
+  });
 
   try {
     let res = await request(serverA.port, 'GET', '/api/health');
@@ -156,11 +249,253 @@ async function main() {
         lines[0].indexOf('local-preview-only') >= 0,
       'Webhook 载荷追加到本地 outbox 并标记实验性'
     );
+    // ---------- S6：状态持久化与备份 ----------
+    res = await request(serverA.port, 'GET', '/api/state');
+    const emptyRemote = JSON.parse(res.text);
+    ok(
+      res.status === 200 && emptyRemote.hasState === false && emptyRemote.state === null,
+      'S6 初始远端状态为空'
+    );
+
+    res = await request(serverA.port, 'PUT', '/api/state', { state });
+    const putFirst = JSON.parse(res.text);
+    ok(res.status === 200 && putFirst.ok === true && putFirst.bytes > 0, 'S6 合法状态保存成功');
+
+    res = await request(serverA.port, 'GET', '/api/state');
+    const gotRemote = JSON.parse(res.text);
+    ok(
+      gotRemote.hasState === true &&
+        gotRemote.state.finance.ledger.length === state.finance.ledger.length &&
+        gotRemote.state.schemaVersion === 5 &&
+        Array.isArray(gotRemote.state.finance.learnedRules),
+      'S6 读取远端状态并归一化为 schema v5'
+    );
+
+    const changedState = buildState();
+    changedState.finance.monthlyBudgetCents = 190000;
+    res = await request(serverA.port, 'PUT', '/api/state', { state: changedState });
+    const putSecond = JSON.parse(res.text);
+    ok(
+      putSecond.ok === true && putSecond.versions >= 1,
+      'S6 覆盖前保留上一版状态（版本表计数 ' + putSecond.versions + '）'
+    );
+
+    res = await request(serverA.port, 'GET', '/api/state');
+    const versionsPayload = JSON.parse(res.text);
+    ok(
+      Array.isArray(versionsPayload.versions) && versionsPayload.versions.length >= 1 &&
+        versionsPayload.versions[0].savedAt,
+      'S6 版本表可读且记录保存时间'
+    );
+    ok(
+      fs.readdirSync(dataDirA).some((name) => name === 'campusmate.sqlite3' || name === 'state.json'),
+      'S6 状态数据文件落在临时 data 目录'
+    );
+
+    res = await request(serverA.port, 'PUT', '/api/state', { state: { schemaVersion: 99 } });
+    ok(res.status === 400, 'S6 拒绝非法 schemaVersion');
+    res = await request(serverA.port, 'PUT', '/api/state', {
+      state: { schemaVersion: 5, settings: {}, finance: { ledger: 'no' }, tasks: [] }
+    });
+    ok(res.status === 400, 'S6 拒绝缺少必要字段的状态');
+    res = await request(serverA.port, 'PUT', '/api/state', '{bad json');
+    ok(res.status === 400, 'S6 拒绝无法解析的状态 JSON');
+
+    const legacyState = buildState();
+    delete legacyState.finance.learnedRules;
+    legacyState.schemaVersion = 4;
+    res = await request(serverA.port, 'PUT', '/api/state', { state: legacyState });
+    ok(res.status === 200 && JSON.parse(res.text).ok === true, 'S6 接受 v4 存档并归一化');
+    res = await request(serverA.port, 'GET', '/api/state');
+    const migratedRemote = JSON.parse(res.text);
+    ok(
+      migratedRemote.state.schemaVersion === 5 && Array.isArray(migratedRemote.state.finance.learnedRules),
+      'S6 v4 → v5 迁移在服务端复用了 normalize'
+    );
+
+    // ---------- S6：AI 降级（未配置） ----------
+    res = await request(serverA.port, 'POST', '/api/ai/chat', { message: '还剩多少钱' });
+    const aiUnconfigured = JSON.parse(res.text);
+    ok(
+      res.status === 200 && aiUnconfigured.fallback === true &&
+        aiUnconfigured.reason === 'not-configured' && aiUnconfigured.suggestion === null,
+      'S6 未配置大模型时返回 fallback 结构'
+    );
+
+    // ---------- S6：AI 超时 / 上游错误 / 非法响应 ----------
+    mock.mode = 'timeout';
+    res = await request(serverC.port, 'POST', '/api/ai/chat', { message: '还剩多少钱' });
+    const aiTimeout = JSON.parse(res.text);
+    ok(
+      res.status === 200 && aiTimeout.fallback === true && aiTimeout.reason === 'timeout',
+      'S6 模型超时降级为 fallback'
+    );
+
+    mock.mode = 'http500';
+    res = await request(serverC.port, 'POST', '/api/ai/chat', { message: '还剩多少钱' });
+    const aiStatus = JSON.parse(res.text);
+    ok(
+      aiStatus.fallback === true && aiStatus.reason === 'upstream-status' &&
+        String(aiStatus.error).indexOf('test-key') < 0,
+      'S6 上游非 2xx 时降级且不泄漏密钥'
+    );
+
+    mock.mode = 'not-json';
+    res = await request(serverC.port, 'POST', '/api/ai/chat', { message: '还剩多少钱' });
+    ok(JSON.parse(res.text).reason === 'invalid-response', 'S6 模型返回非法结构时降级');
+
+    mock.mode = 'throw';
+    res = await request(serverC.port, 'POST', '/api/ai/chat', { message: '还剩多少钱' });
+    ok(JSON.parse(res.text).reason === 'upstream-error', 'S6 模型网络失败时降级');
+
+    // ---------- S6：AI 正常回复与结构化建议 ----------
+    mock.mode = 'chat-ok';
+    mock.calls.length = 0;
+    res = await request(serverC.port, 'POST', '/api/ai/chat', {
+      message: '食堂晚饭 18',
+      summary: { budgetCents: 180000, spentCents: 11390, remainingCents: 168610, apiKey: 'should-be-dropped' }
+    });
+    const aiOk = JSON.parse(res.text);
+    ok(
+      res.status === 200 && aiOk.ok === true && aiOk.fallback === false &&
+        aiOk.reply.indexOf('1,686.10') >= 0 &&
+        aiOk.suggestion && aiOk.suggestion.amountCents === 1850 &&
+        Number.isInteger(aiOk.suggestion.amountCents),
+      'S6 大模型回复与建议金额转为整数分'
+    );
+    const chatCall = mock.calls[mock.calls.length - 1];
+    ok(
+      chatCall.options.headers.Authorization === 'Bearer test-key' &&
+        chatCall.body.model === 'test-model' && chatCall.body.max_tokens > 0,
+      'S6 代理请求带 Authorization、模型名与最大 token 限制'
+    );
+    ok(
+      JSON.stringify(chatCall.body).indexOf('test-key') < 0 &&
+        JSON.stringify(chatCall.body).indexOf('should-be-dropped') < 0,
+      'S6 请求体不含 API Key 与未列入白名单的隐私字段'
+    );
+
+    // ---------- S6：OCR 参数与结果校验 ----------
+    mock.mode = 'ocr-ok';
+    const tinyPng = 'data:image/png;base64,' + Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d]).toString('base64');
+    res = await request(serverC.port, 'POST', '/api/ai/receipt-ocr', { image: tinyPng });
+    const ocrOk = JSON.parse(res.text);
+    ok(
+      res.status === 200 && ocrOk.ok === true && ocrOk.receipt.totalCents === 3440 &&
+        ocrOk.receipt.items[0].amountCents === 990,
+      'S6 OCR 成功返回整数分待确认草稿'
+    );
+
+    mock.mode = 'ocr-garbage';
+    res = await request(serverC.port, 'POST', '/api/ai/receipt-ocr', { image: tinyPng });
+    ok(res.status === 422, 'S6 OCR 模型返回非法 JSON 时拒绝生成账目');
+
+    res = await request(serverC.port, 'POST', '/api/ai/receipt-ocr', { image: 'not-an-image' });
+    ok(res.status === 415, 'S6 OCR 拒绝非图片内容');
+    res = await request(serverC.port, 'POST', '/api/ai/receipt-ocr', { image: 'data:text/plain;base64,aGVsbG8=' });
+    ok(res.status === 415, 'S6 OCR 拒绝非图片 MIME');
+
+    const bigImage = 'data:image/jpeg;base64,' + Buffer.alloc(4 * 1024 * 1024 + 2048, 7).toString('base64');
+    res = await request(serverC.port, 'POST', '/api/ai/receipt-ocr', { image: bigImage });
+    ok(res.status === 413, 'S6 OCR 拒绝超大图片');
+
+    // ---------- S6：飞书 / 企业微信推送 ----------
+    mock.mode = 'feishu-ok';
+    mock.calls.length = 0;
+    res = await request(serverC.port, 'POST', '/api/notify/test', { channel: 'feishu' });
+    const feishuOk = JSON.parse(res.text);
+    const feishuCall = mock.calls[mock.calls.length - 1];
+    ok(
+      res.status === 200 && feishuOk.ok === true && feishuOk.delivered === true &&
+        feishuCall.url === 'https://example.invalid/feishu-hook',
+      'S6 飞书测试消息发往服务端配置的 Webhook'
+    );
+    ok(
+      feishuCall.body.msg_type === 'text' &&
+        feishuCall.body.content.text.indexOf('CampusMate') >= 0 &&
+        feishuCall.body.content.text.indexOf('联通测试') >= 0,
+      'S6 飞书测试消息使用文本格式且标题/正文包含 CampusMate'
+    );
+    ok(
+      Boolean(feishuCall.body.timestamp) &&
+        feishuCall.body.sign === notify.feishuSign('test-secret', feishuCall.body.timestamp),
+      'S6 飞书签名符合 timestamp + secret 的 HmacSHA256 规则'
+    );
+
+    mock.mode = 'wecom-ok';
+    mock.calls.length = 0;
+    res = await request(serverC.port, 'POST', '/api/notify/briefing', {
+      channel: 'wecom',
+      title: 'CampusMate · 今日摘要',
+      lines: ['本月还剩 ¥1,686.10', '本周学习 11.5h / 20h']
+    });
+    const wecomCall = mock.calls[mock.calls.length - 1];
+    ok(
+      res.status === 200 && JSON.parse(res.text).ok === true &&
+        wecomCall.body.msgtype === 'markdown' &&
+        wecomCall.body.markdown.content.indexOf('CampusMate') >= 0 &&
+        wecomCall.body.markdown.content.indexOf('1,686.10') >= 0,
+      'S6 企业微信使用 Markdown 群机器人载荷并包含 CampusMate'
+    );
+    const feishuCardNoSign = notify.buildFeishuPayload('今日摘要', ['a'], '');
+    const feishuTextNoSign = notify.buildFeishuTextPayload('今日摘要', ['a'], '');
+    ok(
+      notify.buildWecomPayload('今日摘要', ['a']).markdown.content.indexOf('CampusMate') >= 0 &&
+        feishuCardNoSign.card.header.title.content.indexOf('CampusMate') >= 0 &&
+        feishuCardNoSign.sign === undefined && feishuTextNoSign.sign === undefined &&
+        feishuTextNoSign.content.text.indexOf('CampusMate') >= 0,
+      'S6 飞书同时支持文本与 Markdown 卡片，未传 secret 时载荷不带签名'
+    );
+
+    mock.mode = 'feishu-fail';
+    res = await request(serverC.port, 'POST', '/api/notify/test', { channel: 'feishu' });
+    const feishuFail = JSON.parse(res.text);
+    ok(
+      res.status === 502 && feishuFail.ok === false &&
+        String(JSON.stringify(feishuFail)).indexOf('example.invalid') < 0,
+      'S6 群机器人上游错误时返回失败且不回显 Webhook'
+    );
+
+    res = await request(serverC.port, 'POST', '/api/notify/test', { channel: 'qq' });
+    ok(res.status === 400, 'S6 只支持 feishu / wecom 两个渠道');
+
+    res = await request(serverA.port, 'POST', '/api/notify/test', { channel: 'feishu' });
+    const notifyOff = JSON.parse(res.text);
+    ok(
+      res.status === 503 && notifyOff.configured === false && notifyOff.ok === false,
+      'S6 未配置群机器人时返回 503 且不发送'
+    );
+
+    res = await request(serverA.port, 'POST', '/api/ai/receipt-ocr', { image: tinyPng });
+    ok(res.status === 503, 'S6 未配置视觉模型时 OCR 返回 503');
+
+    // ---------- S6：健康检查脱敏 ----------
+    res = await request(serverC.port, 'GET', '/api/health');
+    const healthC = JSON.parse(res.text);
+    ok(
+      healthC.ai.configured === true && healthC.ocr.configured === true &&
+        healthC.notify.feishu.configured === true && healthC.notify.wecom.configured === true,
+      'S6 健康检查只返回各能力是否已配置'
+    );
+    ok(
+      (healthC.storage.mode === 'sqlite' || healthC.storage.mode === 'file') &&
+        typeof healthC.storage.dataDir === 'string',
+      'S6 健康检查返回存储模式与数据目录名'
+    );
+    const healthText = JSON.stringify(healthC);
+    ok(
+      healthText.indexOf('test-key') < 0 && healthText.indexOf('test-secret') < 0 &&
+        healthText.indexOf('example.invalid') < 0 && !/authorization/i.test(healthText) &&
+        healthText.indexOf(dataDirC) < 0,
+      'S6 健康检查不泄漏密钥、Webhook、Authorization 与绝对路径'
+    );
   } finally {
     await serverA.close();
     await serverB.close();
+    await serverC.close();
     fs.rmSync(dataDirA, { recursive: true, force: true });
     fs.rmSync(dataDirB, { recursive: true, force: true });
+    fs.rmSync(dataDirC, { recursive: true, force: true });
   }
 
   console.log(`\n${passed} server assertions passed`);

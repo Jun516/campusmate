@@ -353,6 +353,172 @@
     return { ok: true };
   }
 
+  /* ---------- S6: 用户修正后的记账规则学习 ---------- */
+
+  // 关键词清洗：剔除金额、数字、日期与标点，只保留可用于商户/关键词匹配的文本。
+  function cleanMatchText(value) {
+    var text = String(value == null ? "" : value).trim();
+    if (!text) return "";
+    return text
+      .replace(/[¥￥]/g, " ")
+      .replace(/\d{4}\s*[-/.年]\s*\d{1,2}\s*[-/.月]\s*\d{1,2}\s*日?/g, " ")
+      .replace(/\d+(?:\.\d{1,2})?\s*(?:元|块钱|块)?/g, " ")
+      .replace(/[，。,.;；:：!！?？、()（）\[\]【】{}"'`~@#$%^&*+=|\\/<>《》]/g, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+  }
+
+  function findLearnedRuleById(state, ruleId) {
+    var list = state && state.finance && Array.isArray(state.finance.learnedRules) ? state.finance.learnedRules : [];
+    for (var i = 0; i < list.length; i++) {
+      if (list[i].id === ruleId) return list[i];
+    }
+    return null;
+  }
+
+  // 只有「用户改了分类或改了商户/事由」且关键词合法时才给出学习草稿；取消确认不会走到这里。
+  function buildLearnedRule(input) {
+    var src = input || {};
+    var originalNote = typeof src.originalNote === "string" ? src.originalNote : "";
+    var finalNote = typeof src.finalNote === "string" ? src.finalNote : originalNote;
+    var originalCategory = src.originalCategory;
+    var finalCategory = src.finalCategory;
+
+    if (seed.CATEGORIES.indexOf(finalCategory) < 0) {
+      return { ok: false, error: "目标分类非法，不生成学习规则" };
+    }
+    var categoryChanged = seed.CATEGORIES.indexOf(originalCategory) >= 0 && originalCategory !== finalCategory;
+    var noteChanged = originalNote.trim() !== finalNote.trim();
+    if (!categoryChanged && !noteChanged) return { ok: true, rule: null, reason: "unchanged" };
+
+    var matchText = cleanMatchText(finalNote);
+    if (!matchText) {
+      return { ok: true, rule: null, reason: "no-keyword" };
+    }
+    if (matchText.length < seed.LEARNED_MATCH_MIN || matchText.length > seed.LEARNED_MATCH_MAX) {
+      return { ok: true, rule: null, reason: "keyword-length" };
+    }
+    if (seed.CATEGORIES.indexOf(matchText) >= 0) {
+      return { ok: true, rule: null, reason: "category-name" };
+    }
+
+    return {
+      ok: true,
+      rule: {
+        matchText: matchText,
+        matchType: noteChanged ? "merchant" : "keyword",
+        category: finalCategory,
+        merchant: finalNote.trim().slice(0, MAX_NOTE_LEN)
+      }
+    };
+  }
+
+  function addLearnedRule(state, draft) {
+    if (!state || !state.finance) return fail("学习规则不可用");
+    if (!Array.isArray(state.finance.learnedRules)) state.finance.learnedRules = [];
+
+    var input = draft || {};
+    var matchText = cleanMatchText(input.matchText);
+    if (!matchText) return fail("学习关键词不能为空，也不能只包含金额或数字");
+    if (matchText.length < seed.LEARNED_MATCH_MIN) {
+      return fail("学习关键词至少 " + seed.LEARNED_MATCH_MIN + " 个字");
+    }
+    if (matchText.length > seed.LEARNED_MATCH_MAX) {
+      return fail("学习关键词最多 " + seed.LEARNED_MATCH_MAX + " 个字，不学习整句");
+    }
+    if (seed.CATEGORIES.indexOf(matchText) >= 0) return fail("分类名本身不生成学习规则");
+    if (seed.CATEGORIES.indexOf(input.category) < 0) return fail("学习规则分类非法");
+
+    var list = state.finance.learnedRules;
+    var existing = null;
+    for (var i = 0; i < list.length; i++) {
+      if (list[i].matchText === matchText) existing = list[i];
+    }
+    if (existing) {
+      if (existing.category === input.category && existing.enabled) {
+        return { ok: true, unchanged: true, rule: existing };
+      }
+      var prev = JSON.parse(JSON.stringify(existing));
+      existing.category = input.category;
+      existing.enabled = true;
+      if (seed.LEARNED_MATCH_TYPES.indexOf(input.matchType) >= 0) existing.matchType = input.matchType;
+      return { ok: true, updated: true, rule: existing, prev: prev };
+    }
+
+    if (list.length >= seed.LEARNED_RULE_CAP) {
+      return fail("学习规则已达 " + seed.LEARNED_RULE_CAP + " 条上限，请先删除不用的规则");
+    }
+
+    var rule = {
+      id: input.id || makeId("lr"),
+      matchText: matchText,
+      matchType: seed.LEARNED_MATCH_TYPES.indexOf(input.matchType) >= 0 ? input.matchType : "keyword",
+      category: input.category,
+      merchant: typeof input.merchant === "string" ? input.merchant.trim().slice(0, MAX_NOTE_LEN) : "",
+      source: "learned",
+      enabled: input.enabled !== false,
+      createdAt: new Date().toISOString(),
+      usageCount: 0
+    };
+    list.push(rule);
+    return { ok: true, rule: rule, index: list.length - 1 };
+  }
+
+  function setLearnedRuleEnabled(state, ruleId, enabled) {
+    var rule = findLearnedRuleById(state, ruleId);
+    if (!rule) return fail("未找到该学习规则");
+    var next = Boolean(enabled);
+    if (rule.enabled === next) return { ok: true, unchanged: true, prev: rule.enabled };
+    var prev = rule.enabled;
+    rule.enabled = next;
+    return { ok: true, prev: prev };
+  }
+
+  function removeLearnedRule(state, id) {
+    var list = state && state.finance && Array.isArray(state.finance.learnedRules) ? state.finance.learnedRules : [];
+    for (var i = 0; i < list.length; i++) {
+      if (list[i].id === id) {
+        var rule = list[i];
+        list.splice(i, 1);
+        return { ok: true, rule: rule, index: i };
+      }
+    }
+    return fail("未找到该学习规则");
+  }
+
+  function restoreLearnedRule(state, rule, index) {
+    if (!state || !state.finance) return fail("学习规则不可用");
+    if (!rule || typeof rule !== "object") return fail("没有可恢复的学习规则");
+    if (!Array.isArray(state.finance.learnedRules)) state.finance.learnedRules = [];
+    var list = state.finance.learnedRules;
+    var at = Number.isInteger(index) ? Math.max(0, Math.min(index, list.length)) : list.length;
+    list.splice(at, 0, rule);
+    return { ok: true };
+  }
+
+  function replaceLearnedRule(state, rule) {
+    if (!state || !state.finance) return fail("学习规则不可用");
+    if (!rule || !rule.id) return fail("没有可恢复的学习规则");
+    var list = Array.isArray(state.finance.learnedRules) ? state.finance.learnedRules : [];
+    for (var i = 0; i < list.length; i++) {
+      if (list[i].id === rule.id) {
+        list[i] = rule;
+        return { ok: true };
+      }
+    }
+    list.push(rule);
+    return { ok: true };
+  }
+
+  function bumpLearnedRuleUsage(state, ruleId, delta) {
+    var rule = findLearnedRuleById(state, ruleId);
+    if (!rule) return { ok: false };
+    var step = Number(delta);
+    if (!Number.isFinite(step) || step === 0) step = 1;
+    rule.usageCount = Math.max(0, (Number(rule.usageCount) || 0) + step);
+    return { ok: true, usageCount: rule.usageCount };
+  }
+
   /* ---------- S4: 传令鸟消息 / 早报 / 渠道 ---------- */
 
   function clockMinutes(value) {
@@ -627,6 +793,16 @@
         result = removeRule(state, op.id);
       } else if (op.kind === "rule-restore") {
         result = restoreRule(state, op.rule, op.index);
+      } else if (op.kind === "learned-rule-toggle") {
+        result = setLearnedRuleEnabled(state, op.id, op.prev);
+      } else if (op.kind === "learned-rule-remove") {
+        result = removeLearnedRule(state, op.id);
+      } else if (op.kind === "learned-rule-restore") {
+        result = restoreLearnedRule(state, op.rule, op.index);
+      } else if (op.kind === "learned-rule-replace") {
+        result = replaceLearnedRule(state, op.rule);
+      } else if (op.kind === "learned-rule-usage") {
+        result = bumpLearnedRuleUsage(state, op.id, op.delta);
       } else if (op.kind === "channel-revert") {
         result = setChannel(state, op.channel);
       } else if (op.kind === "message-remove") {
@@ -669,6 +845,14 @@
     removeRule: removeRule,
     restoreRule: restoreRule,
     setPreference: setPreference,
+    cleanMatchText: cleanMatchText,
+    buildLearnedRule: buildLearnedRule,
+    addLearnedRule: addLearnedRule,
+    setLearnedRuleEnabled: setLearnedRuleEnabled,
+    removeLearnedRule: removeLearnedRule,
+    restoreLearnedRule: restoreLearnedRule,
+    replaceLearnedRule: replaceLearnedRule,
+    bumpLearnedRuleUsage: bumpLearnedRuleUsage,
     isSilentTime: isSilentTime,
     addBriefing: addBriefing,
     revertBriefing: revertBriefing,
