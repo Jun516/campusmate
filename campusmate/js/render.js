@@ -732,6 +732,49 @@
     "</div>";
   }
 
+  /*
+   * S6.2 同步错误文案：重启后端指引只用于 schema 错误 / 服务端版本过旧；
+   * 网络、超时、429、5xx 等可重试错误只提示自动重试，401/403 保留鉴权与回环说明。
+   */
+  function syncErrorView(syncInfo, syncStatus) {
+    if (!syncInfo) return null;
+    if (!(syncStatus === "error" || syncStatus === "schema-rejected" || syncInfo.schemaMismatch)) {
+      return null;
+    }
+    var needsRestart = syncStatus === "schema-rejected" || Boolean(syncInfo.schemaMismatch);
+    var failureKind = String(syncInfo.lastFailureKind || "");
+    var view = { title: "", reason: "", action: "", badge: "", needsRestart: needsRestart };
+
+    if (needsRestart) {
+      view.title = syncStatus === "schema-rejected" ? "后端版本或存档校验失败" : "后端 schema 版本低于前端";
+      if (syncInfo.schemaMismatch) {
+        view.reason = "后端服务端 schemaVersion=v" + (syncInfo.serverSchemaVersion || "?") +
+          "，低于前端 v" + CM.storage.SCHEMA_VERSION + "。当前浏览器存档未被覆盖。";
+      } else {
+        view.reason = "后端返回 schema 校验错误（HTTP 400），本次存档未写入远端；本地存档已保留。";
+      }
+      view.action = "修复方式：在 campusmate 目录重启 node server/index.js；在此之前不会用旧远端覆盖本地。";
+      view.badge = syncStatus === "saved" ? "需重启后端" : "校验失败";
+      return view;
+    }
+
+    if (failureKind === "fatal") {
+      view.title = "同步被后端拒绝";
+      view.reason = syncInfo.lastError || "后端拒绝了本次请求。";
+      view.action = "本地存档未被修改；请按上面的原因处理后点「立即重试」。";
+      view.badge = "被拒绝";
+      return view;
+    }
+
+    view.title = "同步暂时失败（可重试）";
+    view.reason = syncInfo.lastError || "网络超时或后端暂时不可用。";
+    view.action = (syncInfo.nextRetryAt
+      ? "已保留最新待保存内容，正在自动重试；"
+      : "已保留最新待保存内容，可立即重试；") + "本地存档未被修改。";
+    view.badge = syncInfo.nextRetryAt ? "自动重试中" : "可立即重试";
+    return view;
+  }
+
   function renderSave(state, ctx) {
     var info = CM.storage.getInfo();
     var backupText = info.backup ? formatStamp(info.backup.savedAt) : "无";
@@ -749,6 +792,75 @@
       : syncActive
         ? "后端可用（" + (syncInfo.dataDir || "server/data") + "）：账务写入后自动防抖同步；失败时本地数据仍保留。"
         : "本地后端未连接：" + (syncInfo.lastError || "请运行 node server/index.js") + "。当前继续使用浏览器本地存档。";
+
+    var syncStatusLabels = {
+      idle: "未同步",
+      saving: "正在保存",
+      saved: "已同步",
+      error: "同步失败",
+      "schema-rejected": "后端版本/校验失败"
+    };
+    var syncStatus = syncInfo ? String(syncInfo.status || "idle") : "idle";
+    var syncStatusText = syncStatusLabels[syncStatus] || "未同步";
+    var syncStatusTone = syncStatus === "saved" ? "ok" : (syncStatus === "error" || syncStatus === "schema-rejected" ? "danger" : "muted");
+    var syncPending = Boolean(syncInfo && (syncInfo.pendingWrite || syncInfo.unflushed));
+
+    var conflict = ctx && ctx.syncConflict ? ctx.syncConflict : null;
+    var conflictReason = conflict && conflict.decision ? String(conflict.decision.reason || "") : "";
+    var conflictText = "";
+    if (conflictReason === "local-newer") {
+      conflictText = "本地存档比后端新（本地 " + formatStamp(conflict.decision.localUpdatedAt) + " / 后端 " +
+        formatStamp(conflict.decision.remoteUpdatedAt) + "），已阻止旧远端覆盖。";
+    } else if (conflictReason === "invalid-time") {
+      conflictText = "本地或后端时间戳无法解析，不能自动判断新旧，需要你手动选择。";
+    } else if (conflictReason === "same-time-different-content") {
+      conflictText = "本地与后端时间相同但业务内容不同，不能自动合并。";
+    } else if (conflictReason === "schema-mismatch-content") {
+      conflictText = "本地 schema v" + conflict.decision.localSchemaVersion + " 与后端 v" +
+        conflict.decision.remoteSchemaVersion + " 不同且内容不一致。";
+    } else if (conflictReason === "pending-local-writes") {
+      conflictText = "本地仍有未同步写入，后端存档也变化，不能判定为已同步。";
+    } else if (conflict) {
+      conflictText = "本地与后端存档不一致，需要你手动选择保留哪一份。";
+    }
+
+    var syncNotices = "";
+    if (conflict) {
+      syncNotices += '<div class="sync-conflict" role="alert">' +
+        '<div class="briefing-head"><span class="briefing-title">未解决的同步冲突</span>' + badge("本地优先", "danger") + "</div>" +
+        '<p class="io-hint">' + esc(conflictText) + " 推荐保留浏览器本地存档并立即上传；只有你确认后才载入后端存档。</p>" +
+        '<div class="io-actions">' +
+          '<button type="button" class="px-btn primary" id="syncConflictKeep">保留本地并上传</button>' +
+          '<button type="button" class="px-btn" id="syncConflictLoad">仍载入后端存档</button>' +
+          '<button type="button" class="px-btn" id="syncConflictLater">稍后处理</button>' +
+        "</div>" +
+        '<p class="io-hint">选择「仍载入后端存档」前会先备份当前本地存档到 ' + esc(CM.storage.OVERWRITE_KEY) + "。</p>" +
+      "</div>";
+    }
+
+    var errorView = syncErrorView(syncInfo, syncStatus);
+    if (errorView) {
+      syncNotices += '<div class="sync-error" role="alert">' +
+        '<div class="briefing-head"><span class="briefing-title">' + esc(errorView.title) + "</span>" +
+          badge(errorView.badge, "danger") + "</div>" +
+        '<p class="io-hint">' + esc(errorView.reason) + "</p>" +
+        '<p class="io-hint sync-action">' + esc(errorView.action) + "</p>" +
+        '<div class="io-actions">' +
+          '<button type="button" class="px-btn primary" id="syncRetryBtn">立即重试</button>' +
+          '<span class="io-hint">最近尝试：' + esc(syncInfo.nextRetryAt ? formatStamp(syncInfo.nextRetryAt) : formatStamp(syncInfo.checkedAt)) + "</span>" +
+        "</div>" +
+      "</div>";
+    } else if (syncPending) {
+      syncNotices += '<p class="sync-pending">仍有未同步内容：浏览器本地存档已保留，刷新后请确认远端没有覆盖本地。</p>';
+    }
+
+    if (info.overwrite) {
+      syncNotices += '<div class="io-actions">' +
+        '<span class="io-hint">覆盖前备份：' + esc(formatStamp(info.overwrite.savedAt)) +
+          "（" + esc(info.overwrite.reason || "overwrite") + "）</span>" +
+        '<button type="button" class="px-btn" id="restoreOverwriteBtn">恢复该备份</button>' +
+      "</div>";
+    }
 
     var capItems = [
       ["AI 对话", "ai", "未配置时回退本地规则问答"],
@@ -800,6 +912,11 @@
         ? "随全局偏好跳过"
         : (state.preferences.confirmChatWrites === false ? "已关闭（直接写入）" : "开启")],
       ["后端同步", syncModeText],
+      ["同步状态", syncStatusText],
+      ["服务端 schema", syncInfo && syncInfo.serverSchemaVersion
+        ? "v" + syncInfo.serverSchemaVersion + (syncInfo.schemaMismatch ? "（低于前端 v" + CM.storage.SCHEMA_VERSION + "）" : "")
+        : "未知（未连接或旧版）"],
+      ["待同步内容", syncPending ? "有（刷新后需确认）" : "无"],
       ["存储模式", storageMode]
     ].map(function (pair) {
       return '<div class="kv-box' + (pair[0] === "存储 Key" ? " is-wide" : "") + '"><div class="kv-k">' + esc(pair[0]) + "</div>" +
@@ -872,8 +989,10 @@
         '<div class="briefing-head"><span class="briefing-title">S6 · 状态同步与真实能力</span>' +
           badge(syncModeText, syncActive ? "ok" : "muted") + "</div>" +
         '<p class="io-hint">' + esc(syncHint) + "</p>" +
+        syncNotices +
         '<div class="io-actions">' +
           '<button type="button" class="px-btn primary" id="syncSaveBtn"' + (syncActive ? "" : " disabled") + ">立即保存到后端</button>" +
+          badge(syncStatusText, syncStatusTone) +
           '<span class="io-hint">' + (syncInfo && syncInfo.lastSavedAt
             ? "最近远端保存：" + esc(formatStamp(syncInfo.lastSavedAt))
             : "尚未向本地后端保存") + "</span>" +
@@ -934,6 +1053,7 @@
 
   CM.render = {
     renderAll: renderAll,
+    syncErrorView: syncErrorView,
     derive: derive,
     mascot: mascotSvg,
     money: money,

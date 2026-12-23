@@ -22,6 +22,7 @@ const path = require("path");
 const exporters = require("../js/exporters.js");
 const { config, APP_ROOT } = require("./config.js");
 const shared = require("./shared.js");
+const SCHEMA_VERSION = shared.load().schemaVersion;
 const { createStore } = require("./store.js");
 const ai = require("./ai.js");
 const notify = require("./notify.js");
@@ -233,7 +234,8 @@ function healthPayload(cfg, store) {
   return {
     ok: true,
     service: "campusmate-local-backend",
-    version: "s6",
+    version: "s6.2",
+    schemaVersion: SCHEMA_VERSION,
     mode: "local-only",
     experimental: true,
     host: cfg.host,
@@ -321,6 +323,7 @@ function createHandler(cfg, store) {
           sendJson(res, 200, {
             ok: true,
             mode: store.mode,
+            schemaVersion: SCHEMA_VERSION,
             dataDir: dataDirName(cfg),
             hasState: Boolean(current),
             state: current ? current.state : null,
@@ -349,6 +352,7 @@ function createHandler(cfg, store) {
           sendJson(res, 200, {
             ok: true,
             mode: store.mode,
+            schemaVersion: SCHEMA_VERSION,
             dataDir: dataDirName(cfg),
             savedAt: savedAt,
             bytes: saved.bytes,

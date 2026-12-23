@@ -17,6 +17,9 @@ window.localStorage = {
   setItem: (key, value) => store.set(key, String(value)),
   removeItem: (key) => store.delete(key)
 };
+window.setTimeout = setTimeout;
+window.clearTimeout = clearTimeout;
+window.location = { protocol: 'http:', host: '127.0.0.1:4180' };
 
 const context = {
   window,
@@ -39,7 +42,7 @@ const context = {
 context.globalThis = context;
 vm.createContext(context);
 
-for (const file of ['seed.js', 'parser.js', 'model.js', 'render.js', 'storage.js', 'exporters.js']) {
+for (const file of ['seed.js', 'parser.js', 'model.js', 'render.js', 'storage.js', 'exporters.js', 'sync.js']) {
   vm.runInContext(fs.readFileSync(path.join(jsDir, file), 'utf8'), context, { filename: file });
 }
 
@@ -798,4 +801,201 @@ assert(
   '聊天消息仍为合法结构'
 );
 
-console.log(`\n${passed} assertions passed`);
+// ---------- S6.2：冲突策略、失败分类、mock fetch 三场景 ----------
+function cloneJson(value) {
+  return JSON.parse(JSON.stringify(value));
+}
+
+function remoteOf(state, updatedAt, schemaVersion) {
+  const copy = cloneJson(state);
+  copy.updatedAt = updatedAt;
+  return { state: copy, updatedAt, schemaVersion };
+}
+
+function jsonResponse(status, payload) {
+  return {
+    ok: status >= 200 && status < 300,
+    status,
+    text: () => Promise.resolve(JSON.stringify(payload))
+  };
+}
+
+const s62Local = freshState();
+s62Local.updatedAt = '2026-12-23T10:00:00.000Z';
+s62Local.schemaVersion = CM.storage.SCHEMA_VERSION;
+
+// 1. 远端旧时间戳：本地较新，不能自动用远端覆盖
+const olderRemote = remoteOf(s62Local, '2026-12-23T09:00:00.000Z', CM.storage.SCHEMA_VERSION);
+const olderChangedState = cloneJson(s62Local);
+olderChangedState.finance.monthlyBudgetCents = s62Local.finance.monthlyBudgetCents + 9900;
+const olderChangedRemote = remoteOf(olderChangedState, '2026-12-23T09:00:00.000Z', CM.storage.SCHEMA_VERSION);
+const dLocalNewer = CM.sync.decideConflict(s62Local, olderChangedRemote);
+assert(dLocalNewer.action === 'upload-local' && dLocalNewer.reason === 'local-newer', '本地较新：保留本地并上传（远端旧时间戳不回写）');
+assert(dLocalNewer.needsBackup === false && dLocalNewer.migrateRemote === false, '本地较新时不备份也不迁移远端');
+const dLocalNewerSame = CM.sync.decideConflict(s62Local, olderRemote);
+assert(dLocalNewerSame.action === 'in-sync', '本地较新但内容一致：判定为已同步，不做无意义上传');
+
+// 2. 远端较新且内容相同：直接载入，不需要备份
+const sameRemote = remoteOf(s62Local, '2026-12-23T11:00:00.000Z', CM.storage.SCHEMA_VERSION);
+const dRemoteSame = CM.sync.decideConflict(s62Local, sameRemote);
+assert(dRemoteSame.action === 'load-remote' && dRemoteSame.sameContent === true && dRemoteSame.needsBackup === false, '远端较新且内容相同：载入远端且无需备份');
+
+// 3. 远端较新且业务内容不同：载入前必须备份本地
+const changedRemoteState = cloneJson(s62Local);
+changedRemoteState.finance.monthlyBudgetCents = s62Local.finance.monthlyBudgetCents + 12300;
+const changedRemote = remoteOf(changedRemoteState, '2026-12-23T12:00:00.000Z', CM.storage.SCHEMA_VERSION);
+const dRemoteDiff = CM.sync.decideConflict(s62Local, changedRemote);
+assert(dRemoteDiff.action === 'load-remote' && dRemoteDiff.sameContent === false && dRemoteDiff.needsBackup === true, '远端较新且内容不同：载入前备份本地存档');
+
+// 4. 时间相同、schema 不同（远端 v5）：按同内容迁移
+const oldSchemaRemote = remoteOf(s62Local, s62Local.updatedAt, 5);
+const dMigrate = CM.sync.decideConflict(s62Local, oldSchemaRemote);
+assert(dMigrate.action === 'load-remote' && dMigrate.migrateRemote === true && dMigrate.remoteSchemaVersion === 5, '时间相同 schema 不同：规范化远端且不丢字段');
+
+// 5. 时间相同 schema 不同但内容不同：人工选择
+const oldSchemaChanged = remoteOf(changedRemoteState, s62Local.updatedAt, 5);
+const dSchemaConflict = CM.sync.decideConflict(s62Local, oldSchemaChanged);
+assert(dSchemaConflict.action === 'ask-user' && dSchemaConflict.reason === 'schema-mismatch-content', 'schema 不同且内容不同：进入人工选择');
+
+// 6. 时间非法：人工选择，不默认覆盖
+const invalidLocal = cloneJson(s62Local);
+invalidLocal.updatedAt = 'not-a-time';
+const dInvalid = CM.sync.decideConflict(invalidLocal, olderRemote);
+assert(dInvalid.action === 'ask-user' && dInvalid.reason === 'invalid-time', '时间非法：要求人工选择，不默认覆盖');
+
+// 7. 存在待重试保存：不能判定为已同步
+const dPending = CM.sync.decideConflict(s62Local, sameRemote, { hasPendingLocalWrites: true });
+assert(dPending.action !== 'in-sync' && dPending.reason === 'pending-local-writes', '存在待同步写入时不能判定为已同步');
+
+// 8. 时间相同、内容相同：已同步
+const dInSync = CM.sync.decideConflict(s62Local, remoteOf(s62Local, s62Local.updatedAt, CM.storage.SCHEMA_VERSION));
+assert(dInSync.action === 'in-sync' && dInSync.sameContent === true, '时间与内容一致：判定为已同步');
+
+// 9. 错误分类：400 schema 不重试，5xx / 超时可重试
+const cSchema = CM.sync.classifyError({ status: 400, message: 'schemaVersion 非法（支持 1–6）' });
+const cServer = CM.sync.classifyError({ status: 503, message: 'backend busy' });
+const cTimeout = CM.sync.classifyError({ name: 'AbortError', message: '请求超时' });
+assert(cSchema.kind === 'schema' && cSchema.retryable === false, '400 schema 错误标记为不可重试');
+assert(cServer.kind === 'retryable' && cServer.retryable === true, '5xx 错误标记为可重试');
+assert(cTimeout.kind === 'retryable' && cTimeout.retryable === true, '超时错误标记为可重试');
+
+// 10. 同步错误文案：重启指引只用于 schema / 旧后端，可重试错误不提示重启
+function countOf(text, needle) {
+  return String(text).split(needle).length - 1;
+}
+const retryView = CM.render.syncErrorView({
+  lastFailureKind: 'retryable',
+  lastError: '请求超时：本地后端无响应',
+  nextRetryAt: '2026-12-23T12:00:05.000Z'
+}, 'error');
+const retryViewText = retryView ? retryView.title + retryView.reason + retryView.action : '';
+assert(
+  Boolean(retryView) && /自动重试/.test(retryView.action) && countOf(retryViewText, '重启') === 0,
+  '可重试错误提示自动重试且不包含重启后端'
+);
+const exhaustedView = CM.render.syncErrorView({
+  lastFailureKind: 'retryable',
+  lastError: 'HTTP 503',
+  nextRetryAt: ''
+}, 'error');
+assert(
+  Boolean(exhaustedView) && /可立即重试/.test(exhaustedView.action) &&
+    countOf(exhaustedView.title + exhaustedView.reason + exhaustedView.action, '重启') === 0,
+  '重试耗尽的网络/5xx 错误不提示重启后端'
+);
+const schemaView = CM.render.syncErrorView({
+  lastFailureKind: 'schema',
+  lastError: '后端版本或存档校验失败：请在 campusmate 目录重启 node server/index.js；重启前不会用旧远端覆盖本地。',
+  serverSchemaVersion: 6
+}, 'schema-rejected');
+const schemaViewText = schemaView ? schemaView.title + schemaView.reason + schemaView.action : '';
+assert(
+  Boolean(schemaView) && schemaView.needsRestart === true &&
+    countOf(schemaViewText, '重启') === 1 &&
+    countOf(schemaViewText, 'node server/index.js') === 1 &&
+    schemaViewText.indexOf('重启前') < 0,
+  'schema-rejected 只出现一次明确重启指引且不重复近义文案'
+);
+const oldBackendView = CM.render.syncErrorView({
+  lastFailureKind: '',
+  lastError: '',
+  schemaMismatch: true,
+  serverSchemaVersion: 5
+}, 'saved');
+const oldBackendText = oldBackendView ? oldBackendView.title + oldBackendView.reason + oldBackendView.action : '';
+assert(
+  Boolean(oldBackendView) && countOf(oldBackendText, '重启') === 1 &&
+    countOf(oldBackendText, 'node server/index.js') === 1 && /schemaVersion=v5/.test(oldBackendText),
+  '服务端 schema 过旧时只出现一次重启指引'
+);
+const authView = CM.render.syncErrorView({
+  lastFailureKind: 'fatal',
+  lastError: '本地后端要求令牌：请在浏览器 localStorage 写入 campusmate_trae_v1_local_token 后刷新'
+}, 'error');
+const authViewText = authView ? authView.title + authView.reason + authView.action : '';
+assert(
+  Boolean(authView) && /令牌/.test(authView.reason) && countOf(authViewText, '重启') === 0,
+  '401/403 保留令牌/回环说明且不提示重启后端'
+);
+
+(async function runS62FetchScenarios() {
+  // 场景 A：旧后端返回 schema 400 —— 不重试、状态为 schema-rejected、提示重启后端
+  let schemaCalls = 0;
+  window.fetch = () => {
+    schemaCalls += 1;
+    return Promise.resolve(jsonResponse(400, { ok: false, error: 'schemaVersion 非法（支持 1–6）' }));
+  };
+  CM.sync._configure({ available: true, retryDelays: [0, 0, 0], resetStatus: true });
+  const schemaRes = await CM.sync.saveRemote(s62Local);
+  const schemaInfo = CM.sync.getInfo();
+  assert(schemaRes.ok === false && schemaRes.kind === 'schema', '旧后端 400：保存失败并归类为 schema 错误');
+  assert(schemaCalls === 1 && schemaInfo.status === 'schema-rejected', '旧后端 400：只请求一次，不无限重试');
+  assert(/重启 node server\/index\.js/.test(schemaInfo.lastError) && schemaInfo.pendingWrite === true, '旧后端 400：持续提示重启后端且保留待同步标记');
+
+  // 场景 B：网络失败后有限重试成功 —— 清除错误与待同步标记
+  let networkCalls = 0;
+  window.fetch = () => {
+    networkCalls += 1;
+    if (networkCalls === 1) return Promise.reject(new Error('network down'));
+    return Promise.resolve(jsonResponse(200, {
+      ok: true,
+      mode: 'sqlite',
+      savedAt: '2026-12-23T12:00:00.000Z',
+      versions: 2,
+      schemaVersion: CM.storage.SCHEMA_VERSION
+    }));
+  };
+  CM.sync._configure({ available: true, retryDelays: [0], resetStatus: true });
+  const retryRes = await CM.sync.saveRemote(s62Local);
+  const retryInfo = CM.sync.getInfo();
+  assert(retryRes.ok === true && networkCalls === 2, '网络失败一次后自动重试成功');
+  assert(retryInfo.status === 'saved' && retryInfo.pendingWrite === false && retryInfo.lastError === '', '重试成功后清除错误与待同步标记');
+  assert(retryInfo.lastSavedAt === '2026-12-23T12:00:00.000Z', '重试成功后记录最近保存时间');
+
+  // 场景 B2：5xx 重试耗尽 —— 保留待保存状态，标记为 error
+  window.fetch = () => Promise.resolve(jsonResponse(503, { ok: false, error: 'backend busy' }));
+  CM.sync._configure({ available: true, retryDelays: [0], resetStatus: true });
+  const exhausted = await CM.sync.saveRemote(s62Local);
+  const exhaustedInfo = CM.sync.getInfo();
+  assert(exhausted.ok === false && exhausted.kind === 'retryable' && exhausted.retries === 1, '5xx 有限重试后仍失败并报告次数');
+  assert(exhaustedInfo.status === 'error' && exhaustedInfo.pendingWrite === true, '重试耗尽后保留最新待保存状态');
+
+  // 场景 C：防抖请求未发出就隐藏页面 —— keepalive 补存
+  let keepaliveUsed = false;
+  window.fetch = (url, init) => {
+    keepaliveUsed = Boolean(init && init.keepalive);
+    return Promise.resolve(jsonResponse(200, { ok: true, savedAt: '2026-12-23T12:30:00.000Z' }));
+  };
+  CM.sync._configure({ available: true, retryDelays: [0], resetStatus: true });
+  CM.sync.queueSave(freshState(), null, null);
+  assert(CM.sync.getInfo().pendingWrite === true, '入队后立即标记存在待同步内容');
+  const flushed = CM.sync.flushBeforeUnload();
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert(flushed === true && keepaliveUsed === true, 'pagehide 时使用 keepalive fetch 补存');
+  assert(CM.sync.getInfo().pendingWrite === false, 'keepalive 成功后清除待同步标记');
+
+  console.log(`\n${passed} assertions passed`);
+})().catch((err) => {
+  console.error('FAILED', err && err.stack ? err.stack : err);
+  process.exit(1);
+});

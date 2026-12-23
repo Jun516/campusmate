@@ -12,6 +12,7 @@ const vm = require('vm');
 
 const { start } = require('../server/index.js');
 const notify = require('../server/notify.js');
+const SERVER_SCHEMA_VERSION = require('../server/shared.js').load().schemaVersion;
 
 const APP_ROOT = path.join(__dirname, '..');
 let passed = 0;
@@ -190,6 +191,10 @@ async function main() {
     const health = JSON.parse(res.text);
     ok(res.status === 200 && health.ok === true && health.experimental === true, '健康检查返回 200 并标记实验性');
     ok(health.webhook.enabled === false, 'Webhook 默认关闭');
+    ok(
+      health.schemaVersion === SERVER_SCHEMA_VERSION && health.schemaVersion === 6,
+      'S6.2 健康检查返回服务端 schemaVersion（与前端一致 v6）'
+    );
 
     res = await request(serverA.port, 'GET', '/');
     ok(res.status === 200 && /CAMPUSMATE RPG/.test(res.text), '根路径返回掌机静态页面');
@@ -270,10 +275,12 @@ async function main() {
       res.status === 200 && emptyRemote.hasState === false && emptyRemote.state === null,
       'S6 初始远端状态为空'
     );
+    ok(emptyRemote.schemaVersion === 6, 'S6.2 GET /api/state 返回外层 schemaVersion');
 
     res = await request(serverA.port, 'PUT', '/api/state', { state });
     const putFirst = JSON.parse(res.text);
     ok(res.status === 200 && putFirst.ok === true && putFirst.bytes > 0, 'S6 合法状态保存成功');
+    ok(putFirst.schemaVersion === 6, 'S6.2 PUT /api/state 返回服务端 schemaVersion');
 
     res = await request(serverA.port, 'GET', '/api/state');
     const gotRemote = JSON.parse(res.text);
@@ -284,6 +291,7 @@ async function main() {
         Array.isArray(gotRemote.state.finance.learnedRules),
       'S6 读取远端状态并归一化为 schema v6'
     );
+    ok(gotRemote.schemaVersion === 6, 'S6.2 已保存状态同样返回外层 schemaVersion');
     ok(
       gotRemote.state.preferences.confirmChatWrites === true,
       'S6.1 远端状态补齐普通对话确认偏好（默认开启）'

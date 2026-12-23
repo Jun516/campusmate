@@ -401,6 +401,51 @@ ul { margin: 0; padding: 0; list-style: none; }
 .px-badge.honest { color: var(--demo-ink); background: var(--demo-bg); border-color: var(--demo-border); }
 .px-badge.muted { color: var(--ink-3); background: var(--screen); border-color: var(--ink-3); border-style: dashed; }
 
+/* S6.2 同步冲突 / 失败横幅：与像素风格一致，窄屏自动换行不横向溢出 */
+.sync-conflict,
+.sync-error {
+  margin: 10px 0;
+  padding: 10px 12px;
+  border: 1px dashed var(--danger-border);
+  background: var(--danger-bg);
+  color: var(--danger-ink);
+  overflow-wrap: anywhere;
+}
+.sync-conflict .briefing-head,
+.sync-error .briefing-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+.sync-conflict .io-hint,
+.sync-error .io-hint {
+  color: var(--danger-ink);
+  margin: 6px 0 0;
+}
+.sync-conflict .io-actions,
+.sync-error .io-actions {
+  margin-top: 8px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.sync-pending {
+  margin: 8px 0;
+  padding: 8px 10px;
+  border: 1px dashed var(--warn-border);
+  background: var(--warn-bg);
+  color: var(--warn-ink);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 480px) {
+  .sync-conflict .io-actions .px-btn,
+  .sync-error .io-actions .px-btn {
+    flex: 1 1 100%;
+  }
+}
+
 /* ---------- tab keys ---------- */
 .tab-keys {
   display: grid;

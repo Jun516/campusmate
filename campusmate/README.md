@@ -33,6 +33,25 @@ python -m http.server 4173
 
 后端只监听 `127.0.0.1`（`CAMPUSMATE_HOST` 填非回环地址会被强制回退），不会暴露到局域网。
 
+### 更新后端代码后必须重启
+
+`server/` 下的代码只在进程启动时加载。改完后端（或拉取新版本）后，**必须停止旧进程并重新执行 `node server/index.js`**，否则 `/api/health`、`/api/state` 仍由旧代码响应。
+
+`/api/health` 与 `GET /api/state` 都返回服务端支持的 `schemaVersion`（当前 `6`）。前端发现服务端版本低于前端，或 `PUT /api/state` 返回 schema 校验错误时，会显示：
+
+> 后端进程可能仍是旧版本，请在 campusmate 目录重启 node server/index.js；重启前不会用旧远端覆盖本地。
+
+**4180 端口仍被旧进程占用时（Windows）**：
+
+```powershell
+Get-NetTCPConnection -LocalPort 4180 -State Listen | Select-Object OwningProcess
+Stop-Process -Id <上面的进程号>
+# 或：taskkill /PID <进程号> /F
+node server/index.js
+```
+
+排查时先 `curl http://127.0.0.1:4180/api/health` 确认 `schemaVersion` 是否为 `6`，再刷新页面。
+
 ## 3. 配置项（`campusmate/.env`）
 
 | 变量 | 说明 |
@@ -66,13 +85,29 @@ python -m http.server 4173
 
 | 场景 | 行为 |
 |---|---|
-| 后端可用且已有远端状态 | 探测 `/api/health` 后 `GET /api/state`，经 `normalize()` 加载远端状态并覆盖本地显示 |
-| 后端可用但远端为空 | 把当前浏览器存档 `PUT /api/state` 初始化上传 |
-| 后端不可用 / 双击 `file://` | 继续使用 localStorage，存档页显示「浏览器本地模式」 |
-| 保存远端失败 | 本地存档照常写入，顶部 toast + 存档页提示原因，不丢数据、不白屏 |
+| 后端可用且远端为空 | 把当前浏览器存档 `PUT /api/state` 初始化上传 |
+| 后端可用且本地与远端内容一致 | 判定为已同步，不做无意义覆盖或上传 |
+| 远端较新且业务内容不同 | 先把当前本地存档写入 `campusmate_trae_v1_state_overwrite_backup`，再载入远端 |
+| 远端较新且内容一致 | 直接载入远端（无数据丢失风险） |
+| 本地较新 | **不用远端覆盖本地**，存档页显示未解决冲突横幅，推荐「保留本地并上传」 |
+| 时间戳非法 / 相同时间不同内容 | 进入人工选择，不自动覆盖 |
+| 时间相同、schema 不同且内容一致 | 规范化远端后载入并回写升级，不丢字段 |
 | 设置 `CAMPUSMATE_LOCAL_TOKEN` | 前端未带令牌时降级本地模式并提示如何写入 localStorage |
+| 后端不可用 / 双击 `file://` | 继续使用 localStorage，存档页显示「浏览器本地模式」 |
+| 保存远端失败 | 本地存档照常写入，有限自动重试；400 校验错误持续显示横幅 +「立即重试」 |
 
 账务写入后会在 400ms 防抖后自动同步到后端；存档页的「立即保存到后端」可手动重试。
+
+## 5.1 同步失败状态与防丢（S6.2）
+
+- 同步状态：`idle / saving / saved / error / schema-rejected`，存档页显示当前状态、最近保存时间与「待同步内容」。
+- 网络错误、超时、5xx：保留最新待保存快照，自动有限重试（约 0.8s / 1.6s / 3.2s 各一次）；成功后清除错误与「只提示一次」限制。
+- `400` schema / 校验错误：不无限重试，标记「后端版本或存档校验失败」，持续显示错误横幅与「立即重试」，并提示重启 `node server/index.js`。
+- 网络错误、超时、429、5xx：显示「同步暂时失败（可重试）」与自动/立即重试提示，**不**提示重启后端；`401/403` 保留令牌或本机回环限制说明。
+- 重启后端指引只在 `schema-rejected` 或服务端 `schemaVersion` 低于前端时出现，且只出现一次。
+- 写入后若 400ms 防抖请求尚未发出就刷新：`pagehide` / `visibilitychange=hidden` 时用 `keepalive` fetch 补存一次；无法确认成功时页面明确提示「仍有未同步内容」。
+- 错误文案统一脱敏，不含 API Key、完整 Webhook、Bearer Token 或外部地址。
+- 单用户、最后写入优先；**不做**多端字段合并、CRDT、账号系统或云端定时任务。
 
 ## 6. 大模型与 OCR 降级行为
 
@@ -119,8 +154,8 @@ python -m http.server 4173
 
 ```powershell
 # 仓库根目录
-node campusmate/scripts/verify-core.cjs      # 前端纯逻辑断言（170 项：v5→v6 + 学习规则 + OCR 草稿 + 导出）
-node campusmate/scripts/verify-server.cjs    # 后端接口断言（58 项：临时端口 + 临时数据库 + mock fetch）
+node campusmate/scripts/verify-core.cjs      # 前端纯逻辑断言（199 项：v5→v6、学习规则、OCR 草稿、导出、S6.2 冲突策略、mock 重试与错误文案）
+node campusmate/scripts/verify-server.cjs    # 后端接口断言（62 项：临时端口 + 临时数据库 + mock fetch + schemaVersion）
 ```
 
 两组测试都不会访问真实模型、OCR 或群机器人，不消耗任何额度；`verify-server.cjs` 启动前会清空真实 LLM/Webhook 环境变量。结束后自动关闭临时端口并删除临时数据目录。
@@ -128,7 +163,7 @@ node campusmate/scripts/verify-server.cjs    # 后端接口断言（58 项：临
 浏览器侧：
 
 ```js
-CM.debug.selfCheck()   // 控制台执行，返回全部 31 项检查与通过状态
+CM.debug.selfCheck()   // 控制台执行，返回全部 34 项检查与通过状态
 ```
 
 ## 11. 演示路径（本地完整闭环）
@@ -139,10 +174,18 @@ CM.debug.selfCheck()   // 控制台执行，返回全部 31 项检查与通过�
 4. 「传令鸟」→ 选择渠道 → 发送测试消息 / 推送今日摘要，页面显示成功或失败原因。
 5. 重启 `node server/index.js`，刷新页面，数据从 SQLite 恢复。
 6. S6.1：在「冒险日记」发送一句普通问答 → 确认卡勾选「以后普通对话直接写入」→ 再次发送应直接写入并滚到底部；存档设置可重新开启确认。
+7. S6.2：先把后端存档改旧（或停掉后端后再启动旧版本），刷新页面应出现「未解决的同步冲突」，本地存档不被覆盖；点「保留本地并上传」后状态变为「已同步」。
+8. S6.2：把 `PUT /api/state` 模拟为 400，点「立即保存到后端」应显示「后端版本或存档校验失败」与「立即重试」，并提示重启后端。覆盖前备份可在存档页一键恢复。
 
 ## 12. 定时能力说明
 
-「长期规矩」只保存提醒规则文本，**不会自动定时执行**；S6/S6.1 的群推送均为手动单向触发。每分钟推送、定时任务与「本地/云端自动推送」不在当前范围，属于后续 Backlog，页面不会展示「已开启自动推送」之类没有后端调度支撑的状态。
+「长期规矩」只保存提醒规则文本，**不会自动定时执行**；S6 / S6.1 / S6.2 的群推送均为手动单向触发。每分钟推送、定时任务与「本地/云端自动推送」不在当前范围，属于后续 Backlog，页面不会展示「已开启自动推送」之类没有后端调度支撑的状态。
+
+## 13. S6.2 范围
+
+- 只做**单用户同步安全**：避免旧后端写入失败被静默忽略，避免刷新后旧远端覆盖较新的本地存档。
+- 包含：冲突决策表、覆盖前备份与恢复、有限自动重试、400 schema 错误横幅、`keepalive` 补存、服务端 `schemaVersion` 可观测。
+- **不包含**：云端定时任务、多端实时字段合并、CRDT、多用户账号 / 权限体系；仍为最后写入优先。
 
 ## 13. 已知限制
 

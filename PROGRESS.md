@@ -10,11 +10,11 @@
 
 | 项目 | 内容 |
 |---|---|
-| 当前阶段 | S6.1 已通过主助手独立复验，准备提交 |
-| 状态 | S1–S6.1 已完成；主助手复跑核心 170/170、后端 58/58、390px 浏览器整体 31/31 PASS |
-| 当前存储 Key | `campusmate_trae_v1_state`（schemaVersion v6，新增 `preferences.confirmChatWrites` 与 `finance.learnedRules`）；损坏备份 `campusmate_trae_v1_state_corrupt_backup`；档位切换备份 `campusmate_trae_v1_state_scenario_backup`；导入覆盖/恢复前备份 `campusmate_trae_v1_state_overwrite_backup` |
+| 当前阶段 | S6.2 同步防丢补丁已完成，待独立复验；未执行 Git commit |
+| 状态 | S1–S6.2 已完成；核心 199/199、后端 62/62、桌面与 390px 浏览器自检 34/34 PASS，浏览器专项 10/10 + 文案复验 6/6 |
+| 当前存储 Key | `campusmate_trae_v1_state`（schemaVersion v6，含 `preferences.confirmChatWrites` 与 `finance.learnedRules`）；损坏备份 `campusmate_trae_v1_state_corrupt_backup`；档位切换备份 `campusmate_trae_v1_state_scenario_backup`；导入/档位恢复/远端覆盖前备份 `campusmate_trae_v1_state_overwrite_backup` |
 | 预览方式 | 纯静态：`cd campusmate` 后执行 `python -m http.server 4173`，访问 `http://127.0.0.1:4173/`；或直接双击 `campusmate/index.html`。完整集成模式：`node campusmate/server/index.js` 后访问 `http://127.0.0.1:4180/`（SQLite 同步 + AI/OCR/推送代理） |
-| Git 基线提交 | `69bcaa3 feat(s6): SQLite 状态同步、AI/OCR 代理、群机器人推送与记账规则学习`；S6.1 提交信息：`fix(s6.1): 拆分聊天确认偏好、修复聊天滚动并澄清无定时推送` |
+| Git 基线提交 | `d524b2e`（用户指定 S6.2 基线）；S6.1 提交信息：`fix(s6.1): 拆分聊天确认偏好、修复聊天滚动并澄清无定时推送`；S6.2 仅保留工作区改动，未 commit |
 | 最近更新 | 2026-12-23 |
 
 ## 已锁定产品与技术决策
@@ -487,6 +487,65 @@
   3. 传令鸟仍无任何定时调度；「每周复盘」等只是文本规则，需要用户手动点推送或在页面上查看。
   4. 用户本机 `.env` 若已配置真实模型，`verify-server.cjs` 会主动清空相关环境变量后再启动测试；手工联调请用独立 `.env` 并确认没有真实额度消耗。
 
+### S6.2（2026-12-23）
+
+- 完成时间：2026-12-23
+- 基线提交：`d524b2e`（用户指定）；本次仅改工作区，**未执行 Git commit**。
+- 范围：只做**单用户同步安全**——旧后端写入失败可观测、刷新时旧远端不静默覆盖新本地、失败有限重试与补存；**不包含**云端定时任务、多端实时字段合并、CRDT、多用户账号体系。
+- 冲突策略（`js/sync.js` 纯函数 `decideConflict()`）：
+  1. 远端为空 → 上传本地初始化。
+  2. 时间戳非法 → `ask-user`，不默认覆盖。
+  3. 存在待同步写入 → 本地不旧于远端时 `upload-local`，否则 `ask-user`，绝不判为已同步。
+  4. 本地时间更新且内容不同 → `upload-local`，前端只显示冲突横幅，不自动覆盖、不自动上传。
+  5. 本地时间更新但内容一致 → 判为已同步，避免毫秒级时间差触发无意义上传。
+  6. 远端更新且内容不同 → `load-remote` + `needsBackup=true`，载入前写入 `campusmate_trae_v1_state_overwrite_backup`。
+  7. 远端更新且内容一致 → 直接载入，不备份。
+  8. 时间相同、schema 不同且内容一致 → 规范化远端为 v6、载入后回写升级；内容不同 → `ask-user`。
+  9. 远端业务时间优先取 `state.updatedAt`，缺失时才回退 `/api/state` 外层 `updatedAt`，避免「旧内容新写入」骗过时间比较。
+- 同步状态机：`idle / saving / saved / error / schema-rejected`；网络、超时、5xx、429 自动有限重试（0.8s / 1.6s / 3.2s），成功后清空错误与「只提示一次」锁；400 schema 错误不重试并持续显示错误横幅 +「立即重试」。
+- 防丢补存：`pagehide` / `visibilitychange=hidden` 时若仍有 pending 快照，使用 `keepalive` fetch 补 PUT 一次；成功清除标记，否则页面保留「仍有未同步内容」提示。
+- 覆盖前备份恢复：`storage.readOverwriteState()` + 存档页「恢复该备份」按钮，恢复前再次备份当前存档；远端自动覆盖与人工载入都复用该 Key。
+- 后端可观测：`GET /api/health`、`GET /api/state`、`PUT /api/state` 均返回服务端 `schemaVersion`（复用 `server/shared.js` 的 v6）；服务端版本低于前端或 PUT 返回 schema 400 时提示重启 `node server/index.js`。
+- 修改文件：
+  - `campusmate/js/sync.js`：新增 `parseTimestamp` / `businessEqual` / `classifyError` / `decideConflict` 纯函数；`probe` 记录 `serverSchemaVersion` / `schemaMismatch`；`saveRemote` / `queueSave` 状态机与有限重试；`retryNow`、`flushBeforeUnload`、`_configure`（测试用）；错误信息脱敏。
+  - `campusmate/js/storage.js`：新增并导出 `readOverwriteState()`。
+  - `campusmate/js/app.js`：`initSync` 按决策执行；冲突横幅三动作（保留本地并上传 / 仍载入后端存档 / 稍后处理）；远端覆盖前备份与「恢复该备份」；`pagehide` / `visibilitychange` 补存；自检 31 → 34 项。
+  - `campusmate/js/render.js`：存档页新增冲突横幅、同步状态徽章、错误/旧后端横幅 +「立即重试」、覆盖前备份恢复入口、KV「同步状态 / 服务端 schema / 待同步内容」；错误文案拆分为原因/建议（`syncErrorView`），重启指引仅用于 schema 错误或服务端版本过旧且只出现一次。
+  - `campusmate/css/styles.css`：`.sync-conflict` / `.sync-error` / `.sync-pending` 样式与 480px 按钮纵向排列。
+  - `campusmate/server/index.js`：health/state/PUT 返回 `schemaVersion`，版本号标记 `s6.2`。
+  - `campusmate/scripts/verify-core.cjs`：加载 `sync.js`；新增 29 项（170 → 199），含 mock fetch 三场景（400 schema、网络失败重试成功、旧远端时间戳）、5xx 重试耗尽、keepalive 补存与错误文案断言。
+  - `campusmate/scripts/verify-server.cjs`：新增 4 项 schemaVersion 断言（58 → 62）。
+  - `campusmate/README.md`、`PROGRESS.md`、`HANDOFF.md`：补充 S6.2 行为、重启后端与 4180 旧进程处理、测试数字与截图。
+- 自动化复验：
+  - `node campusmate/scripts/verify-core.cjs`：**199/199 PASS**
+  - `node campusmate/scripts/verify-server.cjs`：**62/62 PASS**（临时端口 + 临时数据库 + mock fetch，未访问真实模型或群机器人）
+- 浏览器实测（Chrome headless + CDP，4181 临时后端 + 临时数据目录）：
+  - 桌面 1440×960：`CM.debug.selfCheck()` **34/34 PASS**，console error 0。
+  - 移动 390×844：**34/34 PASS**，`scrollWidth === innerWidth === 390`，冲突/错误横幅均无横向溢出，console error 0。
+  - 冲突场景：写入 2020 年远端旧存档后刷新，出现「未解决的同步冲突」，本地不被覆盖；点「保留本地并上传」后冲突消失、状态「已同步」。
+  - 错误场景：mock `PUT /api/state` 返回 400，显示「后端版本或存档校验失败」+「立即重试」+ 重启提示。
+  - 旧后端场景：mock `/api/health` 返回 `schemaVersion=5`，刷新后显示「后端 schema 版本低于前端」与重启说明。
+- 截图路径：
+  - 正常同步状态（1440）：`campusmate/screenshots/s6.2-sync-ok-1440.png`
+  - 正常同步状态（390）：`campusmate/screenshots/s6.2-sync-ok-390.png`
+  - 未解决冲突横幅（1440）：`campusmate/screenshots/s6.2-sync-conflict-1440.png`
+  - 未解决冲突横幅（390）：`campusmate/screenshots/s6.2-sync-conflict-390.png`
+  - 保留本地并上传后已同步（390）：`campusmate/screenshots/s6.2-sync-resolved-390.png`
+  - 400 schema 错误与立即重试（390）：`campusmate/screenshots/s6.2-schema-error-390.png`
+  - 可重试错误（503，不含重启指引，390）：`campusmate/screenshots/s6.2-retryable-error-390.png`
+  - 后端 schemaVersion 旧版本提示（1440）：`campusmate/screenshots/s6.2-old-backend-1440.png`
+- 红线确认：未改金额整数分、XP 幂等、账务强制确认、单 Key 存储、撤销语义；未提交 `.env`、`server/data/`、`server/out/`、`*.sqlite3` 或真实 Webhook/Token。
+
+#### S6.2 复验文案小修（2026-12-23）
+
+- 问题：同步错误区对所有错误都提示「后端进程可能仍是旧版本，请重启 node server/index.js」，网络超时/5xx 也会误导用户重启后端；schema 错误还同时出现原因与近义重启文案。
+- 修复：`render.js` 新增纯函数 `syncErrorView()`，把错误区拆成「标题 / 原因 / 操作建议 / 徽章」：
+  - `schema-rejected` 或 `schemaMismatch`：显示重启指引，整段仅出现一次「重启」与一次 `node server/index.js`。
+  - 网络、超时、429、5xx：显示「同步暂时失败（可重试）」+「自动重试中/可立即重试，本地存档已保留」，不含重启文案。
+  - `401/403`（fatal）：保留令牌 / 本机回环限制说明，不含重启文案。
+- 未改冲突决策、覆盖备份、重试次数、keepalive 补存、schema 版本协商与任何数据结构。
+- 复验：`verify-core.cjs` **199/199**（新增 5 项错误文案断言）；`verify-server.cjs` **62/62**（未新增）；390px `CM.debug.selfCheck()` **34/34**（用例总数不变，仅强化「S6.2 同步失败状态」内部断言）；浏览器文案专项 6/6，`scrollWidth=390`、console error 0。
+
 ## S6 计划（2026-12-23 冻结，已按此执行）
 
 ### 目标
@@ -536,14 +595,15 @@
 - 后端约定：`campusmate/server/` 只做本地导出与实验载荷落盘，不持久化存档、不写业务数据、不发起出站请求；默认可不启动。
 - 自检基线：`CM.debug.selfCheck()` 必须继续保持 23 项全 PASS；新增功能请追加检查项而不是替换。
 
-## 收尾与提交交接（S6.1 完成后）
+## 收尾与提交交接（S6.2 完成后）
 
-- 先读：`PROGRESS.md`、`HANDOFF.md`、`campusmate/README.md`、`campusmate/server/index.js`、`campusmate/js/sync.js`、`campusmate/js/app.js`、`campusmate/scripts/verify-server.cjs`。
-- 数据红线：金额整数分、日期 ISO、派生值不落库、XP 幂等、`preferences.confirmOptionalWrites` 只影响非账务写入、`confirmChatWrites` 只影响普通对话；S6.1 已升 `schemaVersion=6`（`finance.learnedRules` + `preferences.confirmChatWrites`）。
-- S6.1 待提交文件：`campusmate/js/{seed,storage,model,render,app}.js`、`css/styles.css`、`scripts/verify-core.cjs`、`scripts/verify-server.cjs`、`campusmate/README.md`、5 张 S6.1 截图、`PROGRESS.md`、`HANDOFF.md`；不提交 `.env`、`server/data/`、`server/out/`、`*.sqlite3`、临时图片和真实 Webhook。
-- 提交前自检：`node campusmate/scripts/verify-core.cjs`（170 项）、`node campusmate/scripts/verify-server.cjs`（58 项）、浏览器 `CM.debug.selfCheck()`（31 项）。
-- 提交建议：`fix(s6.1): 拆分聊天确认偏好、修复聊天滚动并澄清无定时推送`（S6 已由 `69bcaa3` 提交）。
-- 材料收尾项：录屏补「对话确认卡勾选不再询问 → 存档页开关 → 发送后自动到底部 → 传令鸟无定时说明」段落；确认 390px 截图；核对提交树中无密钥、`server/data/` 与运行产物。
+- 先读：`PROGRESS.md`、`HANDOFF.md`、`campusmate/README.md`、`campusmate/js/sync.js`、`campusmate/js/app.js`、`campusmate/js/render.js`、`campusmate/server/index.js`、`campusmate/scripts/verify-core.cjs`。
+- 数据红线：金额整数分、日期 ISO、派生值不落库、XP 幂等、`preferences.confirmOptionalWrites` 只影响非账务写入、`confirmChatWrites` 只影响普通对话；S6.2 保持 `schemaVersion=6`，未新增字段。
+- 同步红线：单用户最后写入优先；本地较新时不得自动用远端覆盖；远端覆盖前必须写 `campusmate_trae_v1_state_overwrite_backup`；400 schema 错误不得无限重试；错误文案不得包含 API Key / Webhook / Token。
+- S6.2 待提交文件：`campusmate/js/{sync,storage,app,render}.js`、`campusmate/css/styles.css`、`campusmate/server/index.js`、`campusmate/scripts/{verify-core,verify-server}.cjs`、`campusmate/README.md`、7 张 `s6.2-*.png` 截图、`PROGRESS.md`、`HANDOFF.md`；不提交 `.env`、`server/data/`、`server/out/`、`*.sqlite3`、临时数据目录和真实 Webhook。
+- 提交前自检：`node campusmate/scripts/verify-core.cjs`（199 项）、`node campusmate/scripts/verify-server.cjs`（62 项）、浏览器 `CM.debug.selfCheck()`（34 项）。
+- 提交建议：`fix(s6.2): 阻止旧远端覆盖本地存档并补齐同步失败重试`（S6/S6.1 已提交，S6.2 尚未 commit）。
+- 材料收尾项：录屏补「远端旧存档刷新 → 冲突横幅 → 保留本地并上传 → 400 错误与立即重试」段落；确认 390px 截图；核对提交树中无密钥、`server/data/` 与运行产物。
 
 ## 变更日志
 
@@ -570,3 +630,6 @@
 - 2026-12-23：完成 S6.1 补丁：`schemaVersion` v5 → v6（`preferences.confirmChatWrites`），对话确认卡增加「以后普通对话直接写入」复选框、存档页新增独立开关，确认策略集中到 `model.confirmPolicy()`；聊天窗口支持滚动保持与发送/写入吸底；传令鸟长期规矩区明确「不会自动定时执行」。核心断言 148 → 170、后端 57 → 58、浏览器自检 27 → 31，新增 5 张 S6.1 截图；未实现分钟级推送或前端假定时器。
 - 2026-12-23：S6.1 复验修复自检夹具缺陷：原「聊天吸底」用例在 390px 下真实对话仅可滚动约 24px，`scrollTop=0` 仍满足「距底部 ≤24px」的产品吸底规则，导致断言与设计冲突。现改为自检内存注入 16 条临时长对话（可滚动 >200px）验证「保持顶部 + 强制吸底」，并在 `finally` 还原原 messages、重新渲染，不写 localStorage、不影响导出；产品滚动策略未改。复跑核心 170/170、后端 58/58、桌面与 390px 自检均 31/31 `ok=true`、console error 0。主助手随后独立复跑相同三组命令通过，并确认自检前后消息数与存档大小不变。
 - 2026-12-23：`verify-server.cjs` 启动前清空真实 LLM/Webhook 环境变量，避免用户本机 `.env` 导致测试真实外呼；测试仍全部使用临时数据库与 mock fetch。
+- 2026-12-23：完成 S6.2 同步防丢补丁（不升 schemaVersion，仍为 v6）：`js/sync.js` 抽出 `decideConflict` / `classifyError` / `parseTimestamp` 纯策略并接入 `init/saveRemote/queueSave` 状态机；本地较新时不再被远端覆盖，远端覆盖前复用 `overwrite_backup` 备份；网络/超时/5xx 自动有限重试，400 schema 错误持续提示重启后端；`pagehide`/`visibilitychange` 使用 keepalive 补存；`/api/health` 与 `/api/state` 返回服务端 `schemaVersion`。核心 170 → 194、后端 58 → 62、浏览器自检 31 → 34，S6.2 累计 8 张截图；未实现云端定时任务、多端实时合并或账号系统。
+- 2026-12-23：S6.2 浏览器实测：1440 与 390px 自检均 34/34 `ok=true`、`scrollWidth === innerWidth`、console error 0；mock 400、旧远端 2020 时间戳、`schemaVersion=5` 三种场景均出现预期横幅，未访问真实模型或群机器人。
+- 2026-12-23：S6.2 复验文案小修：`render.js` 抽出 `syncErrorView()`，重启后端指引仅用于 `schema-rejected` / `schemaMismatch` 且整段只出现一次；网络超时、429、5xx 改为「同步暂时失败（可重试）」+ 自动/立即重试提示，401/403 保留令牌/回环说明。核心 194 → 199（新增 5 项文案断言），后端 62 不变，自检用例总数仍 34（仅强化失败状态内部断言）；新增 `s6.2-retryable-error-390.png`，390px 文案专项 6/6、console error 0。

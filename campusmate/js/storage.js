@@ -479,6 +479,25 @@
     }
   }
 
+  // 读取「覆盖前备份」的完整状态，供导入覆盖 / 档位恢复 / 远端覆盖后回滚。
+  function readOverwriteState() {
+    var raw = readRaw(OVERWRITE_KEY);
+    if (!raw) return null;
+    try {
+      var parsed = JSON.parse(raw);
+      if (!isObj(parsed) || !isObj(parsed.state)) return null;
+      var normalized = normalize(parsed.state);
+      return {
+        savedAt: parsed.savedAt || "",
+        reason: parsed.reason || "",
+        state: normalized.state,
+        issues: normalized.issues
+      };
+    } catch (err) {
+      return null;
+    }
+  }
+
   function readScenarioBackup() {
     var raw = readRaw(SCENARIO_BACKUP_KEY);
     if (!raw) return null;
@@ -694,6 +713,7 @@
     normalize: normalize,
     backupCurrent: backupCurrent,
     backupOverwrite: backupOverwrite,
+    readOverwriteState: readOverwriteState,
     readScenarioBackup: readScenarioBackup,
     exportText: exportText,
     validateImport: validateImport,

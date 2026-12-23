@@ -8,7 +8,8 @@
     state: null,
     meta: null,
     selfCheckResult: null,
-    undo: null
+    undo: null,
+    syncConflict: null
   };
 
   var toastTimer = null;
@@ -76,6 +77,9 @@
       toast("后端同步失败：" + error + "（本地存档已保留）");
       showNlNote("后端同步失败：" + error + "。浏览器本地存档完好，可稍后点「立即保存到后端」重试。");
       render();
+    }, function () {
+      // 成功后清除「只提示一次」锁，后续再次失败仍会提示。
+      syncWarned = false;
     });
   }
 
@@ -198,7 +202,7 @@
     var follow = Boolean(opts.forceChatBottom || chatFollow);
     chatFollow = false;
     captureChatScroll();
-    CM.render.renderAll(app.state, { selfCheck: app.selfCheckResult });
+    CM.render.renderAll(app.state, { selfCheck: app.selfCheckResult, syncConflict: app.syncConflict });
     syncChrome();
     syncUndoBar();
     restoreChatScroll(follow);
@@ -1811,6 +1815,7 @@
         return;
       }
       syncWarned = false;
+      if (app.syncConflict) app.syncConflict = null;
       toast("已保存到后端（" + syncModeLabel() + "）");
       showNlNote("已保存到本地后端：" + syncModeLabel() + "，" + (res.versions || 0) +
         " 个历史版本可用（自动保留最近 10 个）。");
@@ -2689,6 +2694,148 @@
         : "Webhook 载荷异常"
     );
 
+    // S6.2：冲突策略（本地较新 / 远端较新 / 时间非法 / 同内容迁移 / 待同步写入）
+    var policyOk = false;
+    var policyDetail = "冲突策略不可用";
+    try {
+      var localNew = clone();
+      localNew.updatedAt = "2026-12-23T10:00:00.000Z";
+      var remoteOlder = clone();
+      remoteOlder.updatedAt = "2026-12-23T09:00:00.000Z";
+      remoteOlder.finance.monthlyBudgetCents = localNew.finance.monthlyBudgetCents + 12300;
+      var dLocalNewer = CM.sync.decideConflict(localNew, {
+        state: remoteOlder, updatedAt: remoteOlder.updatedAt, schemaVersion: CM.storage.SCHEMA_VERSION
+      });
+
+      var remoteSameNewer = clone();
+      remoteSameNewer.updatedAt = "2026-12-23T11:00:00.000Z";
+      var dRemoteSame = CM.sync.decideConflict(localNew, {
+        state: remoteSameNewer, updatedAt: remoteSameNewer.updatedAt, schemaVersion: CM.storage.SCHEMA_VERSION
+      });
+
+      var remoteDiffNewer = clone();
+      remoteDiffNewer.updatedAt = "2026-12-23T12:00:00.000Z";
+      remoteDiffNewer.finance.monthlyBudgetCents = localNew.finance.monthlyBudgetCents + 12300;
+      var dRemoteDiff = CM.sync.decideConflict(localNew, {
+        state: remoteDiffNewer, updatedAt: remoteDiffNewer.updatedAt, schemaVersion: CM.storage.SCHEMA_VERSION
+      });
+
+      var badLocal = clone();
+      badLocal.updatedAt = "not-a-time";
+      var dInvalid = CM.sync.decideConflict(badLocal, {
+        state: remoteOlder, updatedAt: remoteOlder.updatedAt, schemaVersion: CM.storage.SCHEMA_VERSION
+      });
+
+      var remoteOldSchema = clone();
+      remoteOldSchema.updatedAt = localNew.updatedAt;
+      remoteOldSchema.schemaVersion = 5;
+      var dMigrate = CM.sync.decideConflict(localNew, {
+        state: remoteOldSchema, updatedAt: remoteOldSchema.updatedAt, schemaVersion: 5
+      });
+
+      var dPending = CM.sync.decideConflict(localNew, {
+        state: remoteDiffNewer, updatedAt: remoteDiffNewer.updatedAt, schemaVersion: CM.storage.SCHEMA_VERSION
+      }, { hasPendingLocalWrites: true });
+
+      policyOk = dLocalNewer.action === "upload-local" && dLocalNewer.reason === "local-newer" &&
+        dRemoteSame.action === "load-remote" && dRemoteSame.needsBackup === false &&
+        dRemoteDiff.action === "load-remote" && dRemoteDiff.needsBackup === true &&
+        dInvalid.action === "ask-user" && dInvalid.reason === "invalid-time" &&
+        dMigrate.action === "load-remote" && dMigrate.migrateRemote === true &&
+        dPending.action !== "in-sync" && dPending.reason === "pending-local-writes";
+      policyDetail = "本地较新=" + dLocalNewer.action + " / 远端同内容=" + dRemoteSame.action +
+        "（备份 " + (dRemoteSame.needsBackup ? "是" : "否") + "） / 远端不同内容备份=" +
+        (dRemoteDiff.needsBackup ? "是" : "否") + " / 非法时间=" + dInvalid.action +
+        " / 同内容迁移=" + (dMigrate.migrateRemote ? "是" : "否") + " / 待同步=" + dPending.action;
+    } catch (err) {
+      policyDetail = "冲突策略异常：" + err.message;
+    }
+    push("S6.2 同步冲突策略", policyOk, policyDetail);
+
+    // S6.2：覆盖前备份可写可读可恢复（读写后还原真实备份，避免影响用户存档）
+    var backupOk = false;
+    var backupDetail = "覆盖前备份不可用";
+    var rawOverwrite = null;
+    try {
+      rawOverwrite = window.localStorage ? window.localStorage.getItem(CM.storage.OVERWRITE_KEY) : null;
+      var wrote = CM.storage.backupOverwrite(clone(), "selfcheck-s6.2");
+      var readBack = CM.storage.readOverwriteState ? CM.storage.readOverwriteState() : null;
+      backupOk = Boolean(wrote.ok && readBack && readBack.state &&
+        readBack.reason === "selfcheck-s6.2" &&
+        readBack.state.finance.ledger.length === state.finance.ledger.length &&
+        readBack.state.tasks.length === state.tasks.length);
+      backupDetail = backupOk
+        ? "备份写入/读取通过（账目 " + readBack.state.finance.ledger.length + " 笔、任务 " +
+          readBack.state.tasks.length + " 项），可恢复到覆盖前存档"
+        : "备份读取失败";
+    } catch (err) {
+      backupDetail = "覆盖前备份异常：" + err.message;
+    } finally {
+      try {
+        if (!window.localStorage) {
+          /* 内存模式无需还原 */
+        } else if (rawOverwrite === null) {
+          window.localStorage.removeItem(CM.storage.OVERWRITE_KEY);
+        } else {
+          window.localStorage.setItem(CM.storage.OVERWRITE_KEY, rawOverwrite);
+        }
+      } catch (err) {
+        /* 还原失败不影响当前状态 */
+      }
+    }
+    push("S6.2 覆盖前备份可恢复", backupOk, backupDetail);
+
+    // S6.2：失败状态分类与同步状态字段（400 不重试、5xx/超时可重试、无敏感信息）
+    var failureOk = false;
+    var failureDetail = "失败状态不可用";
+    try {
+      var cSchema = CM.sync.classifyError({ status: 400, message: "schemaVersion 非法（支持 1–6）" });
+      var cServer = CM.sync.classifyError({ status: 503, message: "backend busy" });
+      var cTimeout = CM.sync.classifyError({ name: "AbortError", message: "请求超时" });
+      var sInfo = CM.sync.getInfo();
+      var retryView = CM.render.syncErrorView({
+        lastFailureKind: "retryable",
+        lastError: "请求超时：本地后端无响应",
+        nextRetryAt: ""
+      }, "error");
+      var schemaView = CM.render.syncErrorView({
+        lastFailureKind: "schema",
+        lastError: "后端版本或存档校验失败：请在 campusmate 目录重启 node server/index.js；重启前不会用旧远端覆盖本地。",
+        serverSchemaVersion: CM.storage.SCHEMA_VERSION
+      }, "schema-rejected");
+      var authView = CM.render.syncErrorView({
+        lastFailureKind: "fatal",
+        lastError: "本地后端要求令牌：请在浏览器 localStorage 写入 " + CM.sync.TOKEN_KEY + " 后刷新"
+      }, "error");
+      function countText(text, needle) {
+        return String(text || "").split(needle).length - 1;
+      }
+      var retryText = retryView ? retryView.title + retryView.reason + retryView.action : "";
+      var schemaText = schemaView ? schemaView.title + schemaView.reason + schemaView.action : "";
+      var authText = authView ? authView.title + authView.reason + authView.action : "";
+      var copyOk = Boolean(retryView) && retryText.indexOf("重启") < 0 &&
+        Boolean(schemaView) && countText(schemaText, "重启") === 1 &&
+        countText(schemaText, "node server/index.js") === 1 &&
+        Boolean(authView) && authText.indexOf("令牌") >= 0 && authText.indexOf("重启") < 0;
+      failureOk = cSchema.kind === "schema" && cSchema.retryable === false &&
+        cServer.kind === "retryable" && cServer.retryable === true &&
+        cTimeout.kind === "retryable" && cTimeout.retryable === true &&
+        ["idle", "saving", "saved", "error", "schema-rejected"].indexOf(sInfo.status) >= 0 &&
+        typeof sInfo.pendingWrite === "boolean" &&
+        typeof sInfo.unflushed === "boolean" &&
+        sInfo.lastError.indexOf("Bearer") < 0 &&
+        sInfo.lastError.indexOf("http://") < 0 &&
+        sInfo.lastError.indexOf("https://") < 0 &&
+        copyOk;
+      failureDetail = "400=" + cSchema.kind + "（不重试） / 5xx=" + cServer.kind +
+        "（重试） / 超时=" + cTimeout.kind + " / 可重试文案无重启=" + (retryText.indexOf("重启") < 0) +
+        " / schema 重启指引=" + countText(schemaText, "重启") + " 次 / 当前状态=" + sInfo.status +
+        " / 待同步=" + (sInfo.pendingWrite ? "有" : "无");
+    } catch (err) {
+      failureDetail = "失败状态异常：" + err.message;
+    }
+    push("S6.2 同步失败状态", failureOk, failureDetail);
+
     var ok = checks.every(function (check) { return check.pass; });
     var result = { ok: ok, checks: checks, checkedAt: nowIso() };
 
@@ -3001,9 +3148,33 @@
           return;
         }
 
-        if (target.closest("#syncSaveBtn")) {
+        if (target.closest("#syncSaveBtn") || target.closest("#syncRetryBtn")) {
           event.preventDefault();
           onSyncSave();
+          return;
+        }
+
+        if (target.closest("#syncConflictKeep")) {
+          event.preventDefault();
+          onConflictKeepLocal();
+          return;
+        }
+
+        if (target.closest("#syncConflictLoad")) {
+          event.preventDefault();
+          onConflictLoadRemote();
+          return;
+        }
+
+        if (target.closest("#syncConflictLater")) {
+          event.preventDefault();
+          onConflictLater();
+          return;
+        }
+
+        if (target.closest("#restoreOverwriteBtn")) {
+          event.preventDefault();
+          onRestoreOverwrite();
           return;
         }
 
@@ -3041,28 +3212,171 @@
     if (ok) ok.addEventListener("click", acceptConfirm);
   }
 
+  /* ---------- S6.2 同步冲突与失败重试 ---------- */
+
+  function stampText(value) {
+    if (!value) return "时间未知";
+    var ms = CM.sync.parseTimestamp ? CM.sync.parseTimestamp(value) : Date.parse(value);
+    if (ms === null) return "时间无法解析";
+    return new Date(ms).toLocaleString("zh-CN", { hour12: false });
+  }
+
+  function applyRemoteState(nextState, issues) {
+    app.state = nextState;
+    app.meta = {
+      initialized: false,
+      corrupted: false,
+      repaired: Boolean(issues && issues.length),
+      issues: issues || []
+    };
+    app.undo = null;
+    app.selfCheckResult = null;
+    CM.storage.save(app.state);
+  }
+
+  function syncConflictReason(conflict) {
+    var decision = conflict && conflict.decision ? conflict.decision : {};
+    if (decision.reason === "local-newer") {
+      return "本地存档比后端新（本地 " + stampText(decision.localUpdatedAt) + " / 后端 " +
+        stampText(decision.remoteUpdatedAt) + "），已保留本地，不会用旧远端覆盖。";
+    }
+    if (decision.reason === "invalid-time") {
+      return "本地或后端的时间戳无法解析，无法自动判断新旧，请手动选择保留哪一份。";
+    }
+    if (decision.reason === "same-time-different-content") {
+      return "本地与后端时间相同但业务内容不同，无法自动判断，请手动选择。";
+    }
+    if (decision.reason === "schema-mismatch-content") {
+      return "本地（v" + decision.localSchemaVersion + "）与后端（v" + decision.remoteSchemaVersion +
+        "）schema 不同且内容不一致，请手动选择。";
+    }
+    if (decision.reason === "pending-local-writes") {
+      return "本地仍有未同步的写入，后端存档也更新，不能判定为已同步；请确认保留哪一份。";
+    }
+    return "检测到本地与后端存档不一致，请手动选择保留哪一份。";
+  }
+
+  function clearSyncConflict() {
+    app.syncConflict = null;
+    syncWarned = false;
+  }
+
+  function onConflictKeepLocal() {
+    if (!app.syncConflict) return;
+    var decision = app.syncConflict.decision || {};
+    CM.sync.saveRemote(app.state).then(function (res) {
+      if (!res.ok) {
+        toast("上传失败：" + res.error);
+        showNlNote("仍保留浏览器本地存档；" + res.error);
+        render();
+        return;
+      }
+      clearSyncConflict();
+      toast("已保留本地并上传到后端");
+      showNlNote("冲突已解决：以本地存档为准，已上传到 " + syncModeLabel() + "（" +
+        (res.versions || 0) + " 个历史版本）。");
+      render();
+    });
+    if (decision.reason) syncWarned = false;
+  }
+
+  function onConflictLoadRemote() {
+    var conflict = app.syncConflict;
+    if (!conflict || !conflict.state) return;
+    var remoteState = conflict.state;
+    askConfirm({
+      mandatory: true,
+      title: "载入后端存档",
+      body: "将用后端存档覆盖当前浏览器存档（后端时间 " + stampText((conflict.decision || {}).remoteUpdatedAt) +
+        "）。覆盖前会先把当前存档备份到 " + CM.storage.OVERWRITE_KEY + "，可在存档页恢复。",
+      okText: "载入后端存档"
+    }).then(function (ok) {
+      if (!ok) {
+        showNlNote("已取消：继续保留浏览器本地存档，冲突仍未解决。");
+        return;
+      }
+      var backup = CM.storage.backupOverwrite(app.state, "remote-overwrite");
+      applyRemoteState(remoteState, conflict.issues);
+      clearSyncConflict();
+      render();
+      toast(backup.ok ? "已载入后端存档，旧存档已备份" : "已载入后端存档（备份仅存内存）");
+      showNlNote("已载入后端存档；覆盖前备份" + (backup.ok ? "已保存到 " + CM.storage.OVERWRITE_KEY : "仅存于内存") + "。");
+    });
+  }
+
+  function onConflictLater() {
+    if (!app.syncConflict) return;
+    toast("冲突未解决：继续使用浏览器本地存档");
+    showNlNote("冲突仍未解决：本地存档保持不变，可稍后在存档页选择「保留本地并上传」或「仍载入后端存档」。");
+  }
+
+  function onRestoreOverwrite() {
+    var backup = CM.storage.readOverwriteState ? CM.storage.readOverwriteState() : null;
+    if (!backup) {
+      toast("暂无覆盖前备份");
+      return;
+    }
+    askConfirm({
+      mandatory: true,
+      title: "恢复覆盖前存档",
+      body: "将恢复 " + stampText(backup.savedAt) + " 的覆盖前备份（账目 " + backup.state.finance.ledger.length +
+        " 笔、任务 " + backup.state.tasks.length + " 项）。当前存档会再次备份到 " + CM.storage.OVERWRITE_KEY + "。",
+      okText: "确认恢复"
+    }).then(function (ok) {
+      if (!ok) return;
+      var saved = CM.storage.backupOverwrite(app.state, "before-restore-overwrite");
+      applyRemoteState(backup.state, backup.issues);
+      render();
+      toast(saved.ok ? "已恢复覆盖前备份" : "已恢复（当前存档备份仅存内存）");
+    });
+  }
+
+  function bindSyncLifecycle() {
+    if (!CM.sync || typeof CM.sync.flushBeforeUnload !== "function") return;
+    window.addEventListener("pagehide", function () {
+      CM.sync.flushBeforeUnload();
+    });
+    document.addEventListener("visibilitychange", function () {
+      if (document.visibilityState === "hidden") CM.sync.flushBeforeUnload();
+    });
+  }
+
   function initSync() {
+    bindSyncLifecycle();
     if (!CM.sync || typeof CM.sync.init !== "function") return;
     CM.sync.init(app.state).then(function (result) {
       if (result.action === "remote-loaded" && result.state) {
-        var normalized = CM.storage.normalize(result.state);
-        app.state = normalized.state;
-        app.meta = {
-          initialized: false,
-          corrupted: false,
-          repaired: normalized.issues.length > 0,
-          issues: normalized.issues
-        };
-        app.undo = null;
-        app.selfCheckResult = null;
-        CM.storage.save(app.state);
+        // 只在远端确实更新时载入；业务内容不同则先备份当前本地存档。
+        if (result.needsBackup) CM.storage.backupOverwrite(app.state, "remote-overwrite");
+        applyRemoteState(result.state, result.issues);
+        app.syncConflict = null;
         render();
         var label = result.mode === "file" ? "JSON 文件" : "SQLite";
         toast("已从本地后端加载 " + label + " 存档");
-        showNlNote("已载入本地后端存档（" + label + "），之后的保存会自动同步。");
+        showNlNote("已载入本地后端存档（" + label + "）" + (result.needsBackup
+          ? "；载入前已把浏览器旧存档备份到 " + CM.storage.OVERWRITE_KEY
+          : "；与本地业务内容一致") + "。");
+        if (result.migrateRemote) {
+          CM.sync.saveRemote(app.state).then(function (res) {
+            if (res.ok) showNlNote("已把后端存档迁移为当前 schema（v" + CM.storage.SCHEMA_VERSION + "）。");
+          });
+        }
+        return;
+      }
+      if (result.action === "in-sync") {
+        app.syncConflict = null;
+        render();
+        return;
+      }
+      if (result.action === "conflict") {
+        app.syncConflict = result;
+        render();
+        toast(result.decision && result.decision.reason === "local-newer" ? "本地存档较新，已阻止远端覆盖" : "存在同步冲突，需手动选择");
+        showNlNote(syncConflictReason(result) + "（本地存档未被修改）");
         return;
       }
       if (result.action === "uploaded") {
+        app.syncConflict = null;
         render();
         showNlNote("已把当前浏览器存档初始化到本地后端，后续保存自动同步。");
         toast("本地后端已初始化同步");

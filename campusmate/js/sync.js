@@ -2,11 +2,12 @@
   "use strict";
 
   /*
-   * S6 前端同步层：探测本地后端、加载/上传状态、调用 AI / OCR / 群机器人接口。
+   * S6/S6.2 前端同步层：探测本地后端、冲突决策、加载/上传状态、调用 AI / OCR / 群机器人接口。
    *
    * 边界：
    * - 纯静态（file://）与后端未启动时完全降级为 localStorage，不发起任何请求。
    * - 只保存「是否已配置」，不接触 API Key / Webhook；本地令牌由用户写入 localStorage。
+   * - 单用户最后写入优先，但旧远端绝不静默覆盖较新的本地存档。
    */
 
   var CM = (window.CM = window.CM || {});
@@ -16,6 +17,10 @@
   var TIMEOUT_CHAT = 22000;
   var TIMEOUT_OCR = 40000;
   var TIMEOUT_NOTIFY = 15000;
+  var SAVE_TIMEOUT = 12000;
+
+  var retryDelays = [800, 1600, 3200];
+  var debounceMs = 400;
 
   var info = {
     supported: false,
@@ -26,13 +31,24 @@
     tokenRequired: false,
     hasState: false,
     remoteUpdatedAt: "",
-    capabilities: { ai: false, ocr: false, feishu: false, wecom: false },
+    remoteSchemaVersion: null,
+    serverSchemaVersion: null,
+    schemaMismatch: false,
+    status: "idle",
+    lastFailureKind: "",
     lastError: "",
-    lastSavedAt: ""
+    lastSavedAt: "",
+    retryCount: 0,
+    nextRetryAt: "",
+    pendingWrite: false,
+    unflushed: false,
+    capabilities: { ai: false, ocr: false, feishu: false, wecom: false }
   };
 
   var saveTimer = null;
   var saveChain = Promise.resolve();
+  var pendingSnapshot = null;
+  var lastNotify = null;
 
   function nowIso() {
     return new Date().toISOString();
@@ -51,16 +67,25 @@
     }
   }
 
+  // 统一脱敏：错误信息绝不带 Token / Key / 完整 Webhook / URL。
+  function sanitizeMessage(message) {
+    return String(message == null ? "" : message)
+      .replace(/https?:\/\/[^\s"']+/gi, "[已隐藏地址]")
+      .replace(/Bearer\s+[A-Za-z0-9._\-+/=]+/gi, "Bearer ***")
+      .replace(/\bsk-[A-Za-z0-9_\-]{6,}\b/g, "sk-***")
+      .slice(0, 240);
+  }
+
   function describeError(err) {
     if (!err) return "未知错误";
     if (err.status === 401) {
       return "本地后端要求令牌：请在浏览器 localStorage 写入 " + TOKEN_KEY + " 后刷新";
     }
     if (err.status === 403) return "本地后端拒绝访问（仅允许本机回环请求）";
-    if (err.status === 413) return "请求体过大：" + (err.message || "已超过上限");
-    if (err.status === 503) return err.message || "该能力未配置";
+    if (err.status === 413) return "请求体过大：" + sanitizeMessage(err.message || "已超过上限");
+    if (err.status === 503) return sanitizeMessage(err.message || "该能力未配置");
     if (err.name === "AbortError") return "请求超时：本地后端无响应";
-    return String(err.message || err);
+    return sanitizeMessage(err.message || err);
   }
 
   function request(method, urlPath, body, timeoutMs) {
@@ -121,6 +146,138 @@
     });
   }
 
+  /* ---------- S6.2 纯策略函数（可在 Node 中断言） ---------- */
+
+  function parseTimestamp(value) {
+    if (typeof value !== "string" || !value.trim()) return null;
+    var ms = Date.parse(value);
+    return Number.isFinite(ms) ? ms : null;
+  }
+
+  function canonicalState(state) {
+    var copy = JSON.parse(JSON.stringify(state || {}));
+    delete copy.updatedAt;
+    return JSON.stringify(copy);
+  }
+
+  function businessEqual(a, b) {
+    return canonicalState(a) === canonicalState(b);
+  }
+
+  function classifyError(err, data) {
+    var status = Number(err && err.status ? err.status : (err && err.statusCode ? err.statusCode : 0));
+    var message = String((err && err.message) || "");
+    var payload = data || (err && err.data) || null;
+    if (status === 400 || /schemaVersion|存档校验|缺少必要字段/i.test(message)) {
+      return { kind: "schema", status: status || 400, retryable: false };
+    }
+    if (status === 401 || status === 403 || status === 404 || status === 413) {
+      return { kind: "fatal", status: status, retryable: false };
+    }
+    if (!status || status >= 500 || status === 429 || err && (err.name === "AbortError" || err.code === "timeout")) {
+      return { kind: "retryable", status: status, retryable: true };
+    }
+    return { kind: "retryable", status: status, retryable: true };
+  }
+
+  /*
+   * 冲突决策表：单用户最后写入优先，但旧远端不得静默覆盖较新的本地。
+   * 返回 action: upload-local | load-remote | ask-user | in-sync | no-remote
+   */
+  function decideConflict(localState, remote, options) {
+    var opts = options || {};
+    var local = CM.storage.normalize(localState || {}).state;
+    var remoteState = remote && remote.state ? remote.state : null;
+    var localTime = parseTimestamp(local.updatedAt);
+    // 业务时间优先取远端 state.updatedAt（真正的内容时间）；
+    // 旧存档缺少该字段时回退到 /api/state 外层 updatedAt（服务端保存时间）。
+    var remoteStateTime = remoteState ? parseTimestamp(remoteState.updatedAt) : null;
+    var remoteOuterTime = remote ? parseTimestamp(remote.updatedAt) : null;
+    var remoteTime = remoteStateTime !== null ? remoteStateTime : remoteOuterTime;
+    var rawRemoteSchema = remote
+      ? Number(
+          remote.schemaVersion != null
+            ? remote.schemaVersion
+            : (remoteState && remoteState.schemaVersion)
+        )
+      : null;
+    if (!Number.isFinite(rawRemoteSchema) || rawRemoteSchema <= 0) rawRemoteSchema = null;
+
+    var decision = {
+      action: "no-remote",
+      reason: "no-remote",
+      localUpdatedAt: local.updatedAt || "",
+      remoteUpdatedAt: (remoteState && remoteState.updatedAt) || (remote && remote.updatedAt) || "",
+      remoteOuterUpdatedAt: (remote && remote.updatedAt) || "",
+      localSchemaVersion: local.schemaVersion,
+      remoteSchemaVersion: rawRemoteSchema,
+      sameContent: false,
+      needsBackup: false,
+      migrateRemote: false
+    };
+
+    if (!remoteState) return decision;
+
+    decision.sameContent = businessEqual(local, CM.storage.normalize(remoteState).state);
+
+    if (localTime === null || remoteTime === null) {
+      decision.action = "ask-user";
+      decision.reason = "invalid-time";
+      return decision;
+    }
+
+    if (opts.hasPendingLocalWrites) {
+      decision.action = localTime >= remoteTime ? "upload-local" : "ask-user";
+      decision.reason = "pending-local-writes";
+      return decision;
+    }
+
+    if (localTime > remoteTime) {
+      // 内容完全一致时没有丢失风险，不因毫秒级时间差触发无意义上传或冲突。
+      if (decision.sameContent) {
+        decision.action = "in-sync";
+        decision.reason = "same-content";
+        return decision;
+      }
+      decision.action = "upload-local";
+      decision.reason = "local-newer";
+      return decision;
+    }
+
+    if (remoteTime > localTime) {
+      decision.action = "load-remote";
+      decision.reason = "remote-newer";
+      decision.needsBackup = !decision.sameContent;
+      return decision;
+    }
+
+    // 时间相同：schema 不同按「同内容迁移」处理，内容不同则交给用户。
+    var schemaDiffers = rawRemoteSchema !== null && rawRemoteSchema !== local.schemaVersion;
+    if (schemaDiffers) {
+      if (decision.sameContent) {
+        decision.action = "load-remote";
+        decision.reason = "migrate-remote";
+        decision.migrateRemote = true;
+        return decision;
+      }
+      decision.action = "ask-user";
+      decision.reason = "schema-mismatch-content";
+      return decision;
+    }
+
+    if (decision.sameContent) {
+      decision.action = "in-sync";
+      decision.reason = "same-content";
+      return decision;
+    }
+
+    decision.action = "ask-user";
+    decision.reason = "same-time-different-content";
+    return decision;
+  }
+
+  /* ---------- 探测 / 保存 / 重试 ---------- */
+
   function probe() {
     info.checkedAt = nowIso();
 
@@ -129,7 +286,7 @@
       info.available = false;
       info.mode = "local";
       info.lastError = "file:// 纯静态模式：使用浏览器 localStorage，本地后端未启用。";
-      return Promise.resolve({ mode: "local", hasState: false, state: null });
+      return Promise.resolve({ mode: "local", hasState: false, state: null, updatedAt: "", schemaVersion: null });
     }
 
     info.supported = true;
@@ -138,6 +295,14 @@
       info.mode = health && health.storage && health.storage.mode === "file" ? "file" : "sqlite";
       info.dataDir = health && health.storage ? String(health.storage.dataDir || "") : "";
       info.tokenRequired = Boolean(health && health.tokenRequired);
+      info.serverSchemaVersion = health && Number.isFinite(Number(health.schemaVersion))
+        ? Number(health.schemaVersion)
+        : (health && health.storage && Number.isFinite(Number(health.storage.schemaVersion))
+            ? Number(health.storage.schemaVersion)
+            : null);
+      info.schemaMismatch = Boolean(
+        info.serverSchemaVersion !== null && info.serverSchemaVersion < CM.storage.SCHEMA_VERSION
+      );
       info.capabilities = {
         ai: Boolean(health && health.ai && health.ai.configured),
         ocr: Boolean(health && health.ocr && health.ocr.configured),
@@ -149,60 +314,260 @@
     }).then(function (payload) {
       info.hasState = Boolean(payload && payload.hasState);
       info.remoteUpdatedAt = payload && payload.updatedAt ? payload.updatedAt : "";
+      info.remoteSchemaVersion = payload && Number.isFinite(Number(payload.schemaVersion))
+        ? Number(payload.schemaVersion)
+        : info.serverSchemaVersion;
       return {
         mode: info.mode,
         hasState: info.hasState,
-        state: payload && payload.state ? payload.state : null
+        state: payload && payload.state ? payload.state : null,
+        updatedAt: info.remoteUpdatedAt,
+        schemaVersion: info.remoteSchemaVersion
       };
     }).catch(function (err) {
       info.available = false;
       info.mode = "local";
       info.lastError = describeError(err);
-      return { mode: "local", hasState: false, state: null, error: info.lastError };
+      return { mode: "local", hasState: false, state: null, updatedAt: "", schemaVersion: null, error: info.lastError };
     });
   }
 
-  function saveRemote(state) {
-    if (!info.available) {
-      return Promise.resolve({ ok: false, skipped: true, error: info.lastError || "本地后端不可用" });
+  function wait(ms) {
+    return new Promise(function (resolve) {
+      (window.setTimeout || setTimeout)(resolve, ms);
+    });
+  }
+
+  function schemaFailureMessage() {
+    return "后端版本或存档校验失败：请在 campusmate 目录重启 node server/index.js；在此之前不会用旧远端覆盖本地。";
+  }
+
+  function markFailure(kind, message, attemptCount) {
+    info.lastFailureKind = kind;
+    info.lastError = sanitizeMessage(message);
+    info.retryCount = attemptCount;
+    if (kind === "schema") {
+      info.status = "schema-rejected";
+      info.nextRetryAt = "";
+    } else {
+      info.status = "error";
     }
-    return request("PUT", "/api/state", { state: state }, 12000).then(function (data) {
+    info.pendingWrite = true;
+    info.unflushed = true;
+  }
+
+  function attemptSave(state, attempt) {
+    info.status = "saving";
+    return request("PUT", "/api/state", { state: state }, SAVE_TIMEOUT).then(function (data) {
       info.hasState = true;
       info.lastSavedAt = data && data.savedAt ? data.savedAt : nowIso();
+      info.status = "saved";
       info.lastError = "";
-      return { ok: true, mode: data && data.mode, savedAt: info.lastSavedAt, versions: data && data.versions };
+      info.lastFailureKind = "";
+      info.retryCount = 0;
+      info.nextRetryAt = "";
+      info.pendingWrite = false;
+      info.unflushed = false;
+      if (data && Number.isFinite(Number(data.schemaVersion))) {
+        info.serverSchemaVersion = Number(data.schemaVersion);
+        info.schemaMismatch = info.serverSchemaVersion < CM.storage.SCHEMA_VERSION;
+      }
+      return { ok: true, mode: data && data.mode, savedAt: info.lastSavedAt, versions: data && data.versions, schemaVersion: data && data.schemaVersion };
     }).catch(function (err) {
-      info.lastError = describeError(err);
-      return { ok: false, error: info.lastError };
+      var classified = classifyError(err, err && err.data);
+      var message = classified.kind === "schema" ? schemaFailureMessage() : describeError(err);
+      var canRetry = classified.kind === "retryable" && attempt < retryDelays.length;
+      if (canRetry) {
+        var delay = retryDelays[attempt];
+        info.lastFailureKind = classified.kind;
+        info.lastError = sanitizeMessage(message);
+        info.status = "error";
+        info.retryCount = attempt + 1;
+        info.nextRetryAt = new Date(Date.now() + delay).toISOString();
+        info.pendingWrite = true;
+        info.unflushed = true;
+        return wait(delay).then(function () {
+          return attemptSave(state, attempt + 1);
+        });
+      }
+      markFailure(classified.kind, message, attempt);
+      return {
+        ok: false,
+        kind: classified.kind,
+        status: classified.status,
+        error: info.lastError,
+        retries: attempt
+      };
+    });
+  }
+
+  function saveRemote(state, options) {
+    var opts = options || {};
+    if (!info.available) {
+      info.pendingWrite = true;
+      info.unflushed = true;
+      return Promise.resolve({ ok: false, skipped: true, error: info.lastError || "本地后端不可用" });
+    }
+    pendingSnapshot = JSON.parse(JSON.stringify(state));
+    lastNotify = typeof opts.onError === "function" ? opts.onError : lastNotify;
+    info.pendingWrite = true;
+    info.unflushed = true;
+    info.lastError = "";
+    info.retryCount = 0;
+    info.nextRetryAt = "";
+    info.status = "saving";
+    return attemptSave(pendingSnapshot, 0).then(function (res) {
+      if (!res.ok && opts.onError) opts.onError(res.error, res);
+      if (res.ok) {
+        pendingSnapshot = null;
+        if (opts.clearConflict && typeof opts.clearConflict === "function") opts.clearConflict();
+      }
+      return res;
     });
   }
 
   // 记账等写入后调用：防抖 + 串行，失败不抛异常（本地存档已经写好）。
-  function queueSave(stateSnapshot, onError) {
-    if (!info.available) return;
-    var snapshot = JSON.stringify(stateSnapshot);
+  function queueSave(stateSnapshot, onError, onSaved) {
+    if (!info.available) {
+      info.pendingWrite = true;
+      info.unflushed = true;
+      info.status = "error";
+      info.lastError = info.lastError || "本地后端不可用，仍有未同步内容";
+      return;
+    }
+    pendingSnapshot = JSON.parse(JSON.stringify(stateSnapshot));
+    info.pendingWrite = true;
+    info.unflushed = true;
+    info.status = "saving";
     var notify = typeof onError === "function" ? onError : null;
+    var saved = typeof onSaved === "function" ? onSaved : null;
+    lastNotify = notify;
     if (saveTimer) window.clearTimeout(saveTimer);
     saveTimer = window.setTimeout(function () {
       saveTimer = null;
       saveChain = saveChain.then(function () {
-        return saveRemote(JSON.parse(snapshot)).then(function (res) {
-          if (!res.ok && notify) notify(res.error);
+        if (!pendingSnapshot) return { ok: true, skipped: true };
+        var snapshot = pendingSnapshot;
+        return attemptSave(snapshot, 0).then(function (res) {
+          if (res.ok) {
+            pendingSnapshot = null;
+            if (saved) saved(res);
+          } else if (notify) {
+            notify(res.error, res);
+          }
           return res;
         });
       });
-    }, 400);
+    }, debounceMs);
+  }
+
+  function retryNow() {
+    if (!pendingSnapshot) {
+      return Promise.resolve({ ok: true, skipped: true, note: "没有待同步内容" });
+    }
+    return saveRemote(pendingSnapshot, { onError: lastNotify });
+  }
+
+  // pagehide / visibilitychange=hidden：尽量补存一次；失败时保留 pending 标记。
+  function flushBeforeUnload() {
+    if (!info.available || !info.pendingWrite || !pendingSnapshot) return false;
+    var impl = typeof window.fetch === "function" ? window.fetch : null;
+    if (!impl) {
+      info.unflushed = true;
+      return false;
+    }
+    var headers = { "Content-Type": "application/json", Accept: "application/json" };
+    var token = readToken();
+    if (token) headers["X-CampusMate-Token"] = token;
+    try {
+      var task = impl.call(window, "/api/state", {
+        method: "PUT",
+        headers: headers,
+        body: JSON.stringify({ state: pendingSnapshot }),
+        keepalive: true
+      });
+      if (task && typeof task.then === "function") {
+        task.then(function (res) {
+          if (res && res.ok) {
+            info.pendingWrite = false;
+            info.unflushed = false;
+            info.status = "saved";
+            info.lastSavedAt = nowIso();
+          }
+        }).catch(function () {
+          info.unflushed = true;
+        });
+      }
+      return true;
+    } catch (err) {
+      info.unflushed = true;
+      return false;
+    }
+  }
+
+  function markSynced(updatedAt) {
+    info.status = "saved";
+    info.pendingWrite = false;
+    info.unflushed = false;
+    if (updatedAt) info.lastSavedAt = updatedAt;
   }
 
   function init(localState) {
     return probe().then(function (result) {
-      if (!info.available) return { action: "local", mode: "local", state: null, error: result.error || info.lastError };
-      if (result.hasState && result.state) {
-        return { action: "remote-loaded", mode: info.mode, state: result.state };
+      if (!info.available) {
+        return { action: "local", mode: "local", state: null, error: result.error || info.lastError };
       }
-      return saveRemote(localState).then(function (res) {
-        return { action: res.ok ? "uploaded" : "upload-failed", mode: info.mode, error: res.error || "" };
-      });
+      if (!result.hasState || !result.state) {
+        return saveRemote(localState).then(function (res) {
+          return { action: res.ok ? "uploaded" : "upload-failed", mode: info.mode, error: res.error || "" };
+        });
+      }
+
+      var remoteNorm = CM.storage.normalize(result.state);
+      var decision = decideConflict(localState, {
+        state: result.state,
+        updatedAt: result.updatedAt,
+        schemaVersion: result.schemaVersion
+      }, { hasPendingLocalWrites: info.pendingWrite });
+
+      if (decision.action === "in-sync") {
+        markSynced(result.updatedAt);
+        return {
+          action: "in-sync",
+          mode: info.mode,
+          state: remoteNorm.state,
+          issues: remoteNorm.issues,
+          decision: decision
+        };
+      }
+      if (decision.action === "load-remote") {
+        markSynced(result.updatedAt);
+        return {
+          action: "remote-loaded",
+          mode: info.mode,
+          state: remoteNorm.state,
+          issues: remoteNorm.issues,
+          decision: decision,
+          needsBackup: decision.needsBackup,
+          migrateRemote: decision.migrateRemote
+        };
+      }
+      if (decision.action === "upload-local") {
+        return {
+          action: "conflict",
+          mode: info.mode,
+          state: remoteNorm.state,
+          issues: remoteNorm.issues,
+          decision: decision
+        };
+      }
+      return {
+        action: "conflict",
+        mode: info.mode,
+        state: remoteNorm.state,
+        issues: remoteNorm.issues,
+        decision: decision
+      };
     });
   }
 
@@ -270,27 +635,61 @@
       tokenRequired: info.tokenRequired,
       hasState: info.hasState,
       remoteUpdatedAt: info.remoteUpdatedAt,
+      remoteSchemaVersion: info.remoteSchemaVersion,
+      serverSchemaVersion: info.serverSchemaVersion,
+      schemaMismatch: info.schemaMismatch,
+      status: info.status,
+      lastFailureKind: info.lastFailureKind,
+      lastError: info.lastError,
+      lastSavedAt: info.lastSavedAt,
+      retryCount: info.retryCount,
+      nextRetryAt: info.nextRetryAt,
+      pendingWrite: info.pendingWrite,
+      unflushed: info.unflushed,
       capabilities: {
         ai: info.capabilities.ai,
         ocr: info.capabilities.ocr,
         feishu: info.capabilities.feishu,
         wecom: info.capabilities.wecom
-      },
-      lastError: info.lastError,
-      lastSavedAt: info.lastSavedAt
+      }
     };
+  }
+
+  // 仅测试使用：调整重试/防抖与可用性，不进入 UI。
+  function configureTest(patch) {
+    var opts = patch || {};
+    if (Array.isArray(opts.retryDelays)) retryDelays = opts.retryDelays.slice();
+    if (Number.isFinite(Number(opts.debounceMs))) debounceMs = Number(opts.debounceMs);
+    if (typeof opts.available === "boolean") info.available = opts.available;
+    if (opts.resetStatus) {
+      info.status = "idle";
+      info.lastFailureKind = "";
+      info.lastError = "";
+      info.retryCount = 0;
+      info.nextRetryAt = "";
+      info.pendingWrite = false;
+      info.unflushed = false;
+      pendingSnapshot = null;
+    }
   }
 
   CM.sync = {
     TOKEN_KEY: TOKEN_KEY,
+    parseTimestamp: parseTimestamp,
+    businessEqual: businessEqual,
+    classifyError: classifyError,
+    decideConflict: decideConflict,
     probe: probe,
     init: init,
     saveRemote: saveRemote,
     queueSave: queueSave,
+    retryNow: retryNow,
+    flushBeforeUnload: flushBeforeUnload,
     chat: chat,
     receiptOcr: receiptOcr,
     notifyTest: notifyTest,
     notifyBriefing: notifyBriefing,
-    getInfo: getInfo
+    getInfo: getInfo,
+    _configure: configureTest
   };
 })();
