@@ -46,7 +46,9 @@ function load() {
   context.globalThis = context;
   vm.createContext(context);
 
-  ["seed.js", "parser.js", "storage.js"].forEach((file) => {
+  // model / render 均为无 DOM 依赖的 IIFE：S6.4 服务端微信网关复用其中的记账、
+  // normalize 与派生逻辑，避免再写一套金额 / 分类 / XP 规则。
+  ["seed.js", "parser.js", "storage.js", "model.js", "render.js"].forEach((file) => {
     vm.runInContext(fs.readFileSync(path.join(JS_DIR, file), "utf8"), context, { filename: file });
   });
 
@@ -55,6 +57,8 @@ function load() {
     seed: CM.seed,
     parser: CM.parser,
     storage: CM.storage,
+    model: CM.model,
+    render: CM.render,
     schemaVersion: CM.seed.SCHEMA_VERSION,
     categories: CM.seed.CATEGORIES
   };

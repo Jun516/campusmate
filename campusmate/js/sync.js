@@ -18,6 +18,8 @@
   var TIMEOUT_CHAT = 22000;
   var TIMEOUT_OCR = 40000;
   var TIMEOUT_NOTIFY = 15000;
+  var TIMEOUT_WECHAT = 15000;
+  var TIMEOUT_WECHAT_QR = 45000;
   var SAVE_TIMEOUT = 12000;
 
   var retryDelays = [800, 1600, 3200];
@@ -50,6 +52,29 @@
   var saveChain = Promise.resolve();
   var pendingSnapshot = null;
   var lastNotify = null;
+
+  // S6.4 微信网关只保存展示状态（内存），不写 localStorage 主存档：
+  // 不保存 botToken、context_token、配对码或原始微信用户 ID。
+  var wechatUi = {
+    available: false,
+    enabled: false,
+    configured: false,
+    phase: "disabled",
+    running: false,
+    pairedSessions: 0,
+    drafts: 0,
+    lastError: "",
+    lastErrorKind: "",
+    qrStatus: "",
+    qrImage: "",
+    qrText: "",
+    qrExpiresAt: "",
+    pairCode: "",
+    pairCodeExpiresAt: "",
+    sessions: [],
+    notice: "",
+    noticeTone: ""
+  };
 
   function nowIso() {
     return new Date().toISOString();
@@ -347,8 +372,10 @@
         ai: Boolean(health && health.ai && health.ai.configured),
         ocr: Boolean(health && health.ocr && health.ocr.configured),
         feishu: Boolean(health && health.notify && health.notify.feishu && health.notify.feishu.configured),
-        qq: Boolean(health && health.notify && health.notify.qq && health.notify.qq.configured)
+        qq: Boolean(health && health.notify && health.notify.qq && health.notify.qq.configured),
+        wechat: Boolean(health && health.wechat && health.wechat.enabled)
       };
+      applyWechatHealth(health);
       info.lastError = "";
       return request("GET", "/api/state", undefined, 5000);
     }).then(function (payload) {
@@ -665,6 +692,147 @@
     });
   }
 
+  /* ---------- S6.4 微信 iLink 实验性双向网关 ---------- */
+
+  function applyWechatHealth(health) {
+    var w = health && health.wechat;
+    wechatUi.available = Boolean(info.available);
+    if (!w || typeof w !== "object") {
+      wechatUi.enabled = false;
+      wechatUi.phase = "disabled";
+      return;
+    }
+    wechatUi.enabled = Boolean(w.enabled);
+    wechatUi.configured = Boolean(w.configured);
+    wechatUi.phase = String(w.phase || (wechatUi.enabled ? "idle" : "disabled"));
+    wechatUi.pairedSessions = Number.isFinite(Number(w.pairedSessions)) ? Number(w.pairedSessions) : 0;
+    wechatUi.drafts = Number.isFinite(Number(w.drafts)) ? Number(w.drafts) : 0;
+    wechatUi.lastErrorKind = String(w.errorKind || "");
+  }
+
+  function mergeWechat(data) {
+    if (!data || typeof data !== "object") return;
+    if (typeof data.enabled === "boolean") wechatUi.enabled = data.enabled;
+    if (typeof data.configured === "boolean") wechatUi.configured = data.configured;
+    if (typeof data.phase === "string" && data.phase) wechatUi.phase = data.phase;
+    if (typeof data.running === "boolean") wechatUi.running = data.running;
+    if (Number.isFinite(Number(data.pairedSessions))) wechatUi.pairedSessions = Number(data.pairedSessions);
+    if (Number.isFinite(Number(data.drafts))) wechatUi.drafts = Number(data.drafts);
+    if (typeof data.lastError === "string") wechatUi.lastError = sanitizeMessage(data.lastError);
+    if (typeof data.lastErrorKind === "string" && data.lastErrorKind) wechatUi.lastErrorKind = data.lastErrorKind;
+    if (typeof data.qrImage === "string") wechatUi.qrImage = data.qrImage;
+    if (typeof data.qrText === "string") wechatUi.qrText = data.qrText;
+    if (data.qr && typeof data.qr === "object") {
+      wechatUi.qrStatus = String(data.qr.status || "");
+      wechatUi.qrExpiresAt = String(data.qr.expiresAt || "");
+      if (!data.qr.hasImage && !wechatUi.qrImage) wechatUi.qrImage = "";
+    }
+    if (typeof data.status === "string" && data.status) wechatUi.qrStatus = data.status;
+    if (typeof data.code === "string" && data.code) {
+      wechatUi.pairCode = data.code;
+      wechatUi.pairCodeExpiresAt = String(data.expiresAt || "");
+    }
+    if (Array.isArray(data.sessions)) wechatUi.sessions = data.sessions;
+  }
+
+  function setWechatNotice(text, tone) {
+    wechatUi.notice = String(text == null ? "" : text);
+    wechatUi.noticeTone = tone === "ok" || tone === "error" ? tone : "";
+    return wechatUi.notice;
+  }
+
+  function getWechatUi() {
+    return {
+      available: wechatUi.available,
+      enabled: wechatUi.enabled,
+      configured: wechatUi.configured,
+      phase: wechatUi.phase,
+      running: wechatUi.running,
+      pairedSessions: wechatUi.pairedSessions,
+      drafts: wechatUi.drafts,
+      lastError: wechatUi.lastError,
+      lastErrorKind: wechatUi.lastErrorKind,
+      qrStatus: wechatUi.qrStatus,
+      qrImage: wechatUi.qrImage,
+      qrText: wechatUi.qrText,
+      qrExpiresAt: wechatUi.qrExpiresAt,
+      pairCode: wechatUi.pairCode,
+      pairCodeExpiresAt: wechatUi.pairCodeExpiresAt,
+      sessions: wechatUi.sessions.slice(),
+      notice: wechatUi.notice,
+      noticeTone: wechatUi.noticeTone
+    };
+  }
+
+  function wechatCall(method, urlPath, timeoutMs) {
+    if (!info.available) {
+      var offline = info.lastError || "本地后端不可用：微信网关只在本地后端运行时可用";
+      wechatUi.available = false;
+      return Promise.resolve({ ok: false, available: false, error: offline, status: 0, data: null });
+    }
+    return request(method, urlPath, undefined, timeoutMs || TIMEOUT_WECHAT).then(function (data) {
+      mergeWechat(data);
+      return { ok: true, available: true, data: data };
+    }).catch(function (err) {
+      var message = describeError(err);
+      wechatUi.lastError = message;
+      wechatUi.lastErrorKind = err.status ? "http-" + err.status : "network";
+      mergeWechat(err.data);
+      return {
+        ok: false,
+        available: true,
+        error: message,
+        status: err.status || 0,
+        data: err.data || null
+      };
+    });
+  }
+
+  function wechatStatus() {
+    return wechatCall("GET", "/api/wechat/status", 8000);
+  }
+
+  function wechatQrStart() {
+    return wechatCall("POST", "/api/wechat/qr/start", TIMEOUT_WECHAT_QR);
+  }
+
+  function wechatQrPoll() {
+    return wechatCall("POST", "/api/wechat/qr/poll", TIMEOUT_WECHAT_QR);
+  }
+
+  function wechatGatewayStart() {
+    return wechatCall("POST", "/api/wechat/gateway/start", TIMEOUT_WECHAT);
+  }
+
+  function wechatGatewayStop() {
+    return wechatCall("POST", "/api/wechat/gateway/stop", TIMEOUT_WECHAT);
+  }
+
+  function wechatPairCode() {
+    return wechatCall("POST", "/api/wechat/pair-code", TIMEOUT_WECHAT);
+  }
+
+  function wechatSessions() {
+    return wechatCall("GET", "/api/wechat/sessions", TIMEOUT_WECHAT).then(function (res) {
+      if (res.ok && res.data && Array.isArray(res.data.sessions)) {
+        wechatUi.sessions = res.data.sessions;
+      }
+      return res;
+    });
+  }
+
+  function wechatUnpair(id) {
+    var sessionId = String(id == null ? "" : id).trim();
+    if (!sessionId) return Promise.resolve({ ok: false, available: info.available, error: "缺少微信会话 ID", status: 0 });
+    return wechatCall("DELETE", "/api/wechat/sessions/" + encodeURIComponent(sessionId), TIMEOUT_WECHAT)
+      .then(function (res) {
+        if (res.ok) {
+          wechatUi.sessions = wechatUi.sessions.filter(function (item) { return item.id !== sessionId; });
+        }
+        return res;
+      });
+  }
+
   function getInfo() {
     return {
       supported: info.supported,
@@ -690,8 +858,10 @@
         ai: info.capabilities.ai,
         ocr: info.capabilities.ocr,
         feishu: info.capabilities.feishu,
-        qq: info.capabilities.qq
-      }
+        qq: info.capabilities.qq,
+        wechat: info.capabilities.wechat
+      },
+      wechat: getWechatUi()
     };
   }
 
@@ -733,6 +903,16 @@
     receiptOcr: receiptOcr,
     notifyTest: notifyTest,
     notifyBriefing: notifyBriefing,
+    wechatStatus: wechatStatus,
+    wechatQrStart: wechatQrStart,
+    wechatQrPoll: wechatQrPoll,
+    wechatGatewayStart: wechatGatewayStart,
+    wechatGatewayStop: wechatGatewayStop,
+    wechatPairCode: wechatPairCode,
+    wechatSessions: wechatSessions,
+    wechatUnpair: wechatUnpair,
+    getWechatUi: getWechatUi,
+    setWechatNotice: setWechatNotice,
     getInfo: getInfo,
     _configure: configureTest
   };

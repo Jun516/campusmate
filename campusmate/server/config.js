@@ -71,6 +71,8 @@ function buildBase() {
   const qqAppId = text(process.env.CAMPUSMATE_QQ_APP_ID);
   const qqAppSecret = text(process.env.CAMPUSMATE_QQ_APP_SECRET);
   const qqGroupOpenId = text(process.env.CAMPUSMATE_QQ_GROUP_OPENID);
+  const wechatBotToken = text(process.env.CAMPUSMATE_WECHAT_BOT_TOKEN);
+  const wechatBotId = text(process.env.CAMPUSMATE_WECHAT_BOT_ID);
 
   return {
     // 只监听回环地址；非回环值会被强制回退，避免误暴露到局域网。
@@ -102,6 +104,16 @@ function buildBase() {
     aiTimeoutMs: number(process.env.CAMPUSMATE_AI_TIMEOUT_MS, 15000),
     ocrTimeoutMs: number(process.env.CAMPUSMATE_OCR_TIMEOUT_MS, 25000),
     notifyTimeoutMs: number(process.env.CAMPUSMATE_NOTIFY_TIMEOUT_MS, 10000),
+    // S6.4 微信 iLink 实验性双向网关：默认关闭，只有显式启动才长轮询。
+    wechat: {
+      enabled: /^(1|true|yes|on)$/i.test(text(process.env.CAMPUSMATE_WECHAT_ILINK_ENABLED)),
+      baseUrl: text(process.env.CAMPUSMATE_WECHAT_ILINK_BASE_URL, "https://ilinkai.weixin.qq.com"),
+      botToken: wechatBotToken,
+      botId: wechatBotId,
+      timeoutMs: number(process.env.CAMPUSMATE_WECHAT_TIMEOUT_MS, 15000),
+      pollTimeoutMs: number(process.env.CAMPUSMATE_WECHAT_POLL_TIMEOUT_MS, 35000),
+      qrTimeoutMs: number(process.env.CAMPUSMATE_WECHAT_QR_TIMEOUT_MS, 35000)
+    },
     bodyLimit: BODY_LIMIT,
     ocrBodyLimit: OCR_BODY_LIMIT,
     ocrImageLimit: OCR_IMAGE_LIMIT,

@@ -1,0 +1,9 @@
+{
+  "name": "campusmate-local-backend",
+  "version": "6.4.0",
+  "private": true,
+  "description": "CampusMate 本地后端：SQLite 同步、AI/OCR 代理、飞书/QQ 推送与微信 iLink 实验性网关（二维码图片依赖 qrcode）",
+  "dependencies": {
+    "qrcode": "^1.5.4"
+  }
+}

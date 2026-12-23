@@ -26,6 +26,7 @@ const SCHEMA_VERSION = shared.load().schemaVersion;
 const { createStore } = require("./store.js");
 const ai = require("./ai.js");
 const notify = require("./notify.js");
+const { createWechatGateway } = require("./wechat-gateway.js");
 
 const MIME = {
   ".html": "text/html; charset=utf-8",
@@ -229,12 +230,12 @@ function serveStatic(cfg, req, res, pathname) {
   });
 }
 
-function healthPayload(cfg, store) {
+function healthPayload(cfg, store, wechat) {
   const current = store.read();
   return {
     ok: true,
     service: "campusmate-local-backend",
-    version: "s6.3",
+    version: "s6.4",
     schemaVersion: SCHEMA_VERSION,
     mode: "local-only",
     experimental: true,
@@ -261,6 +262,15 @@ function healthPayload(cfg, store) {
       feishu: { configured: cfg.notify.feishu.configured },
       qq: { configured: cfg.notify.qq.configured }
     },
+    // S6.4 微信网关只返回脱敏运行阶段；botToken / context_token / 原始用户 ID 永不进入健康检查。
+    wechat: wechat ? wechat.health() : {
+      enabled: false,
+      configured: false,
+      phase: "disabled",
+      pairedSessions: 0,
+      drafts: 0,
+      errorKind: ""
+    },
     webhook: {
       enabled: cfg.webhookEnabled,
       experimental: true,
@@ -275,6 +285,14 @@ function healthPayload(cfg, store) {
       "POST /api/ai/receipt-ocr",
       "POST /api/notify/test",
       "POST /api/notify/briefing",
+      "GET /api/wechat/status",
+      "POST /api/wechat/qr/start",
+      "POST /api/wechat/qr/poll",
+      "POST /api/wechat/gateway/start",
+      "POST /api/wechat/gateway/stop",
+      "POST /api/wechat/pair-code",
+      "GET /api/wechat/sessions",
+      "DELETE /api/wechat/sessions/:id",
       "POST /api/export/markdown",
       "POST /api/export/sqlite",
       "POST /api/webhook/experimental"
@@ -287,7 +305,7 @@ function channelOf(body) {
   return CHANNELS.indexOf(channel) >= 0 ? channel : "";
 }
 
-function createHandler(cfg, store) {
+function createHandler(cfg, store, wechat) {
   return function handler(req, res) {
     let pathname = "/";
     try {
@@ -302,7 +320,7 @@ function createHandler(cfg, store) {
         sendJson(res, 405, { ok: false, error: "只接受 GET" }, { Allow: "GET, HEAD" });
         return;
       }
-      sendJson(res, 200, healthPayload(cfg, store));
+      sendJson(res, 200, healthPayload(cfg, store, wechat));
       return;
     }
 
@@ -417,6 +435,96 @@ function createHandler(cfg, store) {
             .then((result) => sendJson(res, result.status, result.data))
             .catch((err) => sendJson(res, 502, { ok: false, channel: channel, error: err.message }));
         }).catch((err) => sendJson(res, err.status || 500, { ok: false, error: err.message }));
+        return;
+      }
+
+      // ---------- S6.4 微信 iLink 实验性双向网关 ----------
+      if (pathname === "/api/wechat" || pathname.startsWith("/api/wechat/")) {
+        if (!isLoopback(req)) {
+          sendJson(res, 403, { ok: false, error: "微信网关只允许本机回环访问" });
+          return;
+        }
+
+        const requirePost = () => {
+          if (req.method === "POST") return true;
+          sendJson(res, 405, { ok: false, error: "只接受 POST" }, { Allow: "POST" });
+          return false;
+        };
+
+        if (pathname === "/api/wechat/status") {
+          if (req.method !== "GET" && req.method !== "HEAD") {
+            sendJson(res, 405, { ok: false, error: "只接受 GET" }, { Allow: "GET, HEAD" });
+            return;
+          }
+          const status = wechat.getStatus();
+          sendJson(res, status.status, status.data);
+          return;
+        }
+
+        if (pathname === "/api/wechat/qr/start") {
+          if (!requirePost()) return;
+          wechat.startQr().then((result) => sendJson(res, result.status, result.data))
+            .catch(() => sendJson(res, 500, { ok: false, error: "微信网关内部错误（本地账目未受影响）" }));
+          return;
+        }
+
+        if (pathname === "/api/wechat/qr/poll") {
+          if (!requirePost()) return;
+          wechat.pollQr().then((result) => sendJson(res, result.status, result.data))
+            .catch(() => sendJson(res, 500, { ok: false, error: "微信网关内部错误（本地账目未受影响）" }));
+          return;
+        }
+
+        if (pathname === "/api/wechat/gateway/start") {
+          if (!requirePost()) return;
+          const result = wechat.startGateway();
+          sendJson(res, result.status, result.data);
+          return;
+        }
+
+        if (pathname === "/api/wechat/gateway/stop") {
+          if (!requirePost()) return;
+          const result = wechat.stopGateway();
+          sendJson(res, result.status, result.data);
+          return;
+        }
+
+        if (pathname === "/api/wechat/pair-code") {
+          if (!requirePost()) return;
+          const result = wechat.createPairCode();
+          sendJson(res, result.status, result.data);
+          return;
+        }
+
+        if (pathname === "/api/wechat/sessions") {
+          if (req.method !== "GET" && req.method !== "HEAD") {
+            sendJson(res, 405, { ok: false, error: "只接受 GET" }, { Allow: "GET, HEAD" });
+            return;
+          }
+          const result = wechat.listSessions();
+          sendJson(res, result.status, result.data);
+          return;
+        }
+
+        const sessionMatch = pathname.match(/^\/api\/wechat\/sessions\/([^/]+)$/);
+        if (sessionMatch) {
+          if (req.method !== "DELETE") {
+            sendJson(res, 405, { ok: false, error: "只接受 DELETE" }, { Allow: "DELETE" });
+            return;
+          }
+          let sessionId = "";
+          try {
+            sessionId = decodeURIComponent(sessionMatch[1]);
+          } catch (err) {
+            sendJson(res, 400, { ok: false, error: "会话 ID 编码非法" });
+            return;
+          }
+          const result = wechat.unpair(sessionId);
+          sendJson(res, result.status, result.data);
+          return;
+        }
+
+        sendJson(res, 404, { ok: false, error: "未知微信网关接口" });
         return;
       }
 
@@ -565,7 +673,7 @@ function createHandler(cfg, store) {
         return;
       }
 
-      sendJson(res, 404, { ok: false, error: "未知接口", endpoints: healthPayload(cfg, store).endpoints });
+      sendJson(res, 404, { ok: false, error: "未知接口", endpoints: healthPayload(cfg, store, wechat).endpoints });
       return;
     }
 
@@ -580,7 +688,8 @@ function createHandler(cfg, store) {
 function start(overrides) {
   const cfg = config(overrides);
   const store = createStore(cfg);
-  const server = http.createServer(createHandler(cfg, store));
+  const wechat = createWechatGateway({ cfg: cfg, store: store });
+  const server = http.createServer(createHandler(cfg, store, wechat));
 
   return new Promise((resolve, reject) => {
     server.once("error", reject);
@@ -595,7 +704,10 @@ function start(overrides) {
         console.log("  小票 OCR：" + (cfg.ocr.configured ? "已配置（" + cfg.llm.visionModel + "）" : "未配置 → OCR 按钮不可用"));
         console.log("  飞书推送：" + (cfg.notify.feishu.configured ? "已配置" : "未配置") +
           " · QQ 推送：" + (cfg.notify.qq.configured ? "已配置" : "未配置"));
-        console.log("  说明：不会打印 API Key / Webhook；真实推送只在你点击按钮时发生。");
+        console.log("  微信网关：" + (cfg.wechat.enabled
+          ? "已启用（实验性，需在传令鸟页显式扫码/启动，不会自动长轮询）"
+          : "未启用（CAMPUSMATE_WECHAT_ILINK_ENABLED=0）"));
+        console.log("  说明：不会打印 API Key / Webhook / botToken；真实推送只在你点击按钮时发生。");
         console.log("");
       }
       resolve({
@@ -603,10 +715,14 @@ function start(overrides) {
         port: port,
         server: server,
         store: store,
-        close: () => new Promise((done) => server.close(() => {
-          store.close();
-          done();
-        }))
+        wechatGateway: wechat,
+        close: () => new Promise((done) => {
+          wechat.close();
+          server.close(() => {
+            store.close();
+            done();
+          });
+        })
       });
     });
   });

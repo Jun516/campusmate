@@ -21,7 +21,8 @@
     nl: "自然语言",
     receipt: "小票模拟",
     quick: "快捷键",
-    subscription: "订阅扣费"
+    subscription: "订阅扣费",
+    wechat: "微信网关"
   };
   var STUDY_XP_PER_HOUR = 10;
   var STUDY_XP_DAILY_CAP = 30;

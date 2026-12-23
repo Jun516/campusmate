@@ -1060,15 +1060,65 @@ assert(
     'S6.3 本地后端未连接时提示启动服务'
   );
   assert(
-    CM.render.WECHAT_PLAN_NOTE.indexOf('下一阶段') >= 0 &&
-      CM.render.WECHAT_PLAN_NOTE.indexOf('S6.4') >= 0 &&
-      CM.render.WECHAT_PLAN_NOTE.indexOf('双向微信网关') >= 0,
-    'S6.3 微信标注为下一阶段双向网关，不冒充已可推送'
+    CM.render.WECHAT_CARD_NOTE.indexOf("实验") >= 0 &&
+      CM.render.WECHAT_CARD_NOTE.indexOf("仅在本机") >= 0 &&
+      CM.render.WECHAT_CARD_NOTE.indexOf("企业微信") >= 0 &&
+      CM.render.WECHAT_CARD_NOTE.indexOf("context_token") >= 0,
+    'S6.4 微信网关卡片标注实验性、仅本机与非企业微信边界'
   );
   assert(
     CM.seed.CHANNELS.qq === 'QQ' && CM.seed.CHANNELS.wechat === '微信' &&
       CM.seed.buildScenario('saver').messenger.channel === 'feishu',
     'S6.3 传令鸟演示渠道 qq/wechat 未被误删'
+  );
+  assert(
+    CM.seed.SOURCES.wechat === '微信网关' &&
+      CM.model.addLedger({ finance: { ledger: [] } }, { note: '微信测试', amountCents: 1800, source: 'wechat' }).entry.source === 'wechat',
+    'S6.4 微信来源可在账本中识别且金额仍为整数分'
+  );
+
+  // ---------- S6.4：微信网关阶段文案、脱敏与提示 ----------
+  assert(
+    CM.render.wechatPhaseLabel('disabled') === '未启用' &&
+      CM.render.wechatPhaseLabel('waiting-qr') === '等待扫码' &&
+      CM.render.wechatPhaseLabel('scaned') === '已扫码' &&
+      CM.render.wechatPhaseLabel('need-verify') === '需验证' &&
+      CM.render.wechatPhaseLabel('confirmed') === '已确认' &&
+      CM.render.wechatPhaseLabel('expired') === '已过期' &&
+      CM.render.wechatPhaseLabel('polling') === '长轮询中' &&
+      CM.render.wechatPhaseLabel('session-expired') === '会话失效' &&
+      CM.render.wechatPhaseLabel('network-error') === '网络错误',
+    'S6.4 微信网关覆盖未启用/等待/扫码/验证/确认/过期/轮询/失效/网络错误文案'
+  );
+  assert(
+    CM.render.wechatHintText({ available: false }).indexOf('本地后端未连接') >= 0 &&
+      CM.render.wechatHintText({ available: true, enabled: false }).indexOf('CAMPUSMATE_WECHAT_ILINK_ENABLED') >= 0 &&
+      CM.render.wechatHintText({ available: true, enabled: true, configured: false }).indexOf('扫码登录') >= 0 &&
+      CM.render.wechatHintText({ available: true, enabled: true, configured: true, phase: 'session-expired' }).indexOf('会话已失效') >= 0,
+    'S6.4 微信网关提示覆盖未连接/未启用/未登录/会话失效'
+  );
+
+  const wechatUi0 = CM.sync.getWechatUi();
+  const forbiddenWechatKeys = ['botToken', 'contextToken', 'userId', 'ilinkBotId', 'accessToken', 'qrcode'];
+  assert(
+    typeof wechatUi0.phase === 'string' && Array.isArray(wechatUi0.sessions) &&
+      forbiddenWechatKeys.every((key) => !Object.prototype.hasOwnProperty.call(wechatUi0, key)),
+    'S6.4 微信网关展示状态不含 botToken / context_token / 原始用户 ID'
+  );
+  assert(
+    CM.render.wechatSessionLabel({ displayId: '微信用户 · abc123' }) === '微信用户 · abc123' &&
+      CM.render.wechatSessionLabel({ userId: 'raw-user-id-123456' }) === '微信用户',
+    'S6.4 微信会话只展示脱敏标识'
+  );
+  CM.sync.setWechatNotice('测试提示', 'ok');
+  assert(
+    CM.sync.getWechatUi().notice === '测试提示' && CM.sync.getWechatUi().noticeTone === 'ok',
+    'S6.4 微信网关提示只保存在内存展示状态'
+  );
+  const emptyUnpair = await CM.sync.wechatUnpair('');
+  assert(
+    emptyUnpair.ok === false && emptyUnpair.error.indexOf('缺少微信会话') >= 0,
+    'S6.4 缺少会话 ID 时解绑被拒绝且不发起请求'
   );
 
   console.log(`\n${passed} assertions passed`);

@@ -588,7 +588,51 @@
     "</div>";
   }
 
-  var WECHAT_PLAN_NOTE = "微信不在本轮真实推送范围：双向微信网关（iLink）计划在下一阶段 S6.4 接入；传令鸟里的「微信」只是本地演示渠道，不代表已可推送。";
+  var WECHAT_CARD_NOTE = "微信双向网关（实验）：基于微信 iLink 非公开能力，仅在本机运行；不是企业微信、公众号或稳定生产服务，不能保证离线主动推送，回复依赖近期会话 context_token。建议使用测试小号，不要用主号高频测试。";
+
+  var WECHAT_PHASE_LABELS = {
+    disabled: "未启用",
+    idle: "已就绪（未启动）",
+    "waiting-qr": "等待扫码",
+    scaned: "已扫码",
+    "need-verify": "需验证",
+    confirmed: "已确认",
+    expired: "已过期",
+    polling: "长轮询中",
+    "session-expired": "会话失效",
+    "network-error": "网络错误",
+    stopped: "已停止",
+    error: "失败"
+  };
+
+  function wechatPhaseLabel(phase) {
+    return WECHAT_PHASE_LABELS[String(phase || "")] || "未启用";
+  }
+
+  function wechatSessionLabel(session) {
+    var value = session && session.displayId ? String(session.displayId) : "微信用户";
+    return value.length > 24 ? value.slice(0, 24) + "…" : value;
+  }
+
+  function wechatHintText(ui) {
+    var state = ui || {};
+    if (!state.available) {
+      return "本地后端未连接：先运行 node server/index.js（仅本机回环）。网关默认关闭，不会自动连接微信。";
+    }
+    if (!state.enabled) {
+      return "微信网关未启用：在 campusmate/.env 设置 CAMPUSMATE_WECHAT_ILINK_ENABLED=1 后重启 node server/index.js；默认不会自动连接真实微信。";
+    }
+    if (!state.configured) {
+      return "还没有微信凭证：点击「扫码登录」并查询状态，或在 .env 填写 CAMPUSMATE_WECHAT_BOT_TOKEN / CAMPUSMATE_WECHAT_BOT_ID。";
+    }
+    if (state.running || state.phase === "polling") {
+      return "网关长轮询中：只处理已配对会话；网络错误会有限退避，不会无限快速重试。";
+    }
+    if (state.phase === "session-expired") {
+      return "微信会话已失效：请重新扫码登录后再启动；旧会话不会再处理消息。";
+    }
+    return "微信凭证已就绪：点击「启动网关」开始本机长轮询；停止后不再接收消息。";
+  }
 
   // S6.3：真实推送只支持飞书 / QQ；QQ 未配置时明确列出环境变量，不伪造成功。
   function notifyHintText(channel, syncInfo) {
@@ -622,6 +666,22 @@
     var notifyChannel = CM.sync && CM.sync.readPushChannel ? CM.sync.readPushChannel() : "feishu";
     var notifySelectedReady = notifyChannel === "qq" ? notifyQqReady : notifyFeishuReady;
     var notifyHint = notifyHintText(notifyChannel, syncInfo);
+    var wechatUi = CM.sync && CM.sync.getWechatUi ? CM.sync.getWechatUi() : {
+      available: false, enabled: false, configured: false, phase: "disabled",
+      pairedSessions: 0, drafts: 0, sessions: [], notice: "", noticeTone: ""
+    };
+    var wechatReady = Boolean(wechatUi.available && wechatUi.enabled);
+    var wechatCanPoll = wechatReady && Boolean(wechatUi.qrStatus || wechatUi.qrImage || wechatUi.qrText);
+    var wechatNoticeClass = "notify-result" +
+      (wechatUi.noticeTone === "ok" ? " is-ok" : wechatUi.noticeTone === "error" ? " is-error" : "");
+    var wechatSessionRows = (wechatUi.sessions || []).map(function (session) {
+      var when = session && session.pairedAt ? String(session.pairedAt).replace("T", " ").slice(0, 16) : "已配对";
+      return '<li class="wechat-session-row">' +
+        '<span class="wechat-session-id">' + esc(wechatSessionLabel(session)) + "</span>" +
+        '<span class="wechat-session-meta">' + esc(when) + " · 待确认草稿 " + (session && session.drafts ? session.drafts : 0) + "</span>" +
+        '<button type="button" class="mini-btn" data-wechat-unpair="' + esc(session && session.id ? session.id : "") + '">解绑</button>' +
+      "</li>";
+    }).join("");
     var firstUrgent = d.subscriptions.filter(function (sub) { return sub.daysLeft <= 3; })[0];
     var clock = seed.nowTime();
     var silentNow = CM.model.isSilentTime(state.messenger.dnd.start, state.messenger.dnd.end, clock);
@@ -726,7 +786,55 @@
         "</div>" +
         '<p class="notify-result" id="notifyResult" role="status" hidden></p>' +
         '<p class="disabled-hint" id="notifyHint">' + esc(notifyHint) + "</p>" +
-        '<p class="disabled-hint" id="notifyScopeNote">' + esc(WECHAT_PLAN_NOTE) + "</p>" +
+      "</article>" +
+
+      '<article class="px-card span-all" id="wechatGatewayCard">' +
+        cardHead("微信双向网关（实验）", badge("仅本机 · 实验性", "honest")) +
+        '<p class="card-note" id="wechatCardNote">' + esc(WECHAT_CARD_NOTE) + "</p>" +
+        '<div class="wechat-status-row">' +
+          '<span class="wechat-status-item">运行阶段 ' +
+            badge(wechatPhaseLabel(wechatUi.phase), wechatUi.phase === "polling" ? "ok" :
+              (["session-expired", "network-error", "error", "expired"].indexOf(wechatUi.phase) >= 0 ? "warn" : "muted")) +
+          "</span>" +
+          '<span class="wechat-status-item">已配对会话 ' + (Number(wechatUi.pairedSessions) || 0) + "</span>" +
+          '<span class="wechat-status-item">待确认草稿 ' + (Number(wechatUi.drafts) || 0) + "</span>" +
+          '<span class="wechat-status-item">凭证 ' +
+            badge(wechatUi.configured ? "已就绪" : "未就绪", wechatUi.configured ? "ok" : "muted") +
+          "</span>" +
+        "</div>" +
+        (wechatUi.qrImage
+          ? '<div class="wechat-qr"><img class="wechat-qr-img" id="wechatQrImage" alt="微信 iLink 登录二维码" src="' + esc(wechatUi.qrImage) + '"></div>'
+          : "") +
+        (!wechatUi.qrImage && wechatUi.qrText
+          ? '<pre class="wechat-qr-raw" id="wechatQrRaw" aria-label="二维码原始内容">' + esc(wechatUi.qrText) + "</pre>"
+          : "") +
+        (wechatUi.qrStatus
+          ? '<p class="disabled-hint" id="wechatQrStatus">扫码状态：' + esc(wechatPhaseLabel(wechatUi.qrStatus)) +
+            "（已扫码 / 需验证 / 已确认 / 已过期由服务端返回）</p>"
+          : "") +
+        (wechatUi.pairCode
+          ? '<p class="wechat-pair" id="wechatPairCode">配对码 <code>' + esc(wechatUi.pairCode) +
+            "</code>：在微信里发送「/pair " + esc(wechatUi.pairCode) + "」，10 分钟内有效且只能使用一次。</p>"
+          : "") +
+        '<div class="notify-row">' +
+          '<button type="button" class="px-btn" id="wechatPairCodeBtn"' + (wechatReady ? "" : " disabled") + ">生成配对码</button>" +
+          '<button type="button" class="px-btn" id="wechatQrStartBtn"' + (wechatReady ? "" : " disabled") + ">扫码登录</button>" +
+          '<button type="button" class="px-btn" id="wechatQrPollBtn"' + (wechatCanPoll ? "" : " disabled") + ">查询扫码状态</button>" +
+          '<button type="button" class="px-btn primary" id="wechatStartBtn"' +
+            (wechatReady && wechatUi.configured && !wechatUi.running ? "" : " disabled") + ">启动网关</button>" +
+          '<button type="button" class="px-btn" id="wechatStopBtn"' + (wechatUi.running ? "" : " disabled") + ">停止网关</button>" +
+          '<button type="button" class="px-btn" id="wechatSessionsBtn"' + (wechatReady ? "" : " disabled") + ">刷新会话</button>" +
+        "</div>" +
+        '<p class="' + wechatNoticeClass + '" id="wechatResult" role="status"' + (wechatUi.notice ? "" : " hidden") + ">" +
+          esc(wechatUi.notice || "") + "</p>" +
+        '<p class="disabled-hint" id="wechatHint">' + esc(wechatHintText(wechatUi)) + "</p>" +
+        (wechatUi.lastError
+          ? '<p class="disabled-hint" id="wechatError">最后错误：' + esc(wechatUi.lastError) + "</p>"
+          : "") +
+        '<ul class="wechat-session-list">' +
+          (wechatSessionRows || '<li class="empty-note">还没有已配对的微信会话</li>') +
+        "</ul>" +
+        '<p class="disabled-hint">微信里可发送：/pair 配对码、余额 / 今日支出（只读）、记账文本（先出草稿）、确认 编号、取消 编号。其他消息只返回帮助，不执行危险写操作。</p>' +
       "</article>" +
     "</div>";
   }
@@ -1078,7 +1186,10 @@
     renderAll: renderAll,
     syncErrorView: syncErrorView,
     notifyHintText: notifyHintText,
-    WECHAT_PLAN_NOTE: WECHAT_PLAN_NOTE,
+    WECHAT_CARD_NOTE: WECHAT_CARD_NOTE,
+    wechatPhaseLabel: wechatPhaseLabel,
+    wechatHintText: wechatHintText,
+    wechatSessionLabel: wechatSessionLabel,
     derive: derive,
     mascot: mascotSvg,
     money: money,

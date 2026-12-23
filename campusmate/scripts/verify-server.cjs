@@ -11,7 +11,9 @@ const path = require('path');
 const vm = require('vm');
 
 const { start } = require('../server/index.js');
+const { config } = require('../server/config.js');
 const notify = require('../server/notify.js');
+const { createWechatGateway } = require('../server/wechat-gateway.js');
 const SERVER_SCHEMA_VERSION = require('../server/shared.js').load().schemaVersion;
 
 const APP_ROOT = path.join(__dirname, '..');
@@ -85,6 +87,10 @@ async function main() {
     'CAMPUSMATE_QQ_APP_ID',
     'CAMPUSMATE_QQ_APP_SECRET',
     'CAMPUSMATE_QQ_GROUP_OPENID',
+    'CAMPUSMATE_WECHAT_ILINK_ENABLED',
+    'CAMPUSMATE_WECHAT_ILINK_BASE_URL',
+    'CAMPUSMATE_WECHAT_BOT_TOKEN',
+    'CAMPUSMATE_WECHAT_BOT_ID',
     'CAMPUSMATE_LOCAL_TOKEN'
   ].forEach((key) => {
     process.env[key] = '';
@@ -94,8 +100,85 @@ async function main() {
   const dataDirA = fs.mkdtempSync(path.join(os.tmpdir(), 'campusmate-server-a-'));
   const dataDirB = fs.mkdtempSync(path.join(os.tmpdir(), 'campusmate-server-b-'));
   const dataDirC = fs.mkdtempSync(path.join(os.tmpdir(), 'campusmate-server-c-'));
+  const dataDirD = fs.mkdtempSync(path.join(os.tmpdir(), 'campusmate-server-d-'));
   const serverA = await start({ port: 0, host: '127.0.0.1', dataDir: dataDirA, webhookEnabled: false, token: '', silent: true });
   const serverB = await start({ port: 0, host: '127.0.0.1', dataDir: dataDirB, webhookEnabled: true, token: 'demo-token', silent: true });
+
+  // S6.4：微信 iLink 全部用注入 mock，覆盖扫码、长轮询、发送与错误分类。
+  const wechatMock = {
+    qrMode: 'ok',
+    statusMode: 'wait',
+    updateMode: 'ok',
+    sendMode: 'ok',
+    updates: [],
+    sent: [],
+    qrImageContent: 'https://weixin.example.invalid/qr-login?ticket=secret-ticket',
+    updateCalls: 0,
+    cursorSeq: 0,
+    nextId: 1000
+  };
+
+  function wechatMockFetch(url, options, json) {
+    const sendFail = (status, data) => Promise.resolve({
+      ok: false,
+      status: status,
+      text: () => Promise.resolve(data ? JSON.stringify(data) : '')
+    });
+    const textOk = (text) => Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(text) });
+
+    if (url.indexOf('/ilink/bot/get_bot_qrcode') >= 0) {
+      if (wechatMock.qrMode === 'timeout') return new Promise(() => {});
+      if (wechatMock.qrMode === 'http500') return sendFail(500);
+      if (wechatMock.qrMode === 'not-json') return textOk('not-json');
+      if (wechatMock.qrMode === 'no-qrcode') return json({ base_resp: { ret: 0 } });
+      if (wechatMock.qrMode === 'business-error') return json({ ret: 40001, errmsg: 'invalid app' });
+      if (wechatMock.qrMode === 'direct-image') {
+        return json({ qrcode: 'qr-ticket-1', qrcode_img: 'data:image/png;base64,ZGlyZWN0LWltYWdl' });
+      }
+      return json({ qrcode: 'qr-ticket-1', qrcode_img_content: wechatMock.qrImageContent });
+    }
+
+    if (url.indexOf('/ilink/bot/get_qrcode_status') >= 0) {
+      if (wechatMock.statusMode === 'timeout') return new Promise(() => {});
+      if (wechatMock.statusMode === 'http500') return sendFail(500);
+      if (wechatMock.statusMode === 'not-json') return textOk('<html>oops</html>');
+      if (wechatMock.statusMode === 'confirmed') {
+        return json({ status: 'confirmed', bot_token: 'wechat-bot-token-1', ilink_bot_id: 'ilink-bot-1' });
+      }
+      if (wechatMock.statusMode === 'confirmed-no-token') return json({ status: 'confirmed' });
+      if (wechatMock.statusMode === 'need-verify') return json({ status: 'need_verifycode' });
+      if (wechatMock.statusMode === 'scaned') return json({ status: 'scaned' });
+      if (wechatMock.statusMode === 'expired') return json({ status: 'expired' });
+      if (wechatMock.statusMode === 'unknown') return json({ status: 'something_new' });
+      return json({ status: 'wait' });
+    }
+
+    if (url.indexOf('/ilink/bot/getupdates') >= 0) {
+      wechatMock.updateCalls += 1;
+      if (wechatMock.updateMode === 'timeout') return new Promise(() => {});
+      if (wechatMock.updateMode === 'http401') return sendFail(401, { errcode: -14, errmsg: 'session invalid' });
+      if (wechatMock.updateMode === 'http500') return sendFail(500);
+      if (wechatMock.updateMode === 'not-json') return textOk('stream closed');
+      const batch = wechatMock.updates.shift() || { msgs: [] };
+      wechatMock.cursorSeq += 1;
+      return json({ get_updates_buf: 'cursor-' + wechatMock.cursorSeq, msgs: batch.msgs || [] });
+    }
+
+    if (url.indexOf('/ilink/bot/sendmessage') >= 0) {
+      const payload = options && options.body ? JSON.parse(options.body) : null;
+      wechatMock.sent.push(payload);
+      if (wechatMock.sendMode === 'timeout') return new Promise(() => {});
+      if (wechatMock.sendMode === 'http401') return sendFail(401, { errcode: -14, errmsg: 'session invalid' });
+      if (wechatMock.sendMode === 'http403') return sendFail(403);
+      if (wechatMock.sendMode === 'http429') return sendFail(429, { errcode: 45009, errmsg: 'too frequent' });
+      if (wechatMock.sendMode === 'not-json') return textOk('ok');
+      if (wechatMock.sendMode === 'business-error') return json({ ret: 40001, errmsg: 'send rejected' });
+      if (wechatMock.sendMode === 'throw') return Promise.reject(new Error('network down'));
+      return json({ ret: 0 });
+    }
+
+    return json({});
+  }
 
   // S6：用 mock fetch 模拟模型 / OCR / 群机器人，全部走本机回环，不消耗真实额度。
   const mock = {
@@ -114,6 +197,10 @@ async function main() {
         text: () => Promise.resolve(JSON.stringify(data))
       });
       const reply = (content) => json({ choices: [{ message: { content: content } }] });
+
+      if (String(url).indexOf('ilinkai.weixin.qq.com') >= 0) {
+        return wechatMockFetch(String(url), options || {}, json);
+      }
 
       // QQ access token 与消息请求分开模拟，便于断言缓存与刷新。
       if (String(url).indexOf('/app/getAppAccessToken') >= 0) {
@@ -229,6 +316,51 @@ async function main() {
       }
     }
   });
+
+  const serverD = await start({
+    port: 0,
+    host: '127.0.0.1',
+    dataDir: dataDirD,
+    webhookEnabled: false,
+    token: '',
+    silent: true,
+    fetchImpl: mock.fetch,
+    notifyTimeoutMs: 200,
+    wechat: {
+      enabled: true,
+      baseUrl: 'https://ilinkai.weixin.qq.com',
+      botToken: '',
+      botId: '',
+      timeoutMs: 150,
+      pollTimeoutMs: 150,
+      qrTimeoutMs: 150
+    }
+  });
+  const wechatGateway = serverD.wechatGateway;
+
+  function queueWechat(text, overrides) {
+    const msg = Object.assign({
+      message_id: wechatMock.nextId++,
+      from_user_id: 'wx-user-a',
+      context_token: 'ctx-a-1',
+      item_list: [{ type: 1, text_item: { text: text } }]
+    }, overrides || {});
+    wechatMock.updates.push({ msgs: [msg] });
+    return msg;
+  }
+
+  function lastWechatText() {
+    const call = wechatMock.sent[wechatMock.sent.length - 1];
+    if (!call || !call.msg || !Array.isArray(call.msg.item_list)) return '';
+    return call.msg.item_list[0] && call.msg.item_list[0].text_item
+      ? String(call.msg.item_list[0].text_item.text || '')
+      : '';
+  }
+
+  async function wechatState() {
+    const res = await request(serverD.port, 'GET', '/api/state');
+    return JSON.parse(res.text);
+  }
 
   try {
     let res = await request(serverA.port, 'GET', '/api/health');
@@ -774,6 +906,506 @@ async function main() {
     res = await request(serverA.port, 'POST', '/api/ai/receipt-ocr', { image: tinyPng });
     ok(res.status === 503, 'S6 未配置视觉模型时 OCR 返回 503');
 
+    // ---------- S6.4：微信网关默认关闭与状态 ----------
+    res = await request(serverA.port, 'GET', '/api/wechat/status');
+    const wechatOff = JSON.parse(res.text);
+    ok(
+      res.status === 200 && wechatOff.ok === true && wechatOff.enabled === false &&
+        wechatOff.phase === 'disabled' && wechatOff.pairedSessions === 0,
+      'S6.4 默认关闭时微信网关状态只返回未启用且无配对'
+    );
+
+    res = await request(serverA.port, 'POST', '/api/wechat/qr/start');
+    const wechatOffStart = JSON.parse(res.text);
+    ok(
+      res.status === 503 && wechatOffStart.ok === false &&
+        wechatOffStart.error.indexOf('CAMPUSMATE_WECHAT_ILINK_ENABLED') >= 0,
+      'S6.4 未启用时扫码接口返回 503 与开关说明'
+    );
+
+    res = await request(serverD.port, 'GET', '/api/wechat/status');
+    const wechatIdle = JSON.parse(res.text);
+    ok(
+      res.status === 200 && wechatIdle.enabled === true && wechatIdle.configured === false &&
+        wechatIdle.phase === 'idle' && wechatIdle.running === false,
+      'S6.4 启用但未扫码时网关 idle 且未配置凭证'
+    );
+
+    res = await request(serverD.port, 'POST', '/api/wechat/gateway/start');
+    const wechatNoToken = JSON.parse(res.text);
+    ok(
+      res.status === 400 && wechatNoToken.ok === false &&
+        wechatNoToken.error.indexOf('CAMPUSMATE_WECHAT_BOT_TOKEN') >= 0,
+      'S6.4 没有 botToken 时启动网关被拒绝并提示凭证来源'
+    );
+
+    // ---------- S6.4：扫码开始、状态轮询与错误分类 ----------
+    wechatMock.qrMode = 'ok';
+    res = await request(serverD.port, 'POST', '/api/wechat/qr/start');
+    const qrStart = JSON.parse(res.text);
+    ok(
+      res.status === 200 && qrStart.ok === true && qrStart.status === 'wait' && qrStart.hasImage === true,
+      'S6.4 扫码登录返回等待状态与本地生成的二维码图片'
+    );
+    ok(
+      String(qrStart.qrImage).indexOf('data:image/png;base64,') === 0 &&
+        JSON.stringify(qrStart).indexOf('qr-ticket-1') < 0 &&
+        JSON.stringify(qrStart).indexOf('secret-ticket') < 0,
+      'S6.4 二维码只返回图片数据，不回显二维码票据与内容'
+    );
+
+    wechatMock.statusMode = 'wait';
+    res = await request(serverD.port, 'POST', '/api/wechat/qr/poll');
+    ok(res.status === 200 && JSON.parse(res.text).status === 'wait', 'S6.4 扫码状态：等待扫码');
+
+    wechatMock.statusMode = 'scaned';
+    res = await request(serverD.port, 'POST', '/api/wechat/qr/poll');
+    ok(res.status === 200 && JSON.parse(res.text).status === 'scaned', 'S6.4 扫码状态：已扫码');
+
+    wechatMock.statusMode = 'need-verify';
+    res = await request(serverD.port, 'POST', '/api/wechat/qr/poll');
+    ok(res.status === 200 && JSON.parse(res.text).status === 'need-verify', 'S6.4 扫码状态：需验证');
+
+    wechatMock.statusMode = 'confirmed';
+    res = await request(serverD.port, 'POST', '/api/wechat/qr/poll');
+    const qrConfirmed = JSON.parse(res.text);
+    ok(
+      res.status === 200 && qrConfirmed.status === 'confirmed' && qrConfirmed.configured === true,
+      'S6.4 扫码确认后只返回已配置布尔值'
+    );
+    ok(
+      JSON.stringify(qrConfirmed).indexOf('wechat-bot-token-1') < 0 &&
+        JSON.stringify(qrConfirmed).indexOf('ilink-bot-1') < 0,
+      'S6.4 扫码确认响应不泄漏 botToken 与 ilinkBotId'
+    );
+
+    res = await request(serverD.port, 'POST', '/api/wechat/gateway/start');
+    const gatewayStarted = JSON.parse(res.text);
+    ok(
+      res.status === 200 && gatewayStarted.ok === true && gatewayStarted.phase === 'polling',
+      'S6.4 凭证就绪后可显式启动长轮询'
+    );
+    res = await request(serverD.port, 'GET', '/api/wechat/status');
+    const gatewayRunning = JSON.parse(res.text);
+    ok(gatewayRunning.running === true && gatewayRunning.phase === 'polling', 'S6.4 启动后状态显示长轮询中');
+
+    res = await request(serverD.port, 'POST', '/api/wechat/gateway/stop');
+    const gatewayStopped = JSON.parse(res.text);
+    ok(
+      res.status === 200 && gatewayStopped.ok === true &&
+        gatewayStopped.running === false && gatewayStopped.phase === 'stopped',
+      'S6.4 停止网关后不再长轮询'
+    );
+
+    res = await request(serverD.port, 'POST', '/api/wechat/qr/start');
+    wechatMock.statusMode = 'expired';
+    res = await request(serverD.port, 'POST', '/api/wechat/qr/poll');
+    const qrExpired = JSON.parse(res.text);
+    ok(res.status === 200 && qrExpired.status === 'expired', 'S6.4 扫码状态：二维码过期');
+
+    await request(serverD.port, 'POST', '/api/wechat/qr/start');
+    wechatMock.statusMode = 'http500';
+    res = await request(serverD.port, 'POST', '/api/wechat/qr/poll');
+    ok(
+      res.status === 502 && JSON.parse(res.text).errorKind === 'server',
+      'S6.4 扫码状态轮询 5xx 归类为服务端错误'
+    );
+    await request(serverD.port, 'POST', '/api/wechat/qr/start');
+    wechatMock.statusMode = 'not-json';
+    res = await request(serverD.port, 'POST', '/api/wechat/qr/poll');
+    ok(
+      res.status === 502 && JSON.parse(res.text).errorKind === 'protocol',
+      'S6.4 扫码状态轮询非 JSON 归类为协议错误'
+    );
+
+    await request(serverD.port, 'POST', '/api/wechat/qr/start');
+    wechatMock.statusMode = 'confirmed-no-token';
+    res = await request(serverD.port, 'POST', '/api/wechat/qr/poll');
+    const qrNoToken = JSON.parse(res.text);
+    ok(
+      res.status === 502 && qrNoToken.ok === false &&
+        qrNoToken.error.indexOf('bot_token') >= 0,
+      'S6.4 已确认但缺少 bot_token 时明确失败而不是伪装成功'
+    );
+
+    const qrFailureCases = [
+      ['http500', 502, 'server'],
+      ['timeout', 502, 'timeout'],
+      ['not-json', 502, 'protocol'],
+      ['no-qrcode', 502, 'protocol'],
+      ['business-error', 502, 'protocol']
+    ];
+    for (const item of qrFailureCases) {
+      wechatMock.qrMode = item[0];
+      res = await request(serverD.port, 'POST', '/api/wechat/qr/start');
+      const payload = JSON.parse(res.text);
+      ok(
+        res.status === item[1] && payload.ok === false && payload.errorKind === item[2],
+        'S6.4 二维码开始失败分类：' + item[0] + ' → ' + item[2]
+      );
+    }
+
+    // 恢复可用凭证，继续测试消息链路。
+    wechatMock.qrMode = 'direct-image';
+    res = await request(serverD.port, 'POST', '/api/wechat/qr/start');
+    const directQr = JSON.parse(res.text);
+    ok(
+      res.status === 200 && directQr.hasImage === true &&
+        directQr.qrImage === 'data:image/png;base64,ZGlyZWN0LWltYWdl',
+      'S6.4 接口直接返回二维码图片时优先展示图片内容'
+    );
+
+    wechatMock.qrMode = 'ok';
+    wechatMock.statusMode = 'confirmed';
+    await request(serverD.port, 'POST', '/api/wechat/qr/start');
+    res = await request(serverD.port, 'POST', '/api/wechat/qr/poll');
+    ok(JSON.parse(res.text).status === 'confirmed', 'S6.4 重新扫码可恢复凭证');
+
+    // ---------- S6.4：配对、只读查询、草稿与确认状态机 ----------
+    const wechatBase = buildState();
+    await request(serverD.port, 'PUT', '/api/state', { state: wechatBase });
+    let expectedLedger = wechatBase.finance.ledger.length;
+
+    res = await request(serverD.port, 'POST', '/api/wechat/pair-code');
+    const pairA = JSON.parse(res.text);
+    ok(
+      res.status === 200 && pairA.ok === true && /^[A-Z0-9]{6}$/.test(pairA.code) &&
+        Boolean(pairA.expiresAt) && pairA.note.indexOf('/pair ' + pairA.code) >= 0,
+      'S6.4 配对码为 6 位短时效码并给出 /pair 用法'
+    );
+
+    queueWechat('余额', { from_user_id: 'wx-user-x', context_token: 'ctx-x-1' });
+    let poll = await wechatGateway.pollOnce({ manual: true });
+    ok(poll.ok && poll.processed === 1, 'S6.4 未配对消息仍会被游标消费');
+    ok(lastWechatText().indexOf('配对') >= 0, 'S6.4 未配对消息只回复配对提示，不进入问答或记账');
+    let remote = await wechatState();
+    ok(
+      remote.state.finance.ledger.length === expectedLedger &&
+        JSON.parse((await request(serverD.port, 'GET', '/api/wechat/status')).text).pairedSessions === 0,
+      'S6.4 未配对消息不写账也不产生配对会话'
+    );
+
+    queueWechat('/pair WRONG1', { from_user_id: 'wx-user-x', context_token: 'ctx-x-1' });
+    await wechatGateway.pollOnce({ manual: true });
+    ok(lastWechatText().indexOf('不正确') >= 0, 'S6.4 错误配对码被拒绝');
+
+    queueWechat('/pair ' + pairA.code, { message_id: 2001, context_token: 'ctx-a-1' });
+    await wechatGateway.pollOnce({ manual: true });
+    ok(lastWechatText().indexOf('配对成功') >= 0, 'S6.4 正确配对码完成会话绑定');
+    ok(
+      JSON.parse((await request(serverD.port, 'GET', '/api/wechat/status')).text).pairedSessions === 1,
+      'S6.4 配对成功后会话数量为 1'
+    );
+    ok(
+      wechatMock.sent[wechatMock.sent.length - 1].msg.context_token === 'ctx-a-1',
+      'S6.4 配对成功回复使用入站 context_token'
+    );
+
+    queueWechat('/pair ' + pairA.code, { from_user_id: 'wx-user-b', context_token: 'ctx-b-1' });
+    await wechatGateway.pollOnce({ manual: true });
+    ok(lastWechatText().indexOf('使用过') >= 0, 'S6.4 配对码重复使用被拒绝');
+    ok(
+      JSON.parse((await request(serverD.port, 'GET', '/api/wechat/status')).text).pairedSessions === 1,
+      'S6.4 重复配对码不会新增会话'
+    );
+
+    queueWechat('余额', { context_token: 'ctx-a-1' });
+    await wechatGateway.pollOnce({ manual: true });
+    ok(
+      lastWechatText().indexOf('本月预算') >= 0 && lastWechatText().indexOf('只读查询') >= 0,
+      'S6.4 已配对用户的余额查询直接返回结果且标注只读'
+    );
+
+    queueWechat('今日支出', { context_token: 'ctx-a-1' });
+    await wechatGateway.pollOnce({ manual: true });
+    ok(lastWechatText().indexOf('今日支出') >= 0, 'S6.4 今日支出查询只读返回');
+
+    remote = await wechatState();
+    ok(remote.state.finance.ledger.length === expectedLedger, 'S6.4 只读查询不增加账目');
+
+    const expenseMsg = queueWechat('晚饭 18', { context_token: 'ctx-a-1' });
+    await wechatGateway.pollOnce({ manual: true });
+    const draftReply = lastWechatText();
+    const draftCode = (draftReply.match(/编号\s*([A-Za-z0-9]+)/) || [])[1];
+    ok(
+      Boolean(draftCode) && draftReply.indexOf('¥18.00') >= 0 && draftReply.indexOf('确认') >= 0,
+      'S6.4 记账文本只生成带编号的待确认草稿'
+    );
+    remote = await wechatState();
+    ok(remote.state.finance.ledger.length === expectedLedger, 'S6.4 生成草稿不会直接写入账本');
+
+    wechatMock.updates.push({ msgs: [expenseMsg] });
+    const sentBeforeDuplicate = wechatMock.sent.length;
+    poll = await wechatGateway.pollOnce({ manual: true });
+    ok(
+      poll.ok && poll.processed === 0 && poll.skipped === 1 &&
+        wechatMock.sent.length === sentBeforeDuplicate,
+      'S6.4 重复消息 ID 被去重，不重复回复或生成草稿'
+    );
+
+    queueWechat('确认 ' + draftCode, { context_token: 'ctx-a-1' });
+    await wechatGateway.pollOnce({ manual: true });
+    ok(lastWechatText().indexOf('已入账') >= 0, 'S6.4 本人确认后草稿写入账本');
+    remote = await wechatState();
+    const writtenEntry = remote.state.finance.ledger[remote.state.finance.ledger.length - 1];
+    ok(
+      remote.state.finance.ledger.length === expectedLedger + 1 &&
+        writtenEntry.source === 'wechat' && writtenEntry.amountCents === 1800 &&
+        Number.isInteger(writtenEntry.amountCents),
+      'S6.4 微信入账来源可识别且金额为整数分'
+    );
+    ok(
+      Array.isArray(remote.versions) && remote.versions.length >= 1 && Boolean(remote.updatedAt),
+      'S6.4 微信入账保留版本备份并更新时间'
+    );
+    expectedLedger += 1;
+
+    queueWechat('确认 ' + draftCode, { context_token: 'ctx-a-1' });
+    await wechatGateway.pollOnce({ manual: true });
+    ok(
+      lastWechatText().indexOf('已经入账') >= 0 &&
+        (await wechatState()).state.finance.ledger.length === expectedLedger,
+      'S6.4 重复确认幂等，不会产生第二笔账'
+    );
+
+    queueWechat('奶茶 14', { context_token: 'ctx-a-1' });
+    await wechatGateway.pollOnce({ manual: true });
+    const cancelDraftReply = lastWechatText();
+    const cancelCode = (cancelDraftReply.match(/编号\s*([A-Za-z0-9]+)/) || [])[1];
+    queueWechat('取消 ' + cancelCode, { context_token: 'ctx-a-1' });
+    await wechatGateway.pollOnce({ manual: true });
+    ok(
+      lastWechatText().indexOf('已取消') >= 0 &&
+        (await wechatState()).state.finance.ledger.length === expectedLedger,
+      'S6.4 取消草稿不写账'
+    );
+    queueWechat('确认 ' + cancelCode, { context_token: 'ctx-a-1' });
+    await wechatGateway.pollOnce({ manual: true });
+    ok(
+      lastWechatText().indexOf('已取消') >= 0 &&
+        (await wechatState()).state.finance.ledger.length === expectedLedger,
+      'S6.4 已取消草稿再次确认仍不写账'
+    );
+
+    res = await request(serverD.port, 'POST', '/api/wechat/pair-code');
+    const pairB = JSON.parse(res.text);
+    queueWechat('/pair ' + pairB.code, { from_user_id: 'wx-user-b', context_token: 'ctx-b-1' });
+    await wechatGateway.pollOnce({ manual: true });
+    res = await request(serverD.port, 'GET', '/api/wechat/sessions');
+    const sessionsPayload = JSON.parse(res.text);
+    ok(
+      res.status === 200 && sessionsPayload.sessions.length === 2 &&
+        sessionsPayload.sessions.every((item) => item.displayId.indexOf('微信用户 ·') === 0) &&
+        JSON.stringify(sessionsPayload).indexOf('wx-user-') < 0,
+      'S6.4 会话列表只返回脱敏标识'
+    );
+
+    queueWechat('打印 2.5', { context_token: 'ctx-a-1' });
+    await wechatGateway.pollOnce({ manual: true });
+    const otherDraftCode = (lastWechatText().match(/编号\s*([A-Za-z0-9]+)/) || [])[1];
+    queueWechat('确认 ' + otherDraftCode, { from_user_id: 'wx-user-b', context_token: 'ctx-b-1' });
+    await wechatGateway.pollOnce({ manual: true });
+    ok(
+      lastWechatText().indexOf('不属于') >= 0 &&
+        (await wechatState()).state.finance.ledger.length === expectedLedger,
+      'S6.4 他人确认被拒绝且不写账'
+    );
+    queueWechat('确认 ' + otherDraftCode, { context_token: 'ctx-a-1' });
+    await wechatGateway.pollOnce({ manual: true });
+    ok(lastWechatText().indexOf('已入账') >= 0, 'S6.4 本人仍可确认自己的草稿');
+    expectedLedger += 1;
+
+    const sessionAId = sessionsPayload.sessions[0].id;
+    res = await request(serverD.port, 'DELETE', '/api/wechat/sessions/' + encodeURIComponent(sessionAId));
+    ok(res.status === 200 && JSON.parse(res.text).removed === true, 'S6.4 解绑微信会话返回成功');
+    queueWechat('余额', { from_user_id: 'wx-user-a', context_token: 'ctx-a-1' });
+    await wechatGateway.pollOnce({ manual: true });
+    ok(
+      lastWechatText().indexOf('配对') >= 0 &&
+        JSON.parse((await request(serverD.port, 'GET', '/api/wechat/status')).text).pairedSessions === 1,
+      'S6.4 解绑后旧会话不再处理消息'
+    );
+    ok(
+      (await wechatState()).state.finance.ledger.length === expectedLedger,
+      'S6.4 解绑与后续未配对消息都不影响账目'
+    );
+
+    // ---------- S6.4：长轮询 / 发送错误分类与脱敏 ----------
+    wechatMock.updateMode = 'timeout';
+    let updateResult = await wechatGateway.pollOnce({ manual: true });
+    ok(
+      updateResult.ok === false && updateResult.errorKind === 'timeout' && updateResult.timedOut === true,
+      'S6.4 getupdates 超时被归类为可退避错误'
+    );
+    wechatMock.updateMode = 'http500';
+    updateResult = await wechatGateway.pollOnce({ manual: true });
+    ok(updateResult.ok === false && updateResult.errorKind === 'server', 'S6.4 getupdates 5xx 归类为服务端错误');
+    wechatMock.updateMode = 'http401';
+    updateResult = await wechatGateway.pollOnce({ manual: true });
+    ok(updateResult.ok === false && updateResult.errorKind === 'auth', 'S6.4 getupdates 401 归类为会话失效');
+    wechatMock.updateMode = 'not-json';
+    updateResult = await wechatGateway.pollOnce({ manual: true });
+    ok(updateResult.ok === false && updateResult.errorKind === 'protocol', 'S6.4 getupdates 非 JSON 归类为协议错误');
+
+    res = await request(serverD.port, 'POST', '/api/wechat/pair-code');
+    const pairSend = JSON.parse(res.text);
+    queueWechat('/pair ' + pairSend.code, { from_user_id: 'wx-user-s', context_token: 'ctx-s-1' });
+    wechatMock.updateMode = 'ok';
+    await wechatGateway.pollOnce({ manual: true });
+
+    const sendFailureCases = [
+      ['http401', 'auth'],
+      ['http403', 'auth'],
+      ['http429', 'rate-limit'],
+      ['not-json', 'protocol'],
+      ['timeout', 'timeout'],
+      ['throw', 'network'],
+      ['business-error', 'protocol']
+    ];
+    for (let i = 0; i < sendFailureCases.length; i += 1) {
+      const item = sendFailureCases[i];
+      wechatMock.sendMode = item[0];
+      queueWechat('余额', { from_user_id: 'wx-user-s', context_token: 'ctx-s-1' });
+      await wechatGateway.pollOnce({ manual: true });
+      res = await request(serverD.port, 'GET', '/api/wechat/status');
+      const statusPayload = JSON.parse(res.text);
+      ok(
+        statusPayload.lastErrorKind === item[1] && Boolean(statusPayload.lastError),
+        'S6.4 sendmessage 错误分类：' + item[0] + ' → ' + item[1]
+      );
+    }
+    wechatMock.sendMode = 'ok';
+    ok(
+      (await wechatState()).state.finance.ledger.length === expectedLedger,
+      'S6.4 发送失败不会改动本地账目'
+    );
+
+    // ---------- S6.4：健康检查 / 状态 / 导出脱敏 ----------
+    res = await request(serverD.port, 'GET', '/api/health');
+    const healthD = JSON.parse(res.text);
+    const healthDText = JSON.stringify(healthD);
+    ok(
+      healthD.wechat.enabled === true && healthD.wechat.configured === true &&
+        typeof healthD.wechat.phase === 'string' && typeof healthD.wechat.pairedSessions === 'number',
+      'S6.4 健康检查只返回微信网关脱敏状态'
+    );
+    res = await request(serverD.port, 'GET', '/api/wechat/status');
+    const statusD = JSON.parse(res.text);
+    const statusDText = JSON.stringify(statusD);
+    ok(
+      healthDText.indexOf('wechat-bot-token-1') < 0 &&
+        healthDText.indexOf('ctx-a-1') < 0 && healthDText.indexOf('wx-user-') < 0 &&
+        healthDText.indexOf('qr-ticket-1') < 0 && healthDText.indexOf(dataDirD) < 0 &&
+        statusDText.indexOf('wechat-bot-token-1') < 0 &&
+        statusDText.indexOf('ctx-a-1') < 0 && statusDText.indexOf('wx-user-') < 0 &&
+        statusDText.indexOf(dataDirD) < 0,
+      'S6.4 健康检查与状态接口不泄漏 botToken、context_token、原始用户 ID 与绝对路径'
+    );
+
+    remote = await wechatState();
+    res = await request(serverD.port, 'POST', '/api/export/markdown', { state: remote.state });
+    ok(
+      res.text.indexOf('wechat-bot-token-1') < 0 &&
+        res.text.indexOf('ctx-a-1') < 0 && res.text.indexOf('wx-user-') < 0,
+      'S6.4 Markdown 业务导出不包含微信网关凭证或原始会话'
+    );
+    ok(
+      fs.existsSync(path.join(dataDirD, 'wechat-gateway.json')),
+      'S6.4 网关运行数据单独落在 server/data 的 wechat-gateway.json'
+    );
+
+    // ---------- S6.4：假时钟覆盖配对码过期、草稿过期、缺 context_token 与有限退避 ----------
+    const fakeNowRef = { value: Date.now() };
+    let fakeState = buildState();
+    const fakeStore = {
+      read: () => ({ state: fakeState }),
+      write: (next, text) => {
+        fakeState = next;
+        return { bytes: text.length };
+      }
+    };
+    const fakeDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'campusmate-server-e-'));
+    const fakeGateway = createWechatGateway({
+      cfg: config({
+        dataDir: fakeDataDir,
+        silent: true,
+        fetchImpl: mock.fetch,
+        wechat: {
+          enabled: true,
+          baseUrl: 'https://ilinkai.weixin.qq.com',
+          botToken: 'wechat-bot-token-1',
+          botId: '',
+          timeoutMs: 80,
+          pollTimeoutMs: 80,
+          qrTimeoutMs: 80
+        }
+      }),
+      store: fakeStore,
+      now: () => fakeNowRef.value
+    });
+
+    try {
+      let fakePair = fakeGateway.createPairCode().data;
+      fakeNowRef.value += 11 * 60 * 1000;
+      queueWechat('/pair ' + fakePair.code, { from_user_id: 'wx-fake-a', context_token: 'ctx-fake' });
+      await fakeGateway.pollOnce({ manual: true });
+      ok(lastWechatText().indexOf('已过期') >= 0, 'S6.4 配对码超过 10 分钟后被拒绝');
+
+      fakePair = fakeGateway.createPairCode().data;
+      queueWechat('/pair ' + fakePair.code, { from_user_id: 'wx-fake-a', context_token: 'ctx-fake' });
+      await fakeGateway.pollOnce({ manual: true });
+      ok(lastWechatText().indexOf('配对成功') >= 0, 'S6.4 假时钟下新配对码可用');
+      ok(
+        String(fakeGateway._debug().cursor).indexOf('cursor-') === 0,
+        'S6.4 getupdates 游标在处理后推进'
+      );
+
+      queueWechat('晚饭 18', { from_user_id: 'wx-fake-a', context_token: 'ctx-fake' });
+      await fakeGateway.pollOnce({ manual: true });
+      const fakeDraftCode = (lastWechatText().match(/编号\s*([A-Za-z0-9]+)/) || [])[1];
+      fakeNowRef.value += 16 * 60 * 1000;
+      const fakeLedgerBefore = fakeState.finance.ledger.length;
+      queueWechat('确认 ' + fakeDraftCode, { from_user_id: 'wx-fake-a', context_token: 'ctx-fake' });
+      await fakeGateway.pollOnce({ manual: true });
+      ok(
+        lastWechatText().indexOf('已过期') >= 0 && fakeState.finance.ledger.length === fakeLedgerBefore,
+        'S6.4 草稿超过 15 分钟后确认被拒绝且不写账'
+      );
+
+      fakePair = fakeGateway.createPairCode().data;
+      queueWechat('/pair ' + fakePair.code, { from_user_id: 'wx-fake-nc', context_token: '' });
+      await fakeGateway.pollOnce({ manual: true });
+      ok(
+        fakeGateway.getStatus().data.lastErrorKind === 'missing-context' &&
+          fakeGateway.getStatus().data.lastError.indexOf('会话凭证已过期') >= 0,
+        'S6.4 缺少 context_token 时返回会话凭证过期提示'
+      );
+      const fakeSentBefore = wechatMock.sent.length;
+      queueWechat('余额', { from_user_id: 'wx-fake-nc', context_token: '' });
+      await fakeGateway.pollOnce({ manual: true });
+      ok(
+        fakeGateway.getStatus().data.lastErrorKind === 'missing-context' &&
+          wechatMock.sent.length === fakeSentBefore,
+        'S6.4 缺少 context_token 时不伪造发送成功'
+      );
+
+      wechatMock.updateMode = 'timeout';
+      const updateCallsBefore = wechatMock.updateCalls;
+      fakeGateway.startGateway();
+      await new Promise((resolve) => setTimeout(resolve, 240));
+      const backoffStatus = fakeGateway.getStatus().data;
+      ok(
+        backoffStatus.running === true && backoffStatus.phase === 'network-error' &&
+          wechatMock.updateCalls - updateCallsBefore <= 2,
+        'S6.4 长轮询超时进入有限退避，不会无限快速重试'
+      );
+      fakeGateway.stopGateway();
+      wechatMock.updateMode = 'ok';
+    } finally {
+      fakeGateway.close();
+      fs.rmSync(fakeDataDir, { recursive: true, force: true });
+    }
+
     // ---------- S6：健康检查脱敏 ----------
     res = await request(serverC.port, 'GET', '/api/health');
     const healthC = JSON.parse(res.text);
@@ -800,9 +1432,11 @@ async function main() {
     await serverA.close();
     await serverB.close();
     await serverC.close();
+    await serverD.close();
     fs.rmSync(dataDirA, { recursive: true, force: true });
     fs.rmSync(dataDirB, { recursive: true, force: true });
     fs.rmSync(dataDirC, { recursive: true, force: true });
+    fs.rmSync(dataDirD, { recursive: true, force: true });
   }
 
   console.log(`\n${passed} server assertions passed`);

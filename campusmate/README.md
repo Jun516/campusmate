@@ -1,4 +1,4 @@
-# CampusMate S6.3 · 本地完整集成说明
+# CampusMate S6.4 · 本地完整集成说明
 
 CampusMate 是 TRAE 创造力大赛的像素掌机风校园记账 / 学习 / 待办 Demo。
 前端仍是零依赖原生 HTML/CSS/JS：双击 `index.html` 或 `python -m http.server` 即可运行；
@@ -11,7 +11,9 @@ S6 增加一个**可选的**本地 Node 后端，用来提供 SQLite 状态同�
 ## 1. 环境要求
 
 - Node.js **22.5+**（推荐 22.18+；`node:sqlite` 在 22.x 为实验特性，启动会打印一条 ExperimentalWarning，属正常现象）。
-- 无需 `npm install`：后端只用 `http` / `fs` / `path` / `crypto` / `node:sqlite` 内置模块。
+- 后端只用 `http` / `fs` / `path` / `crypto` / `node:sqlite` 内置模块；**唯一可选依赖**是 `qrcode`（S6.4 微信登录二维码图片）。
+  - `cd campusmate && npm install` 后，服务端可把 iLink 返回的二维码内容本地渲染成 PNG；
+  - 不安装 `qrcode` 也能启动，只是页面退化为展示接口返回的原始扫码内容与手动填写 `CAMPUSMATE_WECHAT_BOT_TOKEN` 的说明，不会引用外部二维码生成 API。
 - 低版本 Node（无 `node:sqlite`）会自动回退为 JSON 文件存储（`server/data/state.json` + `server/data/backups/`），功能一致。
 
 ## 2. 启动方式
@@ -70,7 +72,12 @@ node server/index.js
 | `CAMPUSMATE_QQ_APP_ID` | QQ 官方机器人 AppID |
 | `CAMPUSMATE_QQ_APP_SECRET` | QQ 官方机器人 AppSecret（只存服务端，前端/日志/导出均不可见） |
 | `CAMPUSMATE_QQ_GROUP_OPENID` | 目标群 openid（三项齐全才算已配置） |
+| `CAMPUSMATE_WECHAT_ILINK_ENABLED` | S6.4 微信 iLink 网关开关，默认 `0`；设为 `1` 才允许扫码 / 配对 / 启动网关 |
+| `CAMPUSMATE_WECHAT_ILINK_BASE_URL` | 默认 `https://ilinkai.weixin.qq.com`；实验性非公开能力，字段可能变化 |
+| `CAMPUSMATE_WECHAT_BOT_TOKEN` | 可选：已有凭证时手动填写；扫码登录成功后由服务端写入运行数据 |
+| `CAMPUSMATE_WECHAT_BOT_ID` | 可选：iLink 机器人标识，仅存服务端 |
 | `CAMPUSMATE_AI_TIMEOUT_MS` / `CAMPUSMATE_OCR_TIMEOUT_MS` | 可选超时，默认 15s / 25s |
+| `CAMPUSMATE_WECHAT_TIMEOUT_MS` / `CAMPUSMATE_WECHAT_POLL_TIMEOUT_MS` | 可选微信网关超时，默认 15s / 35s |
 
 `.env` 已被 `.gitignore` 忽略。`GET /api/health` 只返回 `ai.configured` / `ocr.configured` / `notify.feishu.configured` / `notify.qq.configured` 等布尔值、存储模式与数据目录名，不返回任何密钥、Webhook、QQ 凭证或绝对路径。
 
@@ -79,6 +86,7 @@ node server/index.js
 - SQLite：`campusmate/server/data/campusmate.sqlite3`
 - 上一版状态：SQLite 表 `state_versions`（保留最近 **10** 个版本；文件模式为 `server/data/backups/state-*.json`）
 - S5 导出产物：`server/data/campusmate-export-YYYY-MM-DD.md/.sql/.sqlite3`
+- S6.4 微信网关运行数据：`server/data/wechat-gateway.json`（botToken、游标、配对码、会话、context_token、去重集合、待确认草稿）；不进入业务导出与前端主存档。
 - 临时小票图片：**不落盘**。图片只在内存中压缩、转发给视觉模型后丢弃。
 
 `server/data/`、`*.sqlite3`、`.env` 均不提交 Git。
@@ -143,8 +151,44 @@ node server/index.js
 ## 7.1 企业微信已移除（S6.3）
 
 - 当前版本不再包含企业微信 Webhook 配置、服务端发送分支或前端渠道选项；`.env` 中的 `CAMPUSMATE_WECOM_WEBHOOK` 会被忽略，可删除。
-- 前端只会显示「飞书 / QQ」两个真实推送渠道；「传令鸟」页的微信渠道仍是 S4 的**本地演示状态**，页面已标注「双向微信网关计划在下一阶段 S6.4 接入」，不代表已可推送。
+- 前端只会显示「飞书 / QQ」两个真实推送渠道；「传令鸟」页的微信渠道仍是 S4 的**本地演示状态**，真实双向能力见下一节 S6.4 微信网关卡片。
 - 本次调整不改 SQLite schema、不改同步冲突策略、不改记账 / XP / OCR / 导入导出规则。
+
+## 7.2 微信 iLink 双向网关（S6.4，实验性）
+
+> 仅本机运行、实验性，依赖微信 iLink 非公开能力；**不是**企业微信、公众号或稳定生产服务。不能保证离线主动推送，回复依赖近期会话的 `context_token`。建议使用测试小号，不要用主号高频测试。
+
+**启用步骤**
+1. `campusmate/.env` 设置 `CAMPUSMATE_WECHAT_ILINK_ENABLED=1`（默认 `0`），需要二维码图片时先 `npm install`（安装可选依赖 `qrcode`）。
+2. 重启 `node server/index.js`，打开「传令鸟」页的「微信双向网关（实验）」卡片。
+3. 点击「扫码登录」→ 用微信扫码 → 点击「查询扫码状态」；扫码状态覆盖等待扫码、已扫码、需验证、已确认、已过期。
+4. 凭证就绪后点击「启动网关」开始本机长轮询；「停止网关」后不再接收消息。
+5. 点击「生成配对码」，在微信里发送 `/pair 配对码`（10 分钟有效、一次性）。
+
+**微信内命令**
+
+| 消息 | 行为 |
+|---|---|
+| `/pair 配对码` | 绑定当前微信会话；错误、过期、重复使用都会被拒绝 |
+| 余额 / 今日支出 / 本月支出 | 只读查询，直接从服务端存档派生，不写账 |
+| `晚饭 18` 这类记账文本 | 只生成待确认草稿与 4 位编号，**不直接落账** |
+| `确认 编号` | 仅本人、未过期、未重复确认才写入账本；来源记为 `wechat` |
+| `取消 编号` | 取消草稿，不写账；重复取消幂等 |
+| 其他消息 | 返回简短帮助，不执行任何危险写操作 |
+
+**安全与数据边界**
+- `botToken`、`ilinkBotId`、`get_updates_buf` 游标、配对码、已绑定会话、`context_token`、消息去重集合与待确认草稿，统一保存在 `server/data/wechat-gateway.json`（已被 `.gitignore` 忽略）。
+- 不写入浏览器 localStorage 主存档，不进入 Markdown / SQLite 业务导出；`GET /api/health`、`GET /api/wechat/status` 与前端只看到运行阶段、是否已配置、配对数量等脱敏状态。
+- 未配对用户的消息不进入问答、解析或记账；`context_token` 只在配对成功后缓存。
+- 微信记账走服务端领域写入：读取当前 SQLite / 文件状态 → 复用 `model.addLedger()` 与 `parser.parseNl()` → `normalize()` → 覆盖前版本备份；**不会**调用整份 `PUT /api/state` 覆盖。
+- 缺少 `context_token` 时返回「会话凭证已过期，请先在微信里发一条消息」，不会伪造发送成功。
+- 长轮询超时 / 5xx / 401 / 403 / 频控有限退避；401/403 与会话失效停止轮询并要求重新扫码；错误信息不含 botToken、完整 Authorization、二维码敏感参数或服务器绝对路径。
+- 默认不自动连接真实微信：只有显式点击「启动网关」或调用 `POST /api/wechat/gateway/start` 才长轮询。
+
+**本地管理 API**（回环 + 可选 `X-CampusMate-Token`）
+`GET /api/wechat/status`、`POST /api/wechat/qr/start`、`POST /api/wechat/qr/poll`、`POST /api/wechat/gateway/start`、`POST /api/wechat/gateway/stop`、`POST /api/wechat/pair-code`、`GET /api/wechat/sessions`、`DELETE /api/wechat/sessions/:id`。
+
+**未真机验证**：本轮自动化全部使用注入 mock fetch，未进行真实微信扫码和收发。真机还缺可扫码的微信测试号、真实 iLink 响应字段、`context_token` 有效期、频控与账号风控验证；协议差异隔离在 `server/wechat-ilink.js`，具体未确认字段记录在 `HANDOFF.md`。
 
 ## 8. 普通对话确认与滚动（S6.1）
 
@@ -169,16 +213,16 @@ node server/index.js
 
 ```powershell
 # 仓库根目录
-node campusmate/scripts/verify-core.cjs      # 前端纯逻辑断言（211 项：v5→v6、学习规则、OCR 草稿、导出、S6.2 冲突策略、S6.3 渠道回退与推送文案）
-node campusmate/scripts/verify-server.cjs    # 后端接口断言（88 项：临时端口 + 临时数据库 + mock fetch + schemaVersion + QQ 出站/err_code）
+node campusmate/scripts/verify-core.cjs      # 前端纯逻辑断言（218 项：v5→v6、学习规则、OCR 草稿、导出、S6.2 冲突策略、S6.3 渠道回退、S6.4 微信阶段/脱敏）
+node campusmate/scripts/verify-server.cjs    # 后端接口断言（164 项：临时端口 + 临时数据库 + mock fetch + schemaVersion + QQ 出站 + 微信 iLink mock 网关）
 ```
 
-两组测试都不会访问真实模型、OCR 或群机器人，不消耗任何额度；`verify-server.cjs` 启动前会清空真实 LLM/Webhook 环境变量。结束后自动关闭临时端口并删除临时数据目录。
+两组测试都不会访问真实模型、OCR、群机器人或微信 iLink，不消耗任何额度；`verify-server.cjs` 启动前会清空真实 LLM / Webhook / QQ / 微信环境变量。结束后自动关闭临时端口、长轮询定时器并删除临时数据目录。
 
 浏览器侧：
 
 ```js
-CM.debug.selfCheck()   // 控制台执行，返回全部 36 项检查与通过状态
+CM.debug.selfCheck()   // 控制台执行，返回全部 38 项检查与通过状态
 ```
 
 ## 11. 演示路径（本地完整闭环）
@@ -192,10 +236,11 @@ CM.debug.selfCheck()   // 控制台执行，返回全部 36 项检查与通过�
 7. S6.2：先把后端存档改旧（或停掉后端后再启动旧版本），刷新页面应出现「未解决的同步冲突」，本地存档不被覆盖；点「保留本地并上传」后状态变为「已同步」。
 8. S6.2：把 `PUT /api/state` 模拟为 400，点「立即保存到后端」应显示「后端版本或存档校验失败」与「立即重试」，并提示重启后端。覆盖前备份可在存档页一键恢复。
 9. S6.3：旧浏览器若保存过 `notifyChannel=wecom`，打开后推送下拉应自动回退「飞书」；选择 QQ 未配置时应看到三项环境变量提示；QQ 已配置但平台拒绝时应显示具体原因与「本地账目未受影响」。
+10. S6.4：`.env` 开启 `CAMPUSMATE_WECHAT_ILINK_ENABLED=1` 后重启，传令鸟页出现「微信双向网关（实验）」卡片；扫码登录状态可查询，配对码可在微信内 `/pair`；记账文本只出草稿，发送「确认 编号」后才写入账本；解绑后旧会话不再处理消息。
 
 ## 12. 定时能力说明
 
-「长期规矩」只保存提醒规则文本，**不会自动定时执行**；S6 / S6.1 / S6.2 / S6.3 的推送均为手动单向触发。每分钟推送、定时任务与「本地/云端自动推送」不在当前范围，属于后续 Backlog，页面不会展示「已开启自动推送」之类没有后端调度支撑的状态。
+「长期规矩」只保存提醒规则文本，**不会自动定时执行**；S6 / S6.1 / S6.2 / S6.3 / S6.4 的推送均为手动单向触发，微信网关也只在手动启动后长轮询。每分钟推送、定时任务与「本地/云端自动推送」不在当前范围，属于后续 Backlog，页面不会展示「已开启自动推送」之类没有后端调度支撑的状态。
 
 ## 13. S6.2 范围
 
@@ -203,11 +248,11 @@ CM.debug.selfCheck()   // 控制台执行，返回全部 36 项检查与通过�
 - 包含：冲突决策表、覆盖前备份与恢复、有限自动重试、400 schema 错误横幅、`keepalive` 补存、服务端 `schemaVersion` 可观测。
 - **不包含**：云端定时任务、多端实时字段合并、CRDT、多用户账号 / 权限体系；仍为最后写入优先。
 
-## 14. S6.3 范围
+## 14. S6.3 / S6.4 范围
 
-- 只做**渠道收敛与 QQ 单向出站**：移除企业微信真实推送，保留飞书，新增 QQ 官方机器人手动测试消息与摘要推送。
-- 包含：旧 `notifyChannel=wecom` 安全回退、QQ token 内存缓存与提前刷新、QQ 错误矩阵（频控 / 额度 / 401 / 403 / 超时 / 非 2xx / 非 JSON）、前端诚实限制说明。
-- **不包含**：微信 iLink 扫码 / 长轮询 / 配对 / 双向对话（S6.4）、QQ WebSocket/Webhook 入站、@机器人回复、AI 对话、扫码绑定、QQ SDK 或新 npm 依赖；不改 schema、同步策略与记账规则。
+- **S6.3**：移除企业微信真实推送，保留飞书，新增 QQ 官方机器人手动测试消息与摘要推送；包含旧 `notifyChannel=wecom` 安全回退、QQ token 缓存与错误矩阵（频控 / 额度 / 401 / 403 / 超时 / 非 2xx / 非 JSON）、前端诚实限制说明。
+- **S6.4**：微信 iLink 实验性双向网关（mock 闭环）。包含二维码开始 / 状态轮询、配对码、长轮询游标、消息去重、`context_token` 缓存、只读查询、记账草稿、本人确认 / 取消状态机、解绑、运行阶段与错误分类；服务端复用 `parser` / `model` / `normalize` 写账并保留版本备份。
+- **不包含**：企业微信、公众号、Server酱、QQ 入站 / WebSocket / Webhook、微信群机器人、朋友圈、图片 / OCR 入站、语音消息、定时主动推送、云端部署或公网回调；不改 SQLite schema、同步冲突策略与既有记账 / XP 规则。
 
 ## 15. 已知限制
 
@@ -217,4 +262,5 @@ CM.debug.selfCheck()   // 控制台执行，返回全部 36 项检查与通过�
 4. `node:sqlite` 在 Node 22 为实验特性；低版本自动退化为 JSON 文件存储。
 5. 群机器人推送为单向手动触发，没有重试队列、投递状态机与定时调度。
 6. 聊天吸底按「距底部 ≤ 24px」判定；停在历史中间时，普通状态刷新会保持原位，需要发送新消息或手动滚到底部。
-7. QQ 主动消息受官方频控 / 额度 / 群主主动发言开关限制；微信、公众号、飞书双向机器人与 Markdown 双向同步尚未实现。
+7. QQ 主动消息受官方频控 / 额度 / 群主主动发言开关限制；公众号、飞书双向机器人与 Markdown 双向同步尚未实现。
+8. 微信 iLink 属于实验性非官方接入：未真机验证真实字段、`context_token` 有效期与账号风控；`qrcode` 未安装时只能展示原始扫码内容；建议使用测试小号，不承诺离线主动推送。

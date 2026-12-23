@@ -1900,6 +1900,97 @@
     });
   }
 
+  function wechatResult(res, successText) {
+    if (!res || !res.ok) {
+      var message = (res && res.error) || "微信网关请求失败";
+      CM.sync.setWechatNotice(message, "error");
+      render();
+      return false;
+    }
+    CM.sync.setWechatNotice(successText ? successText(res.data || {}) : "操作完成", "ok");
+    render();
+    return true;
+  }
+
+  function onWechatPairCode() {
+    CM.sync.setWechatNotice("正在生成配对码…", "");
+    render();
+    CM.sync.wechatPairCode().then(function (res) {
+      wechatResult(res, function (data) {
+        return "配对码已生成：" + (data.code || "") + "（10 分钟内有效，只能使用一次）。";
+      });
+    });
+  }
+
+  function onWechatQrStart() {
+    CM.sync.setWechatNotice("正在向微信 iLink 申请二维码…", "");
+    render();
+    CM.sync.wechatQrStart().then(function (res) {
+      wechatResult(res, function (data) {
+        return data.hasImage
+          ? "二维码已生成：请用微信扫码，然后点击「查询扫码状态」。"
+          : "未能本地生成二维码图片，已展示接口返回的原始扫码内容；也可在 .env 手动填写 botToken。";
+      });
+    });
+  }
+
+  function onWechatQrPoll() {
+    CM.sync.setWechatNotice("正在查询扫码状态…", "");
+    render();
+    CM.sync.wechatQrPoll().then(function (res) {
+      var label = CM.render && CM.render.wechatPhaseLabel
+        ? CM.render.wechatPhaseLabel(res && res.data ? res.data.status : "")
+        : "等待扫码";
+      var ok = wechatResult(res, function () { return "扫码状态：" + label + "。"; });
+      if (ok && res.data && res.data.status === "confirmed") {
+        CM.sync.wechatSessions().then(function () { render(); });
+      }
+    });
+  }
+
+  function onWechatStart() {
+    CM.sync.setWechatNotice("正在启动本机长轮询…", "");
+    render();
+    CM.sync.wechatGatewayStart().then(function (res) {
+      wechatResult(res, function () { return "网关已启动：长轮询中，只处理已配对会话。"; });
+    });
+  }
+
+  function onWechatStop() {
+    CM.sync.setWechatNotice("正在停止网关…", "");
+    render();
+    CM.sync.wechatGatewayStop().then(function (res) {
+      wechatResult(res, function () { return "网关已停止：不再接收微信消息，本地账目未受影响。"; });
+    });
+  }
+
+  function onWechatSessions() {
+    CM.sync.setWechatNotice("正在刷新已配对会话…", "");
+    render();
+    CM.sync.wechatSessions().then(function (res) {
+      wechatResult(res, function (data) {
+        return "已刷新会话：" + ((data.sessions || []).length) + " 个（脱敏显示）。";
+      });
+    });
+  }
+
+  function onWechatUnpair(id) {
+    if (!id) return;
+    askConfirm({
+      mandatory: true,
+      title: "解绑微信会话",
+      body: "解绑后该微信用户的消息将不再处理，待确认草稿会取消；不会删除本地账本或其他存档。",
+      okText: "确认解绑"
+    }).then(function (ok) {
+      if (!ok) return;
+      CM.sync.setWechatNotice("正在解除绑定…", "");
+      render();
+      CM.sync.wechatUnpair(id).then(function (res) {
+        wechatResult(res, function () { return "已解绑该微信会话，旧会话不再处理消息。"; });
+      });
+    });
+  }
+
   function findLearnedRule(id) {
     var found = null;
     (app.state.finance.learnedRules || []).forEach(function (rule) {
@@ -2911,7 +3002,7 @@
       var quotaFailure = notifyFailureMessage("qq", {
         data: { ok: false, error: "QQ 主动消息被限制（code=304003）：可能是主动消息额度不足" }
       });
-      var scopeNote = CM.render.WECHAT_PLAN_NOTE;
+      var scopeNote = CM.render.WECHAT_CARD_NOTE;
       var failureTexts = [tokenFailure, rateFailure, quotaFailure];
       notifyCopyOk =
         qqMissingHint.indexOf("CAMPUSMATE_QQ_APP_ID") >= 0 &&
@@ -2926,7 +3017,8 @@
         rateFailure.indexOf("频率") >= 0 && rateFailure.indexOf("本地账目未受影响") >= 0 &&
         quotaFailure.indexOf("额度") >= 0 && quotaFailure.indexOf("本地账目未受影响") >= 0 &&
         failureTexts.every(function (text) { return text.indexOf("重启") < 0; }) &&
-        scopeNote.indexOf("下一阶段") >= 0 && scopeNote.indexOf("S6.4") >= 0;
+        scopeNote.indexOf("实验") >= 0 && scopeNote.indexOf("企业微信") >= 0 &&
+        scopeNote.indexOf("iLink") >= 0 && scopeNote.indexOf("context_token") >= 0;
       notifyCopyDetail = "QQ 未配置变量=" + (qqMissingHint.indexOf("CAMPUSMATE_QQ_APP_ID") >= 0) +
         " / 受限说明=" + (qqReadyHint.indexOf("频控") >= 0 && qqReadyHint.indexOf("额度") >= 0) +
         " / mock 成功=" + successText +
@@ -2934,11 +3026,85 @@
         " / 频控错误=" + (rateFailure.indexOf("频率") >= 0) +
         " / 额度错误=" + (quotaFailure.indexOf("额度") >= 0) +
         " / 无重启提示=" + failureTexts.every(function (text) { return text.indexOf("重启") < 0; }) +
-        " / 微信下一阶段=" + (scopeNote.indexOf("S6.4") >= 0);
+        " / 微信实验边界=" + (scopeNote.indexOf("iLink") >= 0);
     } catch (err) {
       notifyCopyDetail = "推送文案异常：" + err.message;
     }
     push("S6.3 QQ 配置与平台错误文案", notifyCopyOk, notifyCopyDetail);
+
+    // S6.4：微信双向网关卡片、阶段文案与实验性边界
+    var wechatUiOk = false;
+    var wechatUiDetail = "微信网关卡片不可用";
+    try {
+      var wechatCard = qs("wechatGatewayCard");
+      var wechatHintNode = qs("wechatHint");
+      var wechatResultNode = qs("wechatResult");
+      var wechatButtons = wechatCard ? wechatCard.querySelectorAll("button").length : 0;
+      var phaseOk =
+        CM.render.wechatPhaseLabel("disabled") === "未启用" &&
+        CM.render.wechatPhaseLabel("waiting-qr") === "等待扫码" &&
+        CM.render.wechatPhaseLabel("scaned") === "已扫码" &&
+        CM.render.wechatPhaseLabel("need-verify") === "需验证" &&
+        CM.render.wechatPhaseLabel("confirmed") === "已确认" &&
+        CM.render.wechatPhaseLabel("expired") === "已过期" &&
+        CM.render.wechatPhaseLabel("polling") === "长轮询中" &&
+        CM.render.wechatPhaseLabel("session-expired") === "会话失效" &&
+        CM.render.wechatPhaseLabel("network-error") === "网络错误";
+      var offlineHint = CM.render.wechatHintText({ available: false });
+      var noCredHint = CM.render.wechatHintText({ available: true, enabled: true, configured: false });
+      var expiredHint = CM.render.wechatHintText({ available: true, enabled: true, configured: true, phase: "session-expired" });
+      var disabledHint = CM.render.wechatHintText({ available: true, enabled: false });
+      var uiSnapshot = CM.sync.getWechatUi();
+      wechatUiOk = Boolean(wechatCard) && Boolean(wechatHintNode) && Boolean(wechatResultNode) &&
+        wechatButtons >= 6 && phaseOk &&
+        offlineHint.indexOf("本地后端未连接") >= 0 &&
+        noCredHint.indexOf("扫码登录") >= 0 &&
+        expiredHint.indexOf("会话已失效") >= 0 &&
+        disabledHint.indexOf("CAMPUSMATE_WECHAT_ILINK_ENABLED") >= 0 &&
+        CM.render.WECHAT_CARD_NOTE.indexOf("仅在本机") >= 0 &&
+        CM.render.WECHAT_CARD_NOTE.indexOf("企业微信") >= 0 &&
+        CM.render.WECHAT_CARD_NOTE.indexOf("context_token") >= 0 &&
+        Boolean(uiSnapshot) && typeof uiSnapshot.phase === "string";
+      wechatUiDetail = "卡片=" + Boolean(wechatCard) + " / 按钮=" + wechatButtons +
+        " / 阶段文案=" + phaseOk + " / 未启用提示=" + (disabledHint.indexOf("CAMPUSMATE_WECHAT_ILINK_ENABLED") >= 0) +
+        " / 未登录提示=" + (noCredHint.indexOf("扫码登录") >= 0) +
+        " / 会话失效提示=" + (expiredHint.indexOf("会话已失效") >= 0) +
+        " / 当前阶段=" + (uiSnapshot && uiSnapshot.phase);
+    } catch (err) {
+      wechatUiDetail = "微信网关卡片异常：" + err.message;
+    }
+    push("S6.4 微信网关卡片与状态文案", wechatUiOk, wechatUiDetail);
+
+    // S6.4：网关状态不落主存档、不含 botToken / context_token / 原始用户 ID
+    var wechatSafeOk = false;
+    var wechatSafeDetail = "微信网关脱敏检查不可用";
+    try {
+      var wechatSnapshot = CM.sync.getWechatUi();
+      var forbiddenKeys = ["botToken", "contextToken", "userId", "ilinkBotId", "accessToken", "qrcode"];
+      var leakedKeys = forbiddenKeys.filter(function (key) {
+        return Object.prototype.hasOwnProperty.call(wechatSnapshot, key);
+      });
+      var localWechatKeys = [];
+      if (window.localStorage && typeof window.localStorage.key === "function") {
+        for (var li = 0; li < window.localStorage.length; li += 1) {
+          var keyName = window.localStorage.key(li);
+          if (keyName && /wechat|bot_?token|context_token/i.test(keyName)) localWechatKeys.push(keyName);
+        }
+      }
+      var maskedLabel = CM.render.wechatSessionLabel({ displayId: "微信用户 · abc123" });
+      var rawLabel = CM.render.wechatSessionLabel({ userId: "raw-user-id-123456" });
+      wechatSafeOk = leakedKeys.length === 0 && localWechatKeys.length === 0 &&
+        maskedLabel === "微信用户 · abc123" && rawLabel === "微信用户" &&
+        typeof CM.sync.wechatPairCode === "function" && typeof CM.sync.wechatUnpair === "function" &&
+        wechatSnapshot.sessions.length === 0;
+      wechatSafeDetail = "敏感字段=" + (leakedKeys.join("/") || "无") +
+        " / localStorage 微信键=" + localWechatKeys.length +
+        " / 会话脱敏=" + (rawLabel === "微信用户") +
+        " / 解绑接口=" + (typeof CM.sync.wechatUnpair === "function");
+    } catch (err) {
+      wechatSafeDetail = "微信网关脱敏异常：" + err.message;
+    }
+    push("S6.4 微信网关脱敏与本地存储", wechatSafeOk, wechatSafeDetail);
 
     var ok = checks.every(function (check) { return check.pass; });
     var result = { ok: ok, checks: checks, checkedAt: nowIso() };
@@ -3197,6 +3363,50 @@
         if (target.closest("#notifyBriefingBtn")) {
           event.preventDefault();
           onNotifyBriefing();
+          return;
+        }
+
+        if (target.closest("#wechatPairCodeBtn")) {
+          event.preventDefault();
+          onWechatPairCode();
+          return;
+        }
+
+        if (target.closest("#wechatQrStartBtn")) {
+          event.preventDefault();
+          onWechatQrStart();
+          return;
+        }
+
+        if (target.closest("#wechatQrPollBtn")) {
+          event.preventDefault();
+          onWechatQrPoll();
+          return;
+        }
+
+        if (target.closest("#wechatStartBtn")) {
+          event.preventDefault();
+          onWechatStart();
+          return;
+        }
+
+        if (target.closest("#wechatStopBtn")) {
+          event.preventDefault();
+          onWechatStop();
+          return;
+        }
+
+        if (target.closest("#wechatSessionsBtn")) {
+          event.preventDefault();
+          onWechatSessions();
+          return;
+        }
+
+        var wechatUnpairBtn = target.closest("[data-wechat-unpair]");
+        if (wechatUnpairBtn) {
+          event.preventDefault();
+          onWechatUnpair(wechatUnpairBtn.getAttribute("data-wechat-unpair"));
+          return;
         }
       });
     }

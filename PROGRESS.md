@@ -10,11 +10,11 @@
 
 | 项目 | 内容 |
 |---|---|
-| 当前阶段 | S6.2 同步防丢补丁已完成，待独立复验；未执行 Git commit |
-| 状态 | S1–S6.2 已完成；核心 199/199、后端 62/62、桌面与 390px 浏览器自检 34/34 PASS，浏览器专项 10/10 + 文案复验 6/6 |
+| 当前阶段 | S6.4 微信 iLink 实验性双向网关已完成 mock 闭环并通过主助手独立复验，准备提交 |
+| 状态 | S1–S6.4 已完成；核心 218/218、后端 164/164、浏览器自检 38/38 PASS（390×844 与 1440×900，console error 0） |
 | 当前存储 Key | `campusmate_trae_v1_state`（schemaVersion v6，含 `preferences.confirmChatWrites` 与 `finance.learnedRules`）；损坏备份 `campusmate_trae_v1_state_corrupt_backup`；档位切换备份 `campusmate_trae_v1_state_scenario_backup`；导入/档位恢复/远端覆盖前备份 `campusmate_trae_v1_state_overwrite_backup` |
 | 预览方式 | 纯静态：`cd campusmate` 后执行 `python -m http.server 4173`，访问 `http://127.0.0.1:4173/`；或直接双击 `campusmate/index.html`。完整集成模式：`node campusmate/server/index.js` 后访问 `http://127.0.0.1:4180/`（SQLite 同步 + AI/OCR/推送代理） |
-| Git 基线提交 | `d524b2e`（用户指定 S6.2 基线）；S6.1 提交信息：`fix(s6.1): 拆分聊天确认偏好、修复聊天滚动并澄清无定时推送`；S6.2 仅保留工作区改动，未 commit |
+| Git 基线提交 | `b96214a`（S6.3 已提交；S6.4 仅保留工作区改动，未 commit） |
 | 最近更新 | 2026-12-23 |
 
 ## 已锁定产品与技术决策
@@ -66,6 +66,13 @@
 45. 确认策略集中在 `model.confirmPolicy(state, kind)`：账务 / 删除 / 导入 / 恢复 / 订阅恒定 `mandatory`，非账务写入受 `confirmOptionalWrites` 控制，普通对话额外受 `confirmChatWrites` 控制，禁止在调用点各写一套判断。
 46. 聊天滚动采用「渲染前记录 + 渲染后恢复 + 显式吸底标记」：只有刚发送/刚写入新一轮或原本接近底部才滚到底；普通状态刷新保持用户上滑位置；切回冒险日记定位最新消息。
 47. 传令鸟长期规矩只保存文本，不实现每分钟推送、浏览器 `setInterval` 假推送或前端定时器；S6 群推送仍为手动单向触发。
+48. S6.4 微信网关默认关闭（`CAMPUSMATE_WECHAT_ILINK_ENABLED=0`），不自动连接真实微信；只有显式启动 `/api/wechat/gateway/start` 才长轮询，停止或退出进程即结束。
+49. 微信 iLink 字段差异集中在 `server/wechat-ilink.js`；`botToken` / `ilinkBotId` / 游标 / 配对码 / 会话 / `context_token` / 去重集合 / 草稿统一写 `server/data/wechat-gateway.json`，不进入前端主存档、业务导出或 Git。
+50. 微信记账先出草稿（4 位编号、15 分钟过期、绑定微信用户），只有本人「确认 编号」才经服务端 `model.addLedger()` 写入；确认 / 取消 / 重复消息 ID 均幂等，不产生第二笔账。
+51. 微信只读查询复用 `render.derive()` 与 `parser.answerLocal()`；记账解析复用 `parser.parseNl()` 与学习规则；服务端写账前 `normalize()` 并保留覆盖前版本备份，不新增一套金额 / 分类 / XP 规则。
+52. 未配对消息只回复配对提示，不进入问答、解析或记账；`context_token` 只在配对成功后缓存，缺少时明确提示「会话凭证已过期」而不伪造成功。
+53. 长轮询超时 / 5xx / 401 / 403 / 频控使用有限退避（2s / 5s / 10s / 30s）；401/403 停止轮询并标记会话失效；错误文案与健康检查不含 botToken、Authorization、二维码敏感参数或绝对路径。
+54. 二维码优先由服务端本地 `qrcode` 依赖渲染成图片；未安装时退化为展示接口原始扫码内容与手动 botToken 说明，不引用外部二维码 API。
 
 ## 阶段计划
 
@@ -78,6 +85,9 @@
 | S5 | 可选本地后端骨架、`.env.example`、Markdown/SQLite、Webhook 实验接口 | 完成（人工复验通过） | `6b2aa2d15ba45bbad92af8a3`（TRAE 标注为附件目录 ID，提交比赛材料前需在会话列表核对） | `caeb181 feat(s5): 本地后端骨架、Markdown/SQLite 导出与实验 Webhook` | 人工复跑核心 111/111、后端 21/21、390px 浏览器 23/23；导出、目录穿越防护、Webhook 本地 outbox 与产物忽略规则通过 |
 | S6 | SQLite 同步、AI/OCR 代理、飞书/企微推送、记账规则学习 | 完成（人工复验通过） | `6b2b7ec577828a95927f98ab`（TRAE 会话附件目录 ID，提交材料前需在会话列表核对） | `69bcaa3 feat(s6): SQLite 状态同步、AI/OCR 代理、群机器人推送与记账规则学习` | 主助手复跑核心 148/148、后端 57/57、真实 390px CDP 自检 27/27；确认写接口鉴权、密钥脱敏、AI/OCR 不直接写账、`.env`/`server/data` 忽略；真实凭证由用户本地验收 |
 | S6.1 | 普通对话确认偏好、聊天滚动吸底、传令鸟定时误导文案 | 完成（人工复验通过） | `6b2b7ec577828a95927f98ab`（同一会话续跑） | `fix(s6.1): 拆分聊天确认偏好、修复聊天滚动并澄清无定时推送` | 主助手复跑核心 170/170、后端 58/58、390px CDP 整体 31/31；临时滚动夹具清理后存档仍为 3 条消息/2750B，无横向溢出、console error 0；未新增定时调度 |
+| S6.2 | 同步冲突决策、覆盖前备份、有限重试、keepalive 补存与错误文案 | 完成（人工复验通过） | 同会话续跑 | `3ea0ed4`（S6.2 提交） | 核心 199/199、后端 62/62、浏览器自检 34/34；旧远端不覆盖本地、400 不无限重试、重启指引只出现一次 |
+| S6.3 | 移除企业微信，飞书 / QQ 单向推送，QQ err_code 兼容 | 完成（人工复验通过） | 同会话续跑 | `b96214a`（S6.3 提交） | 核心 211/211、后端 88/88、浏览器自检 36/36；旧 wecom 回退飞书、QQ 频控/额度不提示重启 |
+| S6.4 | 微信 iLink 实验性双向网关（mock 闭环） | 完成，独立复验通过 | 同会话续跑 | 待提交 | 核心 218/218、后端 164/164、浏览器自检 38/38（390/1440）；扫码/配对/草稿/确认/解绑与错误分类全部 mock 验证 |
 
 ## S1 范围
 
@@ -665,3 +675,25 @@
 - 2026-12-23：完成 S6.3：移除企业微信真实推送与前端入口，新增 QQ 官方机器人单向出站（token 内存缓存 + 群消息），旧 `notifyChannel=wecom` 安全回退飞书；核心 199 → 211、后端 62 → 88、浏览器自检 34 → 36；新增 4 张 S6.3 截图。未改 schemaVersion（仍 v6）、同步策略、记账/XP/OCR/导入导出规则。
 - 2026-12-23：S6.3 复验补丁：QQ 消息失败响应统一解析 JSON，错误码按 `err_code` → `code` → `errcode` 兼容读取；HTTP 429 与非 2xx 尽量解析 QQ 错误体，错误分类优先依据 HTTP 状态与错误码、message 正则仅兜底；只有 HTTP 成功且无非 0 业务错误码才返回 `ok/delivered`。新增 4 项后端断言（HTTP 200 + `err_code`、HTTP 429 频控、`err_code` 额度、无错误码成功），后端 84 → 88；核心 211 与浏览器自检 36 不变。
 - 2026-12-23：S6.3 浏览器实测：390×844 与 1440×900 自检均 36/36 `ok=true`，`documentElement.scrollWidth === window.innerWidth`（390）且 1440 无横向溢出，console/page error 0；QQ 未配置、平台额度拒绝文案均由 mock 数据驱动，未请求真实 QQ API。
+
+## S6.4 微信 iLink 实验性双向网关（mock 闭环）
+
+### 变更
+
+- **新增后端模块**：`server/wechat-ilink.js`（二维码 / 扫码状态 / getupdates / sendmessage / 错误分类）、`server/wechat-gateway.js`（配对、白名单、去重、游标、context_token、会话生命周期、运行数据持久化）、`server/wechat-commands.js`（命令解析、只读查询、草稿、确认/取消状态机）。
+- **配置**：`server/config.js` 新增 `CAMPUSMATE_WECHAT_ILINK_ENABLED`（默认 false）、`CAMPUSMATE_WECHAT_ILINK_BASE_URL`、可选 `CAMPUSMATE_WECHAT_BOT_TOKEN` / `CAMPUSMATE_WECHAT_BOT_ID` 与超时项。
+- **本地 API**：新增 `GET /api/wechat/status`、`POST /api/wechat/qr/start`、`POST /api/wechat/qr/poll`、`POST /api/wechat/gateway/start`、`POST /api/wechat/gateway/stop`、`POST /api/wechat/pair-code`、`GET /api/wechat/sessions`、`DELETE /api/wechat/sessions/:id`；回环 + 可选 Token 鉴权；健康检查只返回 `wechat.enabled/configured/phase/pairedSessions/errorKind`。
+- **运行数据**：`server/data/wechat-gateway.json`（已忽略），保存 botToken、游标、配对码、会话、context_token、去重集合与草稿；不进入 localStorage 主存档、Markdown/SQLite 导出。
+- **服务端记账**：`server/shared.js` 额外加载 `model.js` / `render.js`；读取 store 当前状态 → `parser.parseNl()` → `model.addLedger({source:"wechat"})` → `storage.normalize()` → 覆盖前版本备份，不调用整份 `PUT /api/state`。
+- **前端**：传令鸟页把「S6.4 计划接入」说明替换为「微信双向网关（实验）」卡片，展示运行阶段、配对码、二维码、扫码状态、会话列表与解绑；390px 无横向溢出；只把展示状态保存在内存。
+- **依赖**：新增唯一可选依赖 `qrcode`（服务端本地二维码图片）；未安装时退化为展示原始扫码内容与手动 botToken 说明。
+- **不改动**：SQLite schema（仍 v6）、同步冲突策略、金额整数分、XP 幂等、账务强制确认、OCR/导入导出规则、飞书/QQ 出站。
+
+### 测试与截图
+
+- `node campusmate/scripts/verify-core.cjs` → **218/218 PASS**（S6.3 的 211 + 7 项微信阶段文案、脱敏、来源与解绑断言）。
+- `node campusmate/scripts/verify-server.cjs` → **164/164 PASS**（S6.3 的 88 + 76 项微信 mock 用例：扫码状态、配对、去重、游标、草稿确认/取消/过期/他人确认、解绑、错误分类、有限退避、脱敏）。
+- 浏览器 `CM.debug.selfCheck()` → **38/38 PASS**（390×844 与 1440×900，`documentElement.scrollWidth === innerWidth`，console error 0）。
+- 新增截图：`screenshots/s6.4-wechat-gateway-390.png`、`screenshots/s6.4-wechat-gateway-1440.png`、`screenshots/s6.4-wechat-enabled-390.png`。
+- **自动化全部为 mock**：未进行真实微信扫码和收发，未请求真实 iLink；启用态截图由本地 mock fetch 驱动。
+- **真机缺口**：可扫码的微信测试号、真实 iLink 响应字段、`context_token` 有效期、频控与账号风控验证；建议使用测试小号，不要用主号高频测试。
