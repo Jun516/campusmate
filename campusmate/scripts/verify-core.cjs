@@ -994,6 +994,83 @@ assert(
   assert(flushed === true && keepaliveUsed === true, 'pagehide 时使用 keepalive fetch 补存');
   assert(CM.sync.getInfo().pendingWrite === false, 'keepalive 成功后清除待同步标记');
 
+  // ---------- S6.3：真实推送仅飞书 / QQ，旧 wecom 安全回退 ----------
+  assert(
+    CM.sync.normalizePushChannel('wecom') === 'feishu' &&
+      CM.sync.normalizePushChannel('WECHAT') === 'feishu' &&
+      CM.sync.normalizePushChannel('qq') === 'qq' &&
+      CM.sync.normalizePushChannel('') === 'feishu',
+    'S6.3 旧 wecom / 未知渠道归一化为飞书，QQ 保留'
+  );
+
+  window.localStorage.setItem('campusmate_demo_guard', 'keep-me');
+  const ledgerBeforePush = s62Local.finance.ledger.length;
+  window.localStorage.setItem(CM.sync.PUSH_CHANNEL_KEY, 'wecom');
+  const fallbackChannel = CM.sync.readPushChannel();
+  assert(fallbackChannel === 'feishu', 'S6.3 旧推送渠道 wecom 读取时回退飞书');
+  assert(
+    window.localStorage.getItem(CM.sync.PUSH_CHANNEL_KEY) === 'feishu' &&
+      window.localStorage.getItem('campusmate_demo_guard') === 'keep-me' &&
+      s62Local.finance.ledger.length === ledgerBeforePush,
+    'S6.3 回退只改写推送渠道，不清空其他本地状态或账目'
+  );
+
+  window.localStorage.removeItem(CM.sync.PUSH_CHANNEL_KEY);
+  window.localStorage.setItem('notifyChannel', 'wecom');
+  assert(
+    CM.sync.readPushChannel() === 'feishu' &&
+      window.localStorage.getItem('notifyChannel') === 'feishu',
+    'S6.3 兼容旧 notifyChannel 键并改写为 feishu'
+  );
+  window.localStorage.removeItem('notifyChannel');
+
+  assert(
+    CM.sync.setPushChannel('qq') === 'qq' && CM.sync.readPushChannel() === 'qq',
+    'S6.3 QQ 选择可持久化并读取'
+  );
+  assert(
+    CM.sync.setPushChannel('wecom') === 'feishu' && CM.sync.readPushChannel() === 'feishu',
+    'S6.3 写入 wecom 同样被归一化为飞书'
+  );
+  window.localStorage.removeItem(CM.sync.PUSH_CHANNEL_KEY);
+  window.localStorage.removeItem('campusmate_demo_guard');
+
+  const qqMissingHint = CM.render.notifyHintText('qq', { available: true, capabilities: { feishu: true, qq: false } });
+  assert(
+    qqMissingHint.indexOf('CAMPUSMATE_QQ_APP_ID') >= 0 &&
+      qqMissingHint.indexOf('CAMPUSMATE_QQ_APP_SECRET') >= 0 &&
+      qqMissingHint.indexOf('CAMPUSMATE_QQ_GROUP_OPENID') >= 0 &&
+      qqMissingHint.indexOf('未配置') >= 0,
+    'S6.3 QQ 未配置时列出三项环境变量与配置步骤'
+  );
+  const qqReadyHint = CM.render.notifyHintText('qq', { available: true, capabilities: { feishu: true, qq: true } });
+  assert(
+    qqReadyHint.indexOf('频控') >= 0 && qqReadyHint.indexOf('额度') >= 0 &&
+      qqReadyHint.indexOf('飞书') >= 0 && qqReadyHint.indexOf('手动单向') >= 0,
+    'S6.3 QQ 已配置时诚实说明主动消息频控/额度限制'
+  );
+  const feishuMissingHint = CM.render.notifyHintText('feishu', { available: true, capabilities: { feishu: false, qq: true } });
+  assert(
+    feishuMissingHint.indexOf('CAMPUSMATE_FEISHU_WEBHOOK') >= 0 &&
+      feishuMissingHint.indexOf('CAMPUSMATE_FEISHU_SECRET') >= 0,
+    'S6.3 飞书未配置时提示 Webhook 与可选 Secret'
+  );
+  assert(
+    CM.render.notifyHintText('feishu', { available: false, capabilities: {} }).indexOf('node server/index.js') >= 0,
+    'S6.3 本地后端未连接时提示启动服务'
+  );
+  assert(
+    CM.render.WECHAT_PLAN_NOTE.indexOf('下一阶段') >= 0 &&
+      CM.render.WECHAT_PLAN_NOTE.indexOf('S6.4') >= 0 &&
+      CM.render.WECHAT_PLAN_NOTE.indexOf('双向微信网关') >= 0,
+    'S6.3 微信标注为下一阶段双向网关，不冒充已可推送'
+  );
+  assert(
+    CM.seed.CHANNELS.qq === 'QQ' && CM.seed.CHANNELS.wechat === '微信' &&
+      CM.seed.buildScenario('saver').messenger.channel === 'feishu',
+    'S6.3 传令鸟演示渠道 qq/wechat 未被误删'
+  );
+
   console.log(`\n${passed} assertions passed`);
 })().catch((err) => {
   console.error('FAILED', err && err.stack ? err.stack : err);

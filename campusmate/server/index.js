@@ -9,7 +9,7 @@
  * - GET /api/state / PUT /api/state：SQLite（或 JSON 文件）单用户状态持久化 + 覆盖前备份
  * - POST /api/ai/chat：OpenAI 兼容大模型代理，失败自动标记 fallback
  * - POST /api/ai/receipt-ocr：视觉模型小票 OCR，只返回待确认草稿
- * - POST /api/notify/test、POST /api/notify/briefing：飞书 / 企业微信单向手动推送
+ * - POST /api/notify/test、POST /api/notify/briefing：飞书 / QQ 官方机器人单向手动推送
  * - S5 保留：POST /api/export/markdown、POST /api/export/sqlite、POST /api/webhook/experimental
  *
  * 安全：Key / Webhook 只从服务端 .env 读取；健康检查只返回是否已配置。
@@ -42,7 +42,7 @@ const MIME = {
   ".ico": "image/x-icon"
 };
 
-const CHANNELS = ["feishu", "wecom"];
+const CHANNELS = ["feishu", "qq"];
 
 function send(res, status, body, headers) {
   const payload = Buffer.isBuffer(body) ? body : Buffer.from(String(body), "utf8");
@@ -234,7 +234,7 @@ function healthPayload(cfg, store) {
   return {
     ok: true,
     service: "campusmate-local-backend",
-    version: "s6.2",
+    version: "s6.3",
     schemaVersion: SCHEMA_VERSION,
     mode: "local-only",
     experimental: true,
@@ -259,7 +259,7 @@ function healthPayload(cfg, store) {
     },
     notify: {
       feishu: { configured: cfg.notify.feishu.configured },
-      wecom: { configured: cfg.notify.wecom.configured }
+      qq: { configured: cfg.notify.qq.configured }
     },
     webhook: {
       enabled: cfg.webhookEnabled,
@@ -395,7 +395,7 @@ function createHandler(cfg, store) {
         readJsonBody(req, cfg.bodyLimit).then((body) => {
           const channel = channelOf(body);
           if (!channel) {
-            sendJson(res, 400, { ok: false, error: "channel 只能是 feishu 或 wecom" });
+            sendJson(res, 400, { ok: false, error: "channel 只能是 feishu 或 qq" });
             return;
           }
 
@@ -594,7 +594,7 @@ function start(overrides) {
         console.log("  大模型  ：" + (cfg.llm.configured ? "已配置（" + cfg.llm.model + "）" : "未配置 → 前端回退本地规则问答"));
         console.log("  小票 OCR：" + (cfg.ocr.configured ? "已配置（" + cfg.llm.visionModel + "）" : "未配置 → OCR 按钮不可用"));
         console.log("  飞书推送：" + (cfg.notify.feishu.configured ? "已配置" : "未配置") +
-          " · 企业微信：" + (cfg.notify.wecom.configured ? "已配置" : "未配置"));
+          " · QQ 推送：" + (cfg.notify.qq.configured ? "已配置" : "未配置"));
         console.log("  说明：不会打印 API Key / Webhook；真实推送只在你点击按钮时发生。");
         console.log("");
       }

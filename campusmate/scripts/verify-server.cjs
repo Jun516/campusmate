@@ -82,7 +82,9 @@ async function main() {
     'CAMPUSMATE_VISION_MODEL',
     'CAMPUSMATE_FEISHU_WEBHOOK',
     'CAMPUSMATE_FEISHU_SECRET',
-    'CAMPUSMATE_WECOM_WEBHOOK',
+    'CAMPUSMATE_QQ_APP_ID',
+    'CAMPUSMATE_QQ_APP_SECRET',
+    'CAMPUSMATE_QQ_GROUP_OPENID',
     'CAMPUSMATE_LOCAL_TOKEN'
   ].forEach((key) => {
     process.env[key] = '';
@@ -98,15 +100,35 @@ async function main() {
   // S6：用 mock fetch 模拟模型 / OCR / 群机器人，全部走本机回环，不消耗真实额度。
   const mock = {
     mode: 'chat-ok',
+    tokenMode: 'ok',
+    tokenCalls: 0,
+    tokenValue: 'qq-test-token',
+    tokenExpiresIn: 7200,
     calls: [],
     fetch: (url, options) => {
       const body = options && options.body ? JSON.parse(options.body) : null;
       mock.calls.push({ url: url, options: options || {}, body: body });
-      const reply = (content) => Promise.resolve({
+      const json = (data) => Promise.resolve({
         ok: true,
         status: 200,
-        text: () => Promise.resolve(JSON.stringify({ choices: [{ message: { content: content } }] }))
+        text: () => Promise.resolve(JSON.stringify(data))
       });
+      const reply = (content) => json({ choices: [{ message: { content: content } }] });
+
+      // QQ access token 与消息请求分开模拟，便于断言缓存与刷新。
+      if (String(url).indexOf('/app/getAppAccessToken') >= 0) {
+        mock.tokenCalls += 1;
+        if (mock.tokenMode === 'timeout') return new Promise(() => {});
+        if (mock.tokenMode === 'throw') return Promise.reject(new Error('network down'));
+        if (mock.tokenMode === 'http401') {
+          return Promise.resolve({ ok: false, status: 401, text: () => Promise.resolve('') });
+        }
+        if (mock.tokenMode === 'code-fail') return json({ code: 10001, message: 'appid invalid' });
+        if (mock.tokenMode === 'not-json') {
+          return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve('not-json') });
+        }
+        return json({ access_token: mock.tokenValue, expires_in: String(mock.tokenExpiresIn) });
+      }
 
       if (mock.mode === 'timeout') return new Promise(() => {});
       if (mock.mode === 'throw') return Promise.reject(new Error('network down'));
@@ -137,25 +159,42 @@ async function main() {
       }
       if (mock.mode === 'ocr-garbage') return reply('我无法识别这张图片');
       if (mock.mode === 'feishu-ok') {
-        return Promise.resolve({
-          ok: true,
-          status: 200,
-          text: () => Promise.resolve(JSON.stringify({ code: 0, msg: 'success' }))
-        });
-      }
-      if (mock.mode === 'wecom-ok') {
-        return Promise.resolve({
-          ok: true,
-          status: 200,
-          text: () => Promise.resolve(JSON.stringify({ errcode: 0, errmsg: 'ok' }))
-        });
+        return json({ code: 0, msg: 'success' });
       }
       if (mock.mode === 'feishu-fail') {
+        return json({ code: 19001, msg: 'param invalid' });
+      }
+      if (mock.mode === 'qq-ok') return json({ id: 'qq-msg-1', timestamp: 1766000000 });
+      if (mock.mode === 'qq-http401') {
         return Promise.resolve({
-          ok: true,
-          status: 200,
-          text: () => Promise.resolve(JSON.stringify({ code: 19001, msg: 'param invalid' }))
+          ok: false,
+          status: 401,
+          text: () => Promise.resolve(JSON.stringify({ code: 11244, message: 'token invalid' }))
         });
+      }
+      if (mock.mode === 'qq-http403') {
+        return Promise.resolve({
+          ok: false,
+          status: 403,
+          text: () => Promise.resolve(JSON.stringify({ code: 11253, message: 'permission denied' }))
+        });
+      }
+      if (mock.mode === 'qq-code-fail') return json({ code: 40034, message: 'invalid group_openid' });
+      if (mock.mode === 'qq-err-code-200') return json({ err_code: 40001, message: 'invalid request' });
+      if (mock.mode === 'qq-http429') {
+        return Promise.resolve({
+          ok: false,
+          status: 429,
+          text: () => Promise.resolve(JSON.stringify({ err_code: 40054, message: '请求过于频繁' }))
+        });
+      }
+      if (mock.mode === 'qq-quota-err-code') return json({ err_code: 304003, message: '主动消息额度不足' });
+      if (mock.mode === 'qq-rate') return json({ code: 40054, message: '请求过于频繁，请稍后再试' });
+      if (mock.mode === 'qq-quota') {
+        return json({ code: 304003, message: '主动消息额度不足或群主未开启主动发言' });
+      }
+      if (mock.mode === 'qq-not-json') {
+        return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve('ok') });
       }
       return reply('{}');
     }
@@ -182,7 +221,12 @@ async function main() {
     ocr: { configured: true },
     notify: {
       feishu: { webhook: 'https://example.invalid/feishu-hook', secret: 'test-secret', configured: true },
-      wecom: { webhook: 'https://example.invalid/wecom-hook', configured: true }
+      qq: {
+        appId: 'test-app-id',
+        appSecret: 'test-app-secret',
+        groupOpenId: 'group-openid-1',
+        configured: true
+      }
     }
   });
 
@@ -427,7 +471,7 @@ async function main() {
     res = await request(serverC.port, 'POST', '/api/ai/receipt-ocr', { image: bigImage });
     ok(res.status === 413, 'S6 OCR 拒绝超大图片');
 
-    // ---------- S6：飞书 / 企业微信推送 ----------
+    // ---------- S6：飞书 / QQ 推送 ----------
     mock.mode = 'feishu-ok';
     mock.calls.length = 0;
     res = await request(serverC.port, 'POST', '/api/notify/test', { channel: 'feishu' });
@@ -450,26 +494,25 @@ async function main() {
       'S6 飞书签名符合 timestamp + secret 的 HmacSHA256 规则'
     );
 
-    mock.mode = 'wecom-ok';
+    mock.mode = 'feishu-ok';
     mock.calls.length = 0;
     res = await request(serverC.port, 'POST', '/api/notify/briefing', {
-      channel: 'wecom',
+      channel: 'feishu',
       title: 'CampusMate · 今日摘要',
       lines: ['本月还剩 ¥1,686.10', '本周学习 11.5h / 20h']
     });
-    const wecomCall = mock.calls[mock.calls.length - 1];
+    const feishuBriefCall = mock.calls[mock.calls.length - 1];
     ok(
-      res.status === 200 && JSON.parse(res.text).ok === true &&
-        wecomCall.body.msgtype === 'markdown' &&
-        wecomCall.body.markdown.content.indexOf('CampusMate') >= 0 &&
-        wecomCall.body.markdown.content.indexOf('1,686.10') >= 0,
-      'S6 企业微信使用 Markdown 群机器人载荷并包含 CampusMate'
+      res.status === 200 && JSON.parse(res.text).format === 'markdown' &&
+        feishuBriefCall.body.msg_type === 'interactive' &&
+        feishuBriefCall.body.card.elements[0].content.indexOf('1,686.10') >= 0,
+      'S6 飞书摘要使用 Markdown 卡片并包含余额'
     );
+
     const feishuCardNoSign = notify.buildFeishuPayload('今日摘要', ['a'], '');
     const feishuTextNoSign = notify.buildFeishuTextPayload('今日摘要', ['a'], '');
     ok(
-      notify.buildWecomPayload('今日摘要', ['a']).markdown.content.indexOf('CampusMate') >= 0 &&
-        feishuCardNoSign.card.header.title.content.indexOf('CampusMate') >= 0 &&
+      feishuCardNoSign.card.header.title.content.indexOf('CampusMate') >= 0 &&
         feishuCardNoSign.sign === undefined && feishuTextNoSign.sign === undefined &&
         feishuTextNoSign.content.text.indexOf('CampusMate') >= 0,
       'S6 飞书同时支持文本与 Markdown 卡片，未传 secret 时载荷不带签名'
@@ -484,14 +527,248 @@ async function main() {
       'S6 群机器人上游错误时返回失败且不回显 Webhook'
     );
 
+    res = await request(serverC.port, 'POST', '/api/notify/test', { channel: 'wecom' });
+    const removedChannel = JSON.parse(res.text);
+    ok(
+      res.status === 400 && removedChannel.error.indexOf('feishu') >= 0 &&
+        removedChannel.error.indexOf('qq') >= 0,
+      'S6.3 企业微信渠道已移除，只接受 feishu / qq'
+    );
+
+    // ---------- S6.3：QQ 官方机器人单向出站 ----------
+    notify.resetQqTokenCache();
+    mock.tokenMode = 'ok';
+    mock.tokenCalls = 0;
+    mock.calls.length = 0;
+    mock.mode = 'qq-ok';
     res = await request(serverC.port, 'POST', '/api/notify/test', { channel: 'qq' });
-    ok(res.status === 400, 'S6 只支持 feishu / wecom 两个渠道');
+    const qqOk = JSON.parse(res.text);
+    const qqTokenCall = mock.calls[0];
+    const qqMsgCall = mock.calls[1];
+    ok(
+      res.status === 200 && qqOk.ok === true && qqOk.delivered === true &&
+        qqOk.channel === 'qq' && qqOk.activeMessage === true,
+      'S6.3 QQ 测试消息发送成功并标记为主动消息'
+    );
+    ok(
+      qqTokenCall.url === 'https://api.bot.qq.com/app/getAppAccessToken' &&
+        qqTokenCall.body.appId === 'test-app-id' &&
+        qqTokenCall.body.clientSecret === 'test-app-secret',
+      'S6.3 QQ 先用 AppID / AppSecret 在统一域名获取 access token'
+    );
+    ok(
+      qqMsgCall.url === 'https://api.bot.qq.com/v2/groups/group-openid-1/messages' &&
+        qqMsgCall.options.headers.Authorization === 'QQBot qq-test-token' &&
+        qqMsgCall.body.msg_type === 0 &&
+        qqMsgCall.body.content.indexOf('CampusMate') >= 0 &&
+        qqMsgCall.body.content.indexOf('联通测试') >= 0,
+      'S6.3 QQ 群消息使用 QQBot 鉴权、msg_type=0 且标题含 CampusMate'
+    );
+    ok(
+      JSON.stringify(qqOk).indexOf('qq-test-token') < 0 &&
+        JSON.stringify(qqOk).indexOf('test-app-secret') < 0 &&
+        JSON.stringify(qqOk).indexOf('api.bot.qq.com') < 0,
+      'S6.3 QQ 成功响应不回显 token / AppSecret / 接口地址'
+    );
+
+    const tokenCallsAfterFirst = mock.tokenCalls;
+    res = await request(serverC.port, 'POST', '/api/notify/briefing', {
+      channel: 'qq',
+      title: 'CampusMate · 今日摘要',
+      lines: ['本月还剩 ¥1,686.10', '本周学习 11.5h / 20h']
+    });
+    ok(
+      res.status === 200 && JSON.parse(res.text).ok === true &&
+        mock.tokenCalls === tokenCallsAfterFirst &&
+        mock.calls[mock.calls.length - 1].body.content.indexOf('1,686.10') >= 0,
+      'S6.3 QQ access token 命中内存缓存且摘要包含余额'
+    );
+    ok(
+      notify.qqTokenState().cached === true && notify.qqTokenState().expiresAt > Date.now(),
+      'S6.3 QQ token 缓存记录过期时间'
+    );
+
+    notify.resetQqTokenCache();
+    mock.tokenCalls = 0;
+    res = await request(serverC.port, 'POST', '/api/notify/test', { channel: 'qq' });
+    ok(
+      mock.tokenCalls === 1 && JSON.parse(res.text).ok === true,
+      'S6.3 QQ token 清空/过期后会重新获取'
+    );
+
+    notify.resetQqTokenCache();
+    mock.tokenMode = 'http401';
+    res = await request(serverC.port, 'POST', '/api/notify/test', { channel: 'qq' });
+    const qqTokenDenied = JSON.parse(res.text);
+    ok(
+      res.status === 502 && qqTokenDenied.ok === false &&
+        qqTokenDenied.error.indexOf('凭证被拒绝') >= 0 &&
+        qqTokenDenied.error.indexOf('test-app-secret') < 0 &&
+        qqTokenDenied.error.indexOf('重启') < 0,
+      'S6.3 QQ access token 凭证被拒绝时返回中文原因且不泄漏密钥'
+    );
+
+    notify.resetQqTokenCache();
+    mock.tokenMode = 'code-fail';
+    res = await request(serverC.port, 'POST', '/api/notify/test', { channel: 'qq' });
+    ok(
+      res.status === 502 && JSON.parse(res.text).error.indexOf('code=10001') >= 0,
+      'S6.3 QQ access token 业务错误码被识别'
+    );
+
+    notify.resetQqTokenCache();
+    mock.tokenMode = 'not-json';
+    res = await request(serverC.port, 'POST', '/api/notify/test', { channel: 'qq' });
+    ok(
+      res.status === 502 && JSON.parse(res.text).error.indexOf('无法解析') >= 0,
+      'S6.3 QQ access token 非 JSON 响应被拒绝'
+    );
+
+    notify.resetQqTokenCache();
+    mock.tokenMode = 'timeout';
+    res = await request(serverC.port, 'POST', '/api/notify/test', { channel: 'qq' });
+    ok(
+      res.status === 504 && JSON.parse(res.text).error.indexOf('token 请求超时') >= 0,
+      'S6.3 QQ access token 请求超时返回 504'
+    );
+
+    notify.resetQqTokenCache();
+    mock.tokenMode = 'throw';
+    res = await request(serverC.port, 'POST', '/api/notify/test', { channel: 'qq' });
+    ok(
+      res.status === 502 && JSON.parse(res.text).error.indexOf('网络不可达') >= 0,
+      'S6.3 QQ access token 网络失败返回 502'
+    );
+
+    notify.resetQqTokenCache();
+    mock.tokenMode = 'ok';
+
+    mock.mode = 'qq-http401';
+    res = await request(serverC.port, 'POST', '/api/notify/test', { channel: 'qq' });
+    const qq401 = JSON.parse(res.text);
+    ok(
+      res.status === 502 && qq401.error.indexOf('凭证或权限') >= 0 &&
+        qq401.error.indexOf('本地账目未受影响') >= 0 &&
+        qq401.error.indexOf('qq-test-token') < 0,
+      'S6.3 QQ 消息 401 返回凭证/权限中文原因且不泄漏 token'
+    );
+
+    mock.mode = 'qq-http403';
+    res = await request(serverC.port, 'POST', '/api/notify/test', { channel: 'qq' });
+    ok(
+      res.status === 502 && JSON.parse(res.text).error.indexOf('权限') >= 0,
+      'S6.3 QQ 消息 403 返回权限说明'
+    );
+
+    mock.mode = 'qq-code-fail';
+    res = await request(serverC.port, 'POST', '/api/notify/test', { channel: 'qq' });
+    ok(
+      res.status === 502 && JSON.parse(res.text).error.indexOf('code=40034') >= 0,
+      'S6.3 QQ HTTP 200 但业务错误码非 0 视为失败'
+    );
+
+    mock.mode = 'qq-rate';
+    res = await request(serverC.port, 'POST', '/api/notify/test', { channel: 'qq' });
+    const qqRate = JSON.parse(res.text);
+    ok(
+      res.status === 502 && qqRate.error.indexOf('频率') >= 0 &&
+        qqRate.error.indexOf('不会自动重试') >= 0 && qqRate.error.indexOf('重启') < 0,
+      'S6.3 QQ 频控返回中文原因且不提示重启后端'
+    );
+
+    mock.mode = 'qq-quota';
+    res = await request(serverC.port, 'POST', '/api/notify/test', { channel: 'qq' });
+    const qqQuota = JSON.parse(res.text);
+    ok(
+      res.status === 502 && qqQuota.error.indexOf('额度') >= 0 &&
+        qqQuota.error.indexOf('主动') >= 0 &&
+        qqQuota.error.indexOf('本地账目未受影响') >= 0,
+      'S6.3 QQ 主动消息额度/权限限制返回可理解中文'
+    );
+
+    mock.mode = 'qq-err-code-200';
+    res = await request(serverC.port, 'POST', '/api/notify/test', { channel: 'qq' });
+    const qqErrCode200 = JSON.parse(res.text);
+    ok(
+      res.status === 502 && qqErrCode200.ok === false && qqErrCode200.delivered !== true &&
+        qqErrCode200.error.indexOf('err_code=40001') >= 0,
+      'S6.3 HTTP 200 + err_code 非 0 视为失败且不返回 delivered'
+    );
+
+    mock.mode = 'qq-http429';
+    res = await request(serverC.port, 'POST', '/api/notify/test', { channel: 'qq' });
+    const qqHttp429 = JSON.parse(res.text);
+    ok(
+      res.status === 429 && qqHttp429.ok === false &&
+        qqHttp429.error.indexOf('频率') >= 0 &&
+        qqHttp429.error.indexOf('稍后') >= 0 &&
+        qqHttp429.error.indexOf('本地账目未受影响') >= 0 &&
+        qqHttp429.error.indexOf('重启') < 0,
+      'S6.3 HTTP 429 带 QQ 错误体时返回频控原因且不提示重启'
+    );
+
+    mock.mode = 'qq-quota-err-code';
+    res = await request(serverC.port, 'POST', '/api/notify/test', { channel: 'qq' });
+    const qqQuotaErrCode = JSON.parse(res.text);
+    ok(
+      res.status === 502 && qqQuotaErrCode.ok === false &&
+        qqQuotaErrCode.error.indexOf('额度') >= 0 &&
+        qqQuotaErrCode.error.indexOf('本地账目未受影响') >= 0 &&
+        qqQuotaErrCode.error.indexOf('重启') < 0,
+      'S6.3 err_code 额度/主动消息限制返回中文原因且不提示重启'
+    );
+
+    mock.mode = 'qq-ok';
+    res = await request(serverC.port, 'POST', '/api/notify/test', { channel: 'qq' });
+    const qqNoCode = JSON.parse(res.text);
+    ok(
+      res.status === 200 && qqNoCode.ok === true && qqNoCode.delivered === true,
+      'S6.3 成功响应无 code/err_code 时仍判定成功'
+    );
+
+    mock.mode = 'qq-not-json';
+    res = await request(serverC.port, 'POST', '/api/notify/test', { channel: 'qq' });
+    ok(
+      res.status === 502 && JSON.parse(res.text).error.indexOf('无法解析') >= 0,
+      'S6.3 QQ 消息 200 非 JSON 视为失败'
+    );
+
+    mock.mode = 'timeout';
+    res = await request(serverC.port, 'POST', '/api/notify/test', { channel: 'qq' });
+    ok(
+      res.status === 504 && JSON.parse(res.text).error.indexOf('超时') >= 0,
+      'S6.3 QQ 消息超时返回 504'
+    );
+
+    mock.mode = 'throw';
+    res = await request(serverC.port, 'POST', '/api/notify/test', { channel: 'qq' });
+    ok(
+      res.status === 502 && JSON.parse(res.text).error.indexOf('网络') >= 0,
+      'S6.3 QQ 消息网络失败返回 502'
+    );
+
+    mock.mode = 'http500';
+    res = await request(serverC.port, 'POST', '/api/notify/test', { channel: 'qq' });
+    ok(
+      res.status === 502 && JSON.parse(res.text).error.indexOf('HTTP 500') >= 0,
+      'S6.3 QQ 消息 HTTP 500 返回失败'
+    );
 
     res = await request(serverA.port, 'POST', '/api/notify/test', { channel: 'feishu' });
     const notifyOff = JSON.parse(res.text);
     ok(
       res.status === 503 && notifyOff.configured === false && notifyOff.ok === false,
       'S6 未配置群机器人时返回 503 且不发送'
+    );
+
+    res = await request(serverA.port, 'POST', '/api/notify/test', { channel: 'qq' });
+    const qqOff = JSON.parse(res.text);
+    ok(
+      res.status === 503 && qqOff.configured === false &&
+        qqOff.error.indexOf('CAMPUSMATE_QQ_APP_ID') >= 0 &&
+        qqOff.error.indexOf('CAMPUSMATE_QQ_APP_SECRET') >= 0 &&
+        qqOff.error.indexOf('CAMPUSMATE_QQ_GROUP_OPENID') >= 0,
+      'S6.3 未配置 QQ 时返回 503 并列出所需环境变量'
     );
 
     res = await request(serverA.port, 'POST', '/api/ai/receipt-ocr', { image: tinyPng });
@@ -502,8 +779,9 @@ async function main() {
     const healthC = JSON.parse(res.text);
     ok(
       healthC.ai.configured === true && healthC.ocr.configured === true &&
-        healthC.notify.feishu.configured === true && healthC.notify.wecom.configured === true,
-      'S6 健康检查只返回各能力是否已配置'
+        healthC.notify.feishu.configured === true && healthC.notify.qq.configured === true &&
+        healthC.notify.wecom === undefined,
+      'S6.3 健康检查只返回已配置布尔值且不再暴露企业微信'
     );
     ok(
       (healthC.storage.mode === 'sqlite' || healthC.storage.mode === 'file') &&
@@ -514,8 +792,9 @@ async function main() {
     ok(
       healthText.indexOf('test-key') < 0 && healthText.indexOf('test-secret') < 0 &&
         healthText.indexOf('example.invalid') < 0 && !/authorization/i.test(healthText) &&
-        healthText.indexOf(dataDirC) < 0,
-      'S6 健康检查不泄漏密钥、Webhook、Authorization 与绝对路径'
+        healthText.indexOf('test-app-secret') < 0 && healthText.indexOf('qq-test-token') < 0 &&
+        healthText.indexOf('group-openid-1') < 0 && healthText.indexOf(dataDirC) < 0,
+      'S6.3 健康检查不泄漏密钥、Webhook、QQ 凭证、Authorization 与绝对路径'
     );
   } finally {
     await serverA.close();

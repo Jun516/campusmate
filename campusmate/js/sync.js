@@ -13,6 +13,7 @@
   var CM = (window.CM = window.CM || {});
 
   var TOKEN_KEY = "campusmate_trae_v1_local_token";
+  var PUSH_CHANNEL_KEY = "campusmate_trae_v1_notify_channel";
   var TIMEOUT_DEFAULT = 8000;
   var TIMEOUT_CHAT = 22000;
   var TIMEOUT_OCR = 40000;
@@ -42,7 +43,7 @@
     nextRetryAt: "",
     pendingWrite: false,
     unflushed: false,
-    capabilities: { ai: false, ocr: false, feishu: false, wecom: false }
+    capabilities: { ai: false, ocr: false, feishu: false, qq: false }
   };
 
   var saveTimer = null;
@@ -65,6 +66,45 @@
     } catch (err) {
       return "";
     }
+  }
+
+  // S6.3：真实推送只支持飞书 / QQ。旧版本保存过 wecom 或其他值时必须安全回退飞书。
+  function normalizePushChannel(value) {
+    return String(value == null ? "" : value).trim().toLowerCase() === "qq" ? "qq" : "feishu";
+  }
+
+  function readPushChannel() {
+    var raw = null;
+    try {
+      if (!window.localStorage) return "feishu";
+      raw = window.localStorage.getItem(PUSH_CHANNEL_KEY);
+      if (raw === null) raw = window.localStorage.getItem("notifyChannel");
+    } catch (err) {
+      return "feishu";
+    }
+
+    var channel = normalizePushChannel(raw);
+    if (raw !== null && raw !== channel) {
+      try {
+        window.localStorage.setItem(PUSH_CHANNEL_KEY, channel);
+        if (window.localStorage.getItem("notifyChannel") !== null) {
+          window.localStorage.setItem("notifyChannel", channel);
+        }
+      } catch (err) {
+        /* 本地存储不可用时只做内存回退，不影响存档 */
+      }
+    }
+    return channel;
+  }
+
+  function setPushChannel(value) {
+    var channel = normalizePushChannel(value);
+    try {
+      if (window.localStorage) window.localStorage.setItem(PUSH_CHANNEL_KEY, channel);
+    } catch (err) {
+      /* 忽略存储异常 */
+    }
+    return channel;
   }
 
   // 统一脱敏：错误信息绝不带 Token / Key / 完整 Webhook / URL。
@@ -307,7 +347,7 @@
         ai: Boolean(health && health.ai && health.ai.configured),
         ocr: Boolean(health && health.ocr && health.ocr.configured),
         feishu: Boolean(health && health.notify && health.notify.feishu && health.notify.feishu.configured),
-        wecom: Boolean(health && health.notify && health.notify.wecom && health.notify.wecom.configured)
+        qq: Boolean(health && health.notify && health.notify.qq && health.notify.qq.configured)
       };
       info.lastError = "";
       return request("GET", "/api/state", undefined, 5000);
@@ -650,7 +690,7 @@
         ai: info.capabilities.ai,
         ocr: info.capabilities.ocr,
         feishu: info.capabilities.feishu,
-        wecom: info.capabilities.wecom
+        qq: info.capabilities.qq
       }
     };
   }
@@ -675,6 +715,10 @@
 
   CM.sync = {
     TOKEN_KEY: TOKEN_KEY,
+    PUSH_CHANNEL_KEY: PUSH_CHANNEL_KEY,
+    normalizePushChannel: normalizePushChannel,
+    readPushChannel: readPushChannel,
+    setPushChannel: setPushChannel,
     parseTimestamp: parseTimestamp,
     businessEqual: businessEqual,
     classifyError: classifyError,

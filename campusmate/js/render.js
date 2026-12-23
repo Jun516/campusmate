@@ -588,18 +588,40 @@
     "</div>";
   }
 
+  var WECHAT_PLAN_NOTE = "微信不在本轮真实推送范围：双向微信网关（iLink）计划在下一阶段 S6.4 接入；传令鸟里的「微信」只是本地演示渠道，不代表已可推送。";
+
+  // S6.3：真实推送只支持飞书 / QQ；QQ 未配置时明确列出环境变量，不伪造成功。
+  function notifyHintText(channel, syncInfo) {
+    var active = Boolean(syncInfo && syncInfo.available);
+    var caps = (syncInfo && syncInfo.capabilities) || {};
+    if (!active) {
+      if (channel === "qq") {
+        return "本地后端未连接：先运行 node server/index.js；QQ 还需在 campusmate/.env 填写 CAMPUSMATE_QQ_APP_ID、" +
+          "CAMPUSMATE_QQ_APP_SECRET、CAMPUSMATE_QQ_GROUP_OPENID。";
+      }
+      return "本地后端未连接：先运行 node server/index.js，并在 campusmate/.env 配置飞书 Webhook 或 QQ 机器人凭证。";
+    }
+    if (channel === "qq") {
+      if (!caps.qq) {
+        return "QQ 未配置：在 campusmate/.env 填写 CAMPUSMATE_QQ_APP_ID、CAMPUSMATE_QQ_APP_SECRET、" +
+          "CAMPUSMATE_QQ_GROUP_OPENID，保存后重启 node server/index.js；AppSecret 只存服务端。";
+      }
+      return "QQ 官方机器人主动消息受平台频控与额度限制，适合测试通知或有额度的提醒，不承诺像飞书 Webhook 一样稳定每日推送；仍为手动单向。";
+    }
+    if (!caps.feishu) {
+      return "飞书未配置：在 campusmate/.env 填写 CAMPUSMATE_FEISHU_WEBHOOK（开启签名校验时再填 CAMPUSMATE_FEISHU_SECRET），保存后重启 node server/index.js。";
+    }
+    return "推送为手动单向操作，标题固定包含 CampusMate，兼容群机器人关键词安全设置；不接收消息、不做定时任务。";
+  }
+
   function renderMessenger(state, d) {
     var channel = seed.CHANNELS[state.messenger.channel] || "飞书";
     var syncInfo = CM.sync && CM.sync.getInfo ? CM.sync.getInfo() : null;
     var notifyFeishuReady = Boolean(syncInfo && syncInfo.available && syncInfo.capabilities && syncInfo.capabilities.feishu);
-    var notifyWecomReady = Boolean(syncInfo && syncInfo.available && syncInfo.capabilities && syncInfo.capabilities.wecom);
-    var notifyChannel = state.messenger.channel === "wechat" ? "wecom" : "feishu";
-    var notifyAnyReady = notifyFeishuReady || notifyWecomReady;
-    var notifyHint = !syncInfo || !syncInfo.available
-      ? "本地后端未连接：先运行 node server/index.js，并在 campusmate/.env 配置群机器人 Webhook。"
-      : notifyAnyReady
-        ? "推送为手动单向操作，标题固定包含 CampusMate，兼容群机器人关键词安全设置；不接收消息、不做定时任务。"
-        : "两个渠道都未配置 Webhook：在 campusmate/.env 填写后重启服务；前端只能看到「是否已配置」。";
+    var notifyQqReady = Boolean(syncInfo && syncInfo.available && syncInfo.capabilities && syncInfo.capabilities.qq);
+    var notifyChannel = CM.sync && CM.sync.readPushChannel ? CM.sync.readPushChannel() : "feishu";
+    var notifySelectedReady = notifyChannel === "qq" ? notifyQqReady : notifyFeishuReady;
+    var notifyHint = notifyHintText(notifyChannel, syncInfo);
     var firstUrgent = d.subscriptions.filter(function (sub) { return sub.daysLeft <= 3; })[0];
     var clock = seed.nowTime();
     var silentNow = CM.model.isSilentTime(state.messenger.dnd.start, state.messenger.dnd.end, clock);
@@ -690,20 +712,21 @@
 
       '<article class="px-card">' +
         cardHead("S6 · 群机器人手动推送", badge("单向 · 手动触发", "honest")) +
-        '<p class="card-note">飞书自定义机器人 / 企业微信群机器人单向推送。Webhook 与签名密钥只存在服务端 .env，前端只能看到是否已配置。</p>' +
+        '<p class="card-note">飞书自定义机器人 / QQ 官方机器人单向推送。Webhook、签名密钥与 QQ AppSecret 只存在服务端 .env，前端只能看到是否已配置。</p>' +
         '<div class="notify-row">' +
           '<label class="form-label" for="notifyChannel">推送渠道</label>' +
           '<select class="px-select" id="notifyChannel" aria-label="选择推送渠道">' +
             '<option value="feishu"' + (notifyChannel === "feishu" ? " selected" : "") + ">飞书" +
               (notifyFeishuReady ? " · 已配置" : " · 未配置") + "</option>" +
-            '<option value="wecom"' + (notifyChannel === "wecom" ? " selected" : "") + ">企业微信" +
-              (notifyWecomReady ? " · 已配置" : " · 未配置") + "</option>" +
+            '<option value="qq"' + (notifyChannel === "qq" ? " selected" : "") + ">QQ" +
+              (notifyQqReady ? " · 已配置" : " · 未配置") + "</option>" +
           "</select>" +
-          '<button type="button" class="px-btn" id="notifyTestBtn"' + (notifyAnyReady ? "" : " disabled") + ">发送测试消息</button>" +
-          '<button type="button" class="px-btn primary" id="notifyBriefingBtn"' + (notifyAnyReady ? "" : " disabled") + ">推送今日摘要</button>" +
+          '<button type="button" class="px-btn" id="notifyTestBtn"' + (notifySelectedReady ? "" : " disabled") + ">发送测试消息</button>" +
+          '<button type="button" class="px-btn primary" id="notifyBriefingBtn"' + (notifySelectedReady ? "" : " disabled") + ">推送今日摘要</button>" +
         "</div>" +
         '<p class="notify-result" id="notifyResult" role="status" hidden></p>' +
-        '<p class="disabled-hint">' + esc(notifyHint) + "</p>" +
+        '<p class="disabled-hint" id="notifyHint">' + esc(notifyHint) + "</p>" +
+        '<p class="disabled-hint" id="notifyScopeNote">' + esc(WECHAT_PLAN_NOTE) + "</p>" +
       "</article>" +
     "</div>";
   }
@@ -866,7 +889,7 @@
       ["AI 对话", "ai", "未配置时回退本地规则问答"],
       ["小票 OCR", "ocr", "需视觉模型，结果仍走确认卡"],
       ["飞书推送", "feishu", "自定义机器人 Webhook"],
-      ["企业微信推送", "wecom", "群机器人 Markdown"]
+      ["QQ 推送", "qq", "官方机器人主动消息（受限）"]
     ].map(function (row) {
       var ready = Boolean(syncActive && syncInfo.capabilities && syncInfo.capabilities[row[1]]);
       return '<div class="cap-item">' +
@@ -1019,7 +1042,7 @@
         "<div><b>S3 已完成：</b>今日冒险摘要（派生）、NOW 纸条编辑落库、手动日记增删、长期规矩增删启停、统一确认与撤销复用。</div>" +
         "<div><b>S4 已完成：</b>传令鸟早报落库与按日去重、静默时段判定、渠道切换、本地规则问答、订阅待确认账单、导入分流与旧档位恢复。</div>" +
         "<div><b>S5 已完成：</b>可选本地后端骨架与 .env.example、Markdown/SQLite 导出、实验性 Webhook 载荷（仅本地预览，不接真实推送）。</div>" +
-        "<div><b>S6 已完成：</b>SQLite 状态同步（覆盖前留 10 版备份）、大模型问答代理（失败回退本地）、小票视觉 OCR（草稿进确认卡）、飞书/企微单向手动推送、修正分类后的记账规则学习。</div>" +
+        "<div><b>S6 已完成：</b>SQLite 状态同步（覆盖前留 10 版备份）、大模型问答代理（失败回退本地）、小票视觉 OCR（草稿进确认卡）、飞书/QQ 单向手动推送、修正分类后的记账规则学习。</div>" +
       "</div>" +
     "</article>";
   }
@@ -1054,6 +1077,8 @@
   CM.render = {
     renderAll: renderAll,
     syncErrorView: syncErrorView,
+    notifyHintText: notifyHintText,
+    WECHAT_PLAN_NOTE: WECHAT_PLAN_NOTE,
     derive: derive,
     mascot: mascotSvg,
     money: money,

@@ -68,7 +68,9 @@ function buildBase() {
   const visionModel = text(process.env.CAMPUSMATE_VISION_MODEL, llmModel);
   const feishuWebhook = text(process.env.CAMPUSMATE_FEISHU_WEBHOOK);
   const feishuSecret = text(process.env.CAMPUSMATE_FEISHU_SECRET);
-  const wecomWebhook = text(process.env.CAMPUSMATE_WECOM_WEBHOOK);
+  const qqAppId = text(process.env.CAMPUSMATE_QQ_APP_ID);
+  const qqAppSecret = text(process.env.CAMPUSMATE_QQ_APP_SECRET);
+  const qqGroupOpenId = text(process.env.CAMPUSMATE_QQ_GROUP_OPENID);
 
   return {
     // 只监听回环地址；非回环值会被强制回退，避免误暴露到局域网。
@@ -89,7 +91,13 @@ function buildBase() {
     },
     notify: {
       feishu: { webhook: feishuWebhook, secret: feishuSecret, configured: Boolean(feishuWebhook) },
-      wecom: { webhook: wecomWebhook, configured: Boolean(wecomWebhook) }
+      // QQ 官方机器人：AppSecret 只留在服务端；三项齐全才算已配置。
+      qq: {
+        appId: qqAppId,
+        appSecret: qqAppSecret,
+        groupOpenId: qqGroupOpenId,
+        configured: Boolean(qqAppId && qqAppSecret && qqGroupOpenId)
+      }
     },
     aiTimeoutMs: number(process.env.CAMPUSMATE_AI_TIMEOUT_MS, 15000),
     ocrTimeoutMs: number(process.env.CAMPUSMATE_OCR_TIMEOUT_MS, 25000),

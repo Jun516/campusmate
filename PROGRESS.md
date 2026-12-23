@@ -633,3 +633,35 @@
 - 2026-12-23：完成 S6.2 同步防丢补丁（不升 schemaVersion，仍为 v6）：`js/sync.js` 抽出 `decideConflict` / `classifyError` / `parseTimestamp` 纯策略并接入 `init/saveRemote/queueSave` 状态机；本地较新时不再被远端覆盖，远端覆盖前复用 `overwrite_backup` 备份；网络/超时/5xx 自动有限重试，400 schema 错误持续提示重启后端；`pagehide`/`visibilitychange` 使用 keepalive 补存；`/api/health` 与 `/api/state` 返回服务端 `schemaVersion`。核心 170 → 194、后端 58 → 62、浏览器自检 31 → 34，S6.2 累计 8 张截图；未实现云端定时任务、多端实时合并或账号系统。
 - 2026-12-23：S6.2 浏览器实测：1440 与 390px 自检均 34/34 `ok=true`、`scrollWidth === innerWidth`、console error 0；mock 400、旧远端 2020 时间戳、`schemaVersion=5` 三种场景均出现预期横幅，未访问真实模型或群机器人。
 - 2026-12-23：S6.2 复验文案小修：`render.js` 抽出 `syncErrorView()`，重启后端指引仅用于 `schema-rejected` / `schemaMismatch` 且整段只出现一次；网络超时、429、5xx 改为「同步暂时失败（可重试）」+ 自动/立即重试提示，401/403 保留令牌/回环说明。核心 194 → 199（新增 5 项文案断言），后端 62 不变，自检用例总数仍 34（仅强化失败状态内部断言）；新增 `s6.2-retryable-error-390.png`，390px 文案专项 6/6、console error 0。
+
+## S6.3 渠道调整：企业微信移除 / QQ 单向出站
+
+> 本节为当前版本事实。S6 历史条目中出现的「企业微信」只代表当时实现，现已从当前产品移除。
+
+### 变更
+
+- **企业微信移除**：删除 `server/notify.js` 的企微 payload、errcode 判断与 wecom 分支；删除 `server/config.js` 的 `CAMPUSMATE_WECOM_WEBHOOK` 与 `notify.wecom`；删除前端渠道选项、说明、图标文案与 `wecom` 分支；`server/index.js` 渠道校验改为 `feishu / qq`；`.env.example`、`README.md` 不再提供企微当前配置说明。旧 `.env` 中的 `CAMPUSMATE_WECOM_WEBHOOK` 会被忽略，可删除。
+- **旧选择安全回退**：`js/sync.js` 新增 `PUSH_CHANNEL_KEY = campusmate_trae_v1_notify_channel`、`normalizePushChannel()` / `readPushChannel()` / `setPushChannel()`。读取到旧值 `wecom` 或任意未知值时回退 `feishu` 并改写该键，不触碰 `campusmate_trae_v1_state`、账目、任务或传令鸟演示渠道。
+- **QQ 官方机器人出站**：新增 `CAMPUSMATE_QQ_APP_ID` / `CAMPUSMATE_QQ_APP_SECRET` / `CAMPUSMATE_QQ_GROUP_OPENID`；AppSecret 只存服务端。先用 `POST https://api.bot.qq.com/app/getAppAccessToken` 取 access token（内存缓存，按 `expires_in` 提前 120s 刷新），再 `POST https://api.bot.qq.com/v2/groups/{group_openid}/messages`，头 `Authorization: QQBot <access_token>`，文本 `msg_type=0`。
+- **错误处理**：覆盖未配置、token 获取失败（HTTP 401/业务码/非 JSON/超时/网络）、消息 HTTP 非 2xx、HTTP 200 但业务码非 0、401/403、频控、主动消息额度/群主未开启主动发言。平台限制返回中文原因，不自动盲目重试，不提示「重启 node」；所有 QQ 失败都标注「本地账目未受影响」。
+- **健康检查**：`/api/health` 只返回 `notify.feishu.configured` / `notify.qq.configured` 布尔值，不返回 AppSecret、access token、group openid 或接口地址。
+- **前端**：真实推送渠道只显示「飞书 / QQ」；QQ 未配置显示三项环境变量与重启步骤；QQ 已配置但平台拒绝时展示后端具体原因；微信只保留「传令鸟」本地演示态，并标注「双向微信网关计划在下一阶段 S6.4 接入」。
+- **不改动**：SQLite schema（仍 v6）、同步冲突策略、金额整数分、XP 幂等、账务强制确认、OCR/导入导出规则、`reference/` 历史设计稿。
+
+### 测试与截图
+
+- `node campusmate/scripts/verify-core.cjs` → **211/211 PASS**（S6.2 的 199 + 新增 12 项渠道回退/文案断言）。
+- `node campusmate/scripts/verify-server.cjs` → **88/88 PASS**（S6.2 的 62 + 新增 26 项 QQ 出站、err_code 兼容、飞书摘要与企微移除断言；全部 mock fetch）。
+- 浏览器 `CM.debug.selfCheck()` → **36/36 PASS**（390×844 与 1440×900 均 `ok=true`，console error 0，390px 无横向溢出）。
+- 新增截图：`s6.3-feishu-qq-options-390.png`、`s6.3-qq-not-configured-390.png`、`s6.3-qq-platform-error-390.png`、`s6.3-desktop-notify-1440.png`。
+- 未做真机验证：QQ 真实 AppID/AppSecret/群 openid 联调、真实平台频控/额度回包、真实飞书群推送。自动化测试全部使用 mock fetch，未请求真实 QQ API 或飞书 Webhook。
+
+### 下一阶段边界（S6.4）
+
+- S6.4 才做微信 iLink 扫码、长轮询、配对与双向对话；本轮不做 QQ WebSocket/Webhook 入站、@机器人回复、AI 对话或扫码绑定，也不引入 QQ SDK 或新增 npm 依赖。
+
+### 变更日志
+
+- 2026-12-23：完成 S6.3：移除企业微信真实推送与前端入口，新增 QQ 官方机器人单向出站（token 内存缓存 + 群消息），旧 `notifyChannel=wecom` 安全回退飞书；核心 199 → 211、后端 62 → 88、浏览器自检 34 → 36；新增 4 张 S6.3 截图。未改 schemaVersion（仍 v6）、同步策略、记账/XP/OCR/导入导出规则。
+- 2026-12-23：S6.3 复验补丁：QQ 消息失败响应统一解析 JSON，错误码按 `err_code` → `code` → `errcode` 兼容读取；HTTP 429 与非 2xx 尽量解析 QQ 错误体，错误分类优先依据 HTTP 状态与错误码、message 正则仅兜底；只有 HTTP 成功且无非 0 业务错误码才返回 `ok/delivered`。新增 4 项后端断言（HTTP 200 + `err_code`、HTTP 429 频控、`err_code` 额度、无错误码成功），后端 84 → 88；核心 211 与浏览器自检 36 不变。
+- 2026-12-23：S6.3 浏览器实测：390×844 与 1440×900 自检均 36/36 `ok=true`，`documentElement.scrollWidth === window.innerWidth`（390）且 1440 无横向溢出，console/page error 0；QQ 未配置、平台额度拒绝文案均由 mock 数据驱动，未请求真实 QQ API。

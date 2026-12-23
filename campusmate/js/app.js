@@ -1825,7 +1825,29 @@
 
   function notifyChannelValue() {
     var select = qs("notifyChannel");
-    return select && select.value === "wecom" ? "wecom" : "feishu";
+    if (select && select.value && CM.sync && CM.sync.normalizePushChannel) {
+      return CM.sync.normalizePushChannel(select.value);
+    }
+    return CM.sync && CM.sync.readPushChannel ? CM.sync.readPushChannel() : "feishu";
+  }
+
+  function notifyChannelLabel(channel) {
+    return channel === "qq" ? "QQ" : "飞书";
+  }
+
+  function notifySuccessMessage(channel, kind, lineCount) {
+    var label = notifyChannelLabel(channel);
+    if (kind === "briefing") return "今日摘要已推送（" + lineCount + " 条 · " + label + "）";
+    return "测试消息已发送：" + label + "（标题含 CampusMate）";
+  }
+
+  function notifyFailureMessage(channel, res) {
+    var reason = (res && res.data && res.data.error) || (res && res.error) || "未知错误";
+    var text = "发送失败：" + reason;
+    if (channel === "qq" && text.indexOf("本地账目未受影响") < 0) {
+      text += "（本地账目未受影响）";
+    }
+    return text;
   }
 
   function showNotifyResult(message, tone) {
@@ -1848,12 +1870,11 @@
     showNotifyResult("正在发送测试消息…", "");
     CM.sync.notifyTest(channel).then(function (res) {
       if (res.ok && res.data && res.data.ok) {
-        showNotifyResult("测试消息已发送：" + (channel === "feishu" ? "飞书" : "企业微信") + "（标题含 CampusMate）", "ok");
+        showNotifyResult(notifySuccessMessage(channel, "test"), "ok");
         toast("测试消息已发送");
         return;
       }
-      var reason = (res.data && res.data.error) || res.error || "未知错误";
-      showNotifyResult("发送失败：" + reason, "error");
+      showNotifyResult(notifyFailureMessage(channel, res), "error");
       toast("测试消息发送失败");
     });
   }
@@ -1870,12 +1891,11 @@
     showNotifyResult("正在推送今日摘要…", "");
     CM.sync.notifyBriefing(channel, "CampusMate · 今日摘要", lines).then(function (res) {
       if (res.ok && res.data && res.data.ok) {
-        showNotifyResult("今日摘要已推送（" + lines.length + " 条 · " + (channel === "feishu" ? "飞书" : "企业微信") + "）", "ok");
+        showNotifyResult(notifySuccessMessage(channel, "briefing", lines.length), "ok");
         toast("今日摘要已推送");
         return;
       }
-      var reason = (res.data && res.data.error) || res.error || "未知错误";
-      showNotifyResult("推送失败：" + reason, "error");
+      showNotifyResult(notifyFailureMessage(channel, res), "error");
       toast("今日摘要推送失败");
     });
   }
@@ -2836,6 +2856,90 @@
     }
     push("S6.2 同步失败状态", failureOk, failureDetail);
 
+    // S6.3：旧 wecom 推送选择安全回退飞书；下拉只保留飞书/QQ；账目与演示渠道不受影响
+    var channelFallbackOk = false;
+    var channelFallbackDetail = "推送渠道回退不可用";
+    try {
+      var pushKey = CM.sync.PUSH_CHANNEL_KEY;
+      var rawPush = window.localStorage ? window.localStorage.getItem(pushKey) : null;
+      var ledgerBefore = state.finance.ledger.length;
+      var tasksBefore = state.tasks.length;
+      var messengerChannelBefore = state.messenger.channel;
+      if (window.localStorage) window.localStorage.setItem(pushKey, "wecom");
+      var fallback = CM.sync.readPushChannel();
+      var rewritten = window.localStorage ? window.localStorage.getItem(pushKey) : "feishu";
+      var notifySelect = qs("notifyChannel");
+      var optionValues = notifySelect
+        ? Array.prototype.map.call(notifySelect.options, function (opt) { return opt.value; })
+        : [];
+      var optionText = notifySelect ? String(notifySelect.textContent || "") : "";
+      var optionsOk = optionValues.length === 2 && optionValues[0] === "feishu" && optionValues[1] === "qq" &&
+        optionText.indexOf("企业微信") < 0 && optionText.indexOf("飞书") >= 0 && optionText.indexOf("QQ") >= 0;
+      channelFallbackOk = fallback === "feishu" && rewritten === "feishu" && optionsOk &&
+        state.finance.ledger.length === ledgerBefore && state.tasks.length === tasksBefore &&
+        state.messenger.channel === messengerChannelBefore;
+      channelFallbackDetail = "wecom → " + fallback + "（存储改写=" + rewritten + "） / 下拉选项=" +
+        optionValues.join("/") + " / 企业微信出现=" + (optionText.indexOf("企业微信") >= 0 ? "是" : "否") +
+        " / 账目 " + state.finance.ledger.length + " 笔、任务 " + state.tasks.length + " 项未变";
+      try {
+        if (window.localStorage) {
+          if (rawPush === null) window.localStorage.removeItem(pushKey);
+          else window.localStorage.setItem(pushKey, rawPush);
+        }
+      } catch (err) {
+        /* 还原失败不影响自检结果 */
+      }
+    } catch (err) {
+      channelFallbackDetail = "推送渠道回退异常：" + err.message;
+    }
+    push("S6.3 推送渠道回退与下拉", channelFallbackOk, channelFallbackDetail);
+
+    // S6.3：QQ 未配置 / 受限说明 / mock 成功 / 凭证失效 / 频控 / 额度错误文案
+    var notifyCopyOk = false;
+    var notifyCopyDetail = "推送文案不可用";
+    try {
+      var qqMissingHint = CM.render.notifyHintText("qq", { available: true, capabilities: { feishu: true, qq: false } });
+      var qqReadyHint = CM.render.notifyHintText("qq", { available: true, capabilities: { feishu: true, qq: true } });
+      var feishuMissingHint = CM.render.notifyHintText("feishu", { available: true, capabilities: { feishu: false, qq: true } });
+      var successText = notifySuccessMessage("qq", "test");
+      var tokenFailure = notifyFailureMessage("qq", {
+        data: { ok: false, error: "QQ 凭证或权限被拒绝（HTTP 401）：请检查 AppID/AppSecret 是否有效" }
+      });
+      var rateFailure = notifyFailureMessage("qq", {
+        data: { ok: false, error: "QQ 平台限制发送频率（code=40054）：请稍后再试；本次不会自动重试" }
+      });
+      var quotaFailure = notifyFailureMessage("qq", {
+        data: { ok: false, error: "QQ 主动消息被限制（code=304003）：可能是主动消息额度不足" }
+      });
+      var scopeNote = CM.render.WECHAT_PLAN_NOTE;
+      var failureTexts = [tokenFailure, rateFailure, quotaFailure];
+      notifyCopyOk =
+        qqMissingHint.indexOf("CAMPUSMATE_QQ_APP_ID") >= 0 &&
+        qqMissingHint.indexOf("CAMPUSMATE_QQ_APP_SECRET") >= 0 &&
+        qqMissingHint.indexOf("CAMPUSMATE_QQ_GROUP_OPENID") >= 0 &&
+        qqMissingHint.indexOf("未配置") >= 0 &&
+        qqReadyHint.indexOf("频控") >= 0 && qqReadyHint.indexOf("额度") >= 0 &&
+        qqReadyHint.indexOf("飞书") >= 0 &&
+        feishuMissingHint.indexOf("CAMPUSMATE_FEISHU_WEBHOOK") >= 0 &&
+        successText.indexOf("测试消息已发送") >= 0 && successText.indexOf("QQ") >= 0 &&
+        tokenFailure.indexOf("凭证") >= 0 && tokenFailure.indexOf("本地账目未受影响") >= 0 &&
+        rateFailure.indexOf("频率") >= 0 && rateFailure.indexOf("本地账目未受影响") >= 0 &&
+        quotaFailure.indexOf("额度") >= 0 && quotaFailure.indexOf("本地账目未受影响") >= 0 &&
+        failureTexts.every(function (text) { return text.indexOf("重启") < 0; }) &&
+        scopeNote.indexOf("下一阶段") >= 0 && scopeNote.indexOf("S6.4") >= 0;
+      notifyCopyDetail = "QQ 未配置变量=" + (qqMissingHint.indexOf("CAMPUSMATE_QQ_APP_ID") >= 0) +
+        " / 受限说明=" + (qqReadyHint.indexOf("频控") >= 0 && qqReadyHint.indexOf("额度") >= 0) +
+        " / mock 成功=" + successText +
+        " / 凭证错误=" + (tokenFailure.indexOf("本地账目未受影响") >= 0) +
+        " / 频控错误=" + (rateFailure.indexOf("频率") >= 0) +
+        " / 额度错误=" + (quotaFailure.indexOf("额度") >= 0) +
+        " / 无重启提示=" + failureTexts.every(function (text) { return text.indexOf("重启") < 0; }) +
+        " / 微信下一阶段=" + (scopeNote.indexOf("S6.4") >= 0);
+    } catch (err) {
+      notifyCopyDetail = "推送文案异常：" + err.message;
+    }
+    push("S6.3 QQ 配置与平台错误文案", notifyCopyOk, notifyCopyDetail);
+
     var ok = checks.every(function (check) { return check.pass; });
     var result = { ok: ok, checks: checks, checkedAt: nowIso() };
 
@@ -3045,6 +3149,12 @@
           event.preventDefault();
           onRuleAdd(event);
         }
+      });
+
+      messengerPanel.addEventListener("change", function (event) {
+        if (!event.target || event.target.id !== "notifyChannel") return;
+        if (CM.sync && CM.sync.setPushChannel) CM.sync.setPushChannel(event.target.value);
+        render();
       });
 
       messengerPanel.addEventListener("click", function (event) {
