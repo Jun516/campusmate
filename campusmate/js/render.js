@@ -929,17 +929,32 @@
       saving: "正在保存",
       saved: "已同步",
       error: "同步失败",
+      conflict: "同步冲突",
       "schema-rejected": "后端版本/校验失败"
     };
     var syncStatus = syncInfo ? String(syncInfo.status || "idle") : "idle";
     var syncStatusText = syncStatusLabels[syncStatus] || "未同步";
-    var syncStatusTone = syncStatus === "saved" ? "ok" : (syncStatus === "error" || syncStatus === "schema-rejected" ? "danger" : "muted");
+    var syncStatusTone = syncStatus === "saved"
+      ? "ok"
+      : (syncStatus === "error" || syncStatus === "schema-rejected" || syncStatus === "conflict" ? "danger" : "muted");
     var syncPending = Boolean(syncInfo && (syncInfo.pendingWrite || syncInfo.unflushed));
 
     var conflict = ctx && ctx.syncConflict ? ctx.syncConflict : null;
     var conflictReason = conflict && conflict.decision ? String(conflict.decision.reason || "") : "";
+    // S6.5：乐观锁 409 冲突（服务端已被微信网关或其他标签页推进）使用独立文案与操作。
+    var revisionConflict = Boolean(conflict) && (
+      conflictReason === "stale-revision" ||
+      conflictReason === "stale-updatedAt" ||
+      conflict.kind === "conflict" ||
+      conflict.conflict === true
+    );
     var conflictText = "";
-    if (conflictReason === "local-newer") {
+    if (revisionConflict) {
+      var conflictRevision = conflict.revision != null ? String(conflict.revision) : "未知";
+      var conflictTime = conflict.updatedAt || (conflict.decision && conflict.decision.remoteUpdatedAt) || "";
+      conflictText = "服务端账本已被微信网关或其他写入更新（服务端 revision " + conflictRevision +
+        "，时间 " + formatStamp(conflictTime) + "）。本页基于旧版本，保存已被拒绝（HTTP 409），后端账本没有被修改。";
+    } else if (conflictReason === "local-newer") {
       conflictText = "本地存档比后端新（本地 " + formatStamp(conflict.decision.localUpdatedAt) + " / 后端 " +
         formatStamp(conflict.decision.remoteUpdatedAt) + "），已阻止旧远端覆盖。";
     } else if (conflictReason === "invalid-time") {
@@ -955,17 +970,33 @@
       conflictText = "本地与后端存档不一致，需要你手动选择保留哪一份。";
     }
 
+    var conflictIntro = revisionConflict
+      ? "未解决的同步冲突（服务端较新）"
+      : "未解决的同步冲突";
+    var conflictHint = revisionConflict
+      ? "推荐先「保留服务端版本并刷新」，这样能看到微信刚记的新账；如确需保留本页内容，请先下载本地备份，再二次确认覆盖。"
+      : "推荐保留浏览器本地存档并立即上传；只有你确认后才载入后端存档。";
+    var conflictActions = revisionConflict
+      ? '<button type="button" class="px-btn primary" id="syncConflictLoad">保留服务端版本并刷新</button>' +
+        '<button type="button" class="px-btn" id="syncConflictDownload">下载本地备份后刷新</button>' +
+        '<button type="button" class="px-btn danger" id="syncConflictForce">仍用本页覆盖（需确认）</button>' +
+        '<button type="button" class="px-btn" id="syncConflictLater">稍后处理</button>'
+      : '<button type="button" class="px-btn primary" id="syncConflictKeep">保留本地并上传</button>' +
+        '<button type="button" class="px-btn" id="syncConflictLoad">仍载入后端存档</button>' +
+        '<button type="button" class="px-btn" id="syncConflictLater">稍后处理</button>';
+    var conflictFootnote = revisionConflict
+      ? "「保留服务端版本」会先把当前浏览器存档备份到 " + esc(CM.storage.OVERWRITE_KEY) +
+        " 再载入后端账本；「仍用本页覆盖」必须二次确认，并基于刚拉取到的最新 revision 提交。"
+      : "选择「仍载入后端存档」前会先备份当前本地存档到 " + esc(CM.storage.OVERWRITE_KEY) + "。";
+
     var syncNotices = "";
     if (conflict) {
       syncNotices += '<div class="sync-conflict" role="alert">' +
-        '<div class="briefing-head"><span class="briefing-title">未解决的同步冲突</span>' + badge("本地优先", "danger") + "</div>" +
-        '<p class="io-hint">' + esc(conflictText) + " 推荐保留浏览器本地存档并立即上传；只有你确认后才载入后端存档。</p>" +
-        '<div class="io-actions">' +
-          '<button type="button" class="px-btn primary" id="syncConflictKeep">保留本地并上传</button>' +
-          '<button type="button" class="px-btn" id="syncConflictLoad">仍载入后端存档</button>' +
-          '<button type="button" class="px-btn" id="syncConflictLater">稍后处理</button>' +
-        "</div>" +
-        '<p class="io-hint">选择「仍载入后端存档」前会先备份当前本地存档到 ' + esc(CM.storage.OVERWRITE_KEY) + "。</p>" +
+        '<div class="briefing-head"><span class="briefing-title">' + esc(conflictIntro) + "</span>" +
+          badge(revisionConflict ? "服务端较新" : "本地优先", "danger") + "</div>" +
+        '<p class="io-hint">' + esc(conflictText) + " " + esc(conflictHint) + "</p>" +
+        '<div class="io-actions">' + conflictActions + "</div>" +
+        '<p class="io-hint">' + conflictFootnote + "</p>" +
       "</div>";
     }
 
@@ -981,7 +1012,7 @@
           '<span class="io-hint">最近尝试：' + esc(syncInfo.nextRetryAt ? formatStamp(syncInfo.nextRetryAt) : formatStamp(syncInfo.checkedAt)) + "</span>" +
         "</div>" +
       "</div>";
-    } else if (syncPending) {
+    } else if (syncPending && !conflict) {
       syncNotices += '<p class="sync-pending">仍有未同步内容：浏览器本地存档已保留，刷新后请确认远端没有覆盖本地。</p>';
     }
 

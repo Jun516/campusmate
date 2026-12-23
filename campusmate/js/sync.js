@@ -14,6 +14,7 @@
 
   var TOKEN_KEY = "campusmate_trae_v1_local_token";
   var PUSH_CHANNEL_KEY = "campusmate_trae_v1_notify_channel";
+  var UNFLUSHED_KEY = "campusmate_trae_v1_unflushed_snapshot";
   var TIMEOUT_DEFAULT = 8000;
   var TIMEOUT_CHAT = 22000;
   var TIMEOUT_OCR = 40000;
@@ -37,6 +38,9 @@
     remoteSchemaVersion: null,
     serverSchemaVersion: null,
     schemaMismatch: false,
+    // S6.5：服务端单调 revision，保存时用 baseRevision 走乐观锁。
+    remoteRevision: 0,
+    revisionKnown: false,
     status: "idle",
     lastFailureKind: "",
     lastError: "",
@@ -52,6 +56,8 @@
   var saveChain = Promise.resolve();
   var pendingSnapshot = null;
   var lastNotify = null;
+  // 409 冲突详情：非空时禁止任何自动 PUT，必须由用户显式选择。
+  var conflictInfo = null;
 
   // S6.4 微信网关只保存展示状态（内存），不写 localStorage 主存档：
   // 不保存 botToken、context_token、配对码或原始微信用户 ID。
@@ -233,6 +239,10 @@
     var status = Number(err && err.status ? err.status : (err && err.statusCode ? err.statusCode : 0));
     var message = String((err && err.message) || "");
     var payload = data || (err && err.data) || null;
+    if (status === 409) {
+      // S6.5：乐观锁冲突不是网络错误，绝不能自动重试覆盖。
+      return { kind: "conflict", status: 409, retryable: false };
+    }
     if (status === 400 || /schemaVersion|存档校验|缺少必要字段/i.test(message)) {
       return { kind: "schema", status: status || 400, retryable: false };
     }
@@ -243,6 +253,117 @@
       return { kind: "retryable", status: status, retryable: true };
     }
     return { kind: "retryable", status: status, retryable: true };
+  }
+
+  /* ---------- S6.5 乐观锁：revision / 409 冲突 ---------- */
+
+  function currentBaseRevision() {
+    return info.revisionKnown && Number.isInteger(Number(info.remoteRevision)) ? Number(info.remoteRevision) : null;
+  }
+
+  function savePayload(state, force) {
+    var payload = { state: state };
+    var base = currentBaseRevision();
+    if (base !== null) payload.baseRevision = base;
+    if (force) payload.force = true;
+    return payload;
+  }
+
+  function recordConflict(payload, fallbackMessage) {
+    var data = payload && typeof payload === "object" ? payload : {};
+    var revision = Number.isFinite(Number(data.revision)) ? Number(data.revision) : Number(info.remoteRevision);
+    if (Number.isFinite(revision)) {
+      info.remoteRevision = revision;
+      info.revisionKnown = true;
+    }
+    conflictInfo = {
+      kind: "conflict",
+      reason: String(data.reason || "stale-revision"),
+      state: data.state && typeof data.state === "object" ? data.state : null,
+      revision: revision,
+      updatedAt: String(data.updatedAt || ""),
+      serverMessage: sanitizeMessage(data.error || fallbackMessage || "服务端存档已被更新"),
+      at: nowIso()
+    };
+    info.status = "conflict";
+    info.lastFailureKind = "conflict";
+    info.lastError = conflictInfo.serverMessage;
+    info.retryCount = 0;
+    info.nextRetryAt = "";
+    info.pendingWrite = true;
+    info.unflushed = true;
+    return conflictInfo;
+  }
+
+  function getConflict() {
+    if (!conflictInfo) return null;
+    return {
+      kind: conflictInfo.kind,
+      reason: conflictInfo.reason,
+      state: conflictInfo.state,
+      revision: conflictInfo.revision,
+      updatedAt: conflictInfo.updatedAt,
+      serverMessage: conflictInfo.serverMessage,
+      at: conflictInfo.at
+    };
+  }
+
+  function conflictResult(extra) {
+    var payload = extra || {};
+    return {
+      ok: false,
+      skipped: payload.skipped === true,
+      conflict: true,
+      kind: "conflict",
+      status: 409,
+      error: info.lastError || "存在未解决的同步冲突：请先选择保留服务端版本或显式确认覆盖",
+      revision: conflictInfo ? conflictInfo.revision : info.remoteRevision,
+      updatedAt: conflictInfo ? conflictInfo.updatedAt : "",
+      serverState: conflictInfo ? conflictInfo.state : null,
+      reason: conflictInfo ? conflictInfo.reason : ""
+    };
+  }
+
+  function persistUnflushedSnapshot(snapshot) {
+    try {
+      if (!window.localStorage || !snapshot) return false;
+      window.localStorage.setItem(UNFLUSHED_KEY, JSON.stringify({ savedAt: nowIso(), state: snapshot }));
+      return true;
+    } catch (err) {
+      return false;
+    }
+  }
+
+  function readUnflushedSnapshot() {
+    try {
+      if (!window.localStorage) return null;
+      var raw = window.localStorage.getItem(UNFLUSHED_KEY);
+      return raw ? JSON.parse(raw) : null;
+    } catch (err) {
+      return null;
+    }
+  }
+
+  function clearUnflushedSnapshot() {
+    try {
+      if (window.localStorage) window.localStorage.removeItem(UNFLUSHED_KEY);
+    } catch (err) {
+      /* 忽略存储异常 */
+    }
+  }
+
+  function normalizeRemote(payload) {
+    var hasState = Boolean(payload && payload.hasState && payload.state);
+    var hasRevision = Boolean(payload) && payload.revision !== undefined && payload.revision !== null &&
+      Number.isFinite(Number(payload.revision));
+    return {
+      hasState: hasState,
+      state: hasState ? payload.state : null,
+      updatedAt: payload && payload.updatedAt ? String(payload.updatedAt) : "",
+      revision: hasRevision ? Number(payload.revision) : Number(info.remoteRevision),
+      revisionKnown: hasRevision,
+      issues: []
+    };
   }
 
   /*
@@ -384,18 +505,25 @@
       info.remoteSchemaVersion = payload && Number.isFinite(Number(payload.schemaVersion))
         ? Number(payload.schemaVersion)
         : info.serverSchemaVersion;
+      // S6.5：旧后端没有 revision 时保持 revisionKnown=false，保存降级为兼容写入。
+      if (payload && payload.revision !== undefined && payload.revision !== null &&
+        Number.isFinite(Number(payload.revision))) {
+        info.remoteRevision = Number(payload.revision);
+        info.revisionKnown = true;
+      }
       return {
         mode: info.mode,
         hasState: info.hasState,
         state: payload && payload.state ? payload.state : null,
         updatedAt: info.remoteUpdatedAt,
+        revision: info.remoteRevision,
         schemaVersion: info.remoteSchemaVersion
       };
     }).catch(function (err) {
       info.available = false;
       info.mode = "local";
       info.lastError = describeError(err);
-      return { mode: "local", hasState: false, state: null, updatedAt: "", schemaVersion: null, error: info.lastError };
+      return { mode: "local", hasState: false, state: null, updatedAt: "", revision: 0, schemaVersion: null, error: info.lastError };
     });
   }
 
@@ -423,9 +551,10 @@
     info.unflushed = true;
   }
 
-  function attemptSave(state, attempt) {
+  function attemptSave(state, attempt, options) {
+    var opts = options || {};
     info.status = "saving";
-    return request("PUT", "/api/state", { state: state }, SAVE_TIMEOUT).then(function (data) {
+    return request("PUT", "/api/state", savePayload(state, opts.force === true), SAVE_TIMEOUT).then(function (data) {
       info.hasState = true;
       info.lastSavedAt = data && data.savedAt ? data.savedAt : nowIso();
       info.status = "saved";
@@ -435,12 +564,44 @@
       info.nextRetryAt = "";
       info.pendingWrite = false;
       info.unflushed = false;
+      conflictInfo = null;
+      if (data && data.revision !== undefined && data.revision !== null &&
+        Number.isFinite(Number(data.revision))) {
+        info.remoteRevision = Number(data.revision);
+        info.revisionKnown = true;
+      }
       if (data && Number.isFinite(Number(data.schemaVersion))) {
         info.serverSchemaVersion = Number(data.schemaVersion);
         info.schemaMismatch = info.serverSchemaVersion < CM.storage.SCHEMA_VERSION;
       }
-      return { ok: true, mode: data && data.mode, savedAt: info.lastSavedAt, versions: data && data.versions, schemaVersion: data && data.schemaVersion };
+      clearUnflushedSnapshot();
+      return {
+        ok: true,
+        mode: data && data.mode,
+        savedAt: info.lastSavedAt,
+        revision: info.remoteRevision,
+        legacyWrite: Boolean(data && data.legacyWrite),
+        forced: Boolean(data && data.forced),
+        versions: data && data.versions,
+        schemaVersion: data && data.schemaVersion
+      };
     }).catch(function (err) {
+      // S6.5：409 表示服务端账本已被微信/其他标签页推进，立即停止重试，交给用户决策。
+      if (err && err.status === 409) {
+        var recorded = recordConflict(err.data, err.message);
+        return {
+          ok: false,
+          conflict: true,
+          kind: "conflict",
+          status: 409,
+          error: info.lastError,
+          retries: attempt,
+          serverState: recorded.state,
+          revision: recorded.revision,
+          updatedAt: recorded.updatedAt,
+          reason: recorded.reason
+        };
+      }
       var classified = classifyError(err, err && err.data);
       var message = classified.kind === "schema" ? schemaFailureMessage() : describeError(err);
       var canRetry = classified.kind === "retryable" && attempt < retryDelays.length;
@@ -454,7 +615,7 @@
         info.pendingWrite = true;
         info.unflushed = true;
         return wait(delay).then(function () {
-          return attemptSave(state, attempt + 1);
+          return attemptSave(state, attempt + 1, options);
         });
       }
       markFailure(classified.kind, message, attempt);
@@ -475,6 +636,13 @@
       info.unflushed = true;
       return Promise.resolve({ ok: false, skipped: true, error: info.lastError || "本地后端不可用" });
     }
+    // 未解决的冲突下，除显式强制覆盖外一律不发起 PUT，避免定时/补存再次用旧状态覆盖。
+    if (conflictInfo && opts.force !== true) {
+      pendingSnapshot = JSON.parse(JSON.stringify(state));
+      info.pendingWrite = true;
+      info.unflushed = true;
+      return Promise.resolve(conflictResult({ skipped: true }));
+    }
     pendingSnapshot = JSON.parse(JSON.stringify(state));
     lastNotify = typeof opts.onError === "function" ? opts.onError : lastNotify;
     info.pendingWrite = true;
@@ -483,7 +651,7 @@
     info.retryCount = 0;
     info.nextRetryAt = "";
     info.status = "saving";
-    return attemptSave(pendingSnapshot, 0).then(function (res) {
+    return attemptSave(pendingSnapshot, 0, { force: opts.force === true }).then(function (res) {
       if (!res.ok && opts.onError) opts.onError(res.error, res);
       if (res.ok) {
         pendingSnapshot = null;
@@ -495,6 +663,9 @@
 
   // 记账等写入后调用：防抖 + 串行，失败不抛异常（本地存档已经写好）。
   function queueSave(stateSnapshot, onError, onSaved) {
+    var notify = typeof onError === "function" ? onError : null;
+    var saved = typeof onSaved === "function" ? onSaved : null;
+    lastNotify = notify;
     if (!info.available) {
       info.pendingWrite = true;
       info.unflushed = true;
@@ -502,18 +673,28 @@
       info.lastError = info.lastError || "本地后端不可用，仍有未同步内容";
       return;
     }
+    if (conflictInfo) {
+      // 冲突未解决：只更新待保存快照，绝不自动 PUT 旧状态。
+      pendingSnapshot = JSON.parse(JSON.stringify(stateSnapshot));
+      info.pendingWrite = true;
+      info.unflushed = true;
+      if (notify) notify(info.lastError, conflictResult({ skipped: true }));
+      return;
+    }
     pendingSnapshot = JSON.parse(JSON.stringify(stateSnapshot));
     info.pendingWrite = true;
     info.unflushed = true;
     info.status = "saving";
-    var notify = typeof onError === "function" ? onError : null;
-    var saved = typeof onSaved === "function" ? onSaved : null;
-    lastNotify = notify;
     if (saveTimer) window.clearTimeout(saveTimer);
     saveTimer = window.setTimeout(function () {
       saveTimer = null;
       saveChain = saveChain.then(function () {
         if (!pendingSnapshot) return { ok: true, skipped: true };
+        if (conflictInfo) {
+          var blocked = conflictResult({ skipped: true });
+          if (notify) notify(blocked.error, blocked);
+          return blocked;
+        }
         var snapshot = pendingSnapshot;
         return attemptSave(snapshot, 0).then(function (res) {
           if (res.ok) {
@@ -529,6 +710,9 @@
   }
 
   function retryNow() {
+    if (conflictInfo) {
+      return Promise.resolve(conflictResult({ skipped: true }));
+    }
     if (!pendingSnapshot) {
       return Promise.resolve({ ok: true, skipped: true, note: "没有待同步内容" });
     }
@@ -536,21 +720,24 @@
   }
 
   // pagehide / visibilitychange=hidden：尽量补存一次；失败时保留 pending 标记。
+  // S6.5：补存同样携带 baseRevision；409 时保留本地快照，绝不假装保存成功。
   function flushBeforeUnload() {
     if (!info.available || !info.pendingWrite || !pendingSnapshot) return false;
     var impl = typeof window.fetch === "function" ? window.fetch : null;
     if (!impl) {
       info.unflushed = true;
+      persistUnflushedSnapshot(pendingSnapshot);
       return false;
     }
     var headers = { "Content-Type": "application/json", Accept: "application/json" };
     var token = readToken();
     if (token) headers["X-CampusMate-Token"] = token;
+    var snapshot = pendingSnapshot;
     try {
       var task = impl.call(window, "/api/state", {
         method: "PUT",
         headers: headers,
-        body: JSON.stringify({ state: pendingSnapshot }),
+        body: JSON.stringify(savePayload(snapshot, false)),
         keepalive: true
       });
       if (task && typeof task.then === "function") {
@@ -560,14 +747,36 @@
             info.unflushed = false;
             info.status = "saved";
             info.lastSavedAt = nowIso();
+            conflictInfo = null;
+            clearUnflushedSnapshot();
+            return null;
           }
+          var status = res ? Number(res.status) : 0;
+          var bodyPromise = res && typeof res.json === "function"
+            ? res.json().catch(function () { return null; })
+            : Promise.resolve(null);
+          return bodyPromise.then(function (body) {
+            info.pendingWrite = true;
+            info.unflushed = true;
+            info.status = "error";
+            persistUnflushedSnapshot(snapshot);
+            if (status === 409) {
+              recordConflict(body, "页面离开前的补存被拒绝：服务端账本已被更新");
+              info.status = "conflict";
+            } else {
+              info.lastError = "页面离开前补存失败：本地快照已保留在浏览器（" + UNFLUSHED_KEY + "）";
+            }
+          });
         }).catch(function () {
           info.unflushed = true;
+          info.status = "error";
+          persistUnflushedSnapshot(snapshot);
         });
       }
       return true;
     } catch (err) {
       info.unflushed = true;
+      persistUnflushedSnapshot(snapshot);
       return false;
     }
   }
@@ -577,6 +786,145 @@
     info.pendingWrite = false;
     info.unflushed = false;
     if (updatedAt) info.lastSavedAt = updatedAt;
+  }
+
+  /*
+   * S6.5 页面重新可见 / 窗口聚焦 / 微信网关状态刷新时调用。
+   * - 有未提交本地写入或未解决冲突：进入冲突决策，绝不自动 PUT 覆盖；
+   * - 没有本地待写入：只拉取服务端最新状态，供上层决定是否载入。
+   */
+  function refreshRemote(localState) {
+    if (!info.available) {
+      return Promise.resolve({ ok: false, available: false, action: "offline", error: info.lastError || "本地后端不可用" });
+    }
+    if (conflictInfo) {
+      return Promise.resolve({
+        ok: false,
+        available: true,
+        action: "conflict",
+        conflict: true,
+        state: conflictInfo.state,
+        revision: conflictInfo.revision,
+        updatedAt: conflictInfo.updatedAt,
+        reason: conflictInfo.reason
+      });
+    }
+    return request("GET", "/api/state", undefined, 5000).then(function (payload) {
+      var remote = normalizeRemote(payload);
+      if (remote.revisionKnown) {
+        info.remoteRevision = remote.revision;
+        info.revisionKnown = true;
+      }
+      if (!remote.hasState) {
+        return { ok: true, action: "empty", revision: info.remoteRevision };
+      }
+      if (info.pendingWrite || info.unflushed) {
+        var pendingLocal = CM.storage.normalize(localState || {}).state;
+        var pendingRemote = CM.storage.normalize(remote.state).state;
+        var samePending = businessEqual(pendingLocal, pendingRemote);
+        return {
+          ok: true,
+          action: samePending ? "pending" : "diverged",
+          pending: true,
+          diverge: !samePending,
+          state: remote.state,
+          issues: [],
+          revision: info.remoteRevision,
+          updatedAt: remote.updatedAt,
+          remoteUpdatedAt: pendingRemote.updatedAt || remote.updatedAt || ""
+        };
+      }
+
+      var localNorm = CM.storage.normalize(localState || {});
+      var remoteNorm = CM.storage.normalize(remote.state);
+      var sameContent = businessEqual(localNorm.state, remoteNorm.state);
+      var localTime = parseTimestamp(localNorm.state.updatedAt);
+      var remoteTime = parseTimestamp(remoteNorm.state.updatedAt);
+      if (remoteTime === null) remoteTime = parseTimestamp(remote.updatedAt);
+      var base = {
+        ok: true,
+        state: remoteNorm.state,
+        issues: remoteNorm.issues,
+        revision: info.remoteRevision,
+        updatedAt: remote.updatedAt,
+        localUpdatedAt: localNorm.state.updatedAt || "",
+        remoteUpdatedAt: remoteNorm.state.updatedAt || remote.updatedAt || ""
+      };
+      if (sameContent) {
+        base.action = "in-sync";
+        base.needsBackup = false;
+        markSynced(remote.updatedAt);
+        return base;
+      }
+      if (localTime === null || remoteTime === null) {
+        base.action = "conflict";
+        base.reason = "invalid-time";
+        return base;
+      }
+      if (localTime > remoteTime) {
+        // 本地较新且没有未提交写入：只提示，不自动上传，避免再次覆盖新账本。
+        base.action = "local-newer";
+        return base;
+      }
+      if (localTime === remoteTime) {
+        base.action = "conflict";
+        base.reason = "same-time-different-content";
+        return base;
+      }
+      base.action = "remote-newer";
+      base.needsBackup = true;
+      return base;
+    }).catch(function (err) {
+      return { ok: false, available: true, action: "error", error: describeError(err) };
+    });
+  }
+
+  // 显式确认「仍要用本页覆盖」：必须基于已知的最新 revision 发起 force PUT。
+  function forceOverwrite(state) {
+    if (!info.available) {
+      return Promise.resolve({ ok: false, error: info.lastError || "本地后端不可用" });
+    }
+    var run = function () {
+      return saveRemote(state, { force: true }).then(function (res) {
+        if (res.ok) conflictInfo = null;
+        return res;
+      });
+    };
+    if (!info.revisionKnown) {
+      return refreshRemote(state).then(run);
+    }
+    return run();
+  }
+
+  // 用户选择「保留服务端版本并刷新」：接受冲突载荷中的服务端状态。
+  function acceptRemote() {
+    var conflict = conflictInfo;
+    if (!conflict) return null;
+    if (Number.isFinite(Number(conflict.revision))) {
+      info.remoteRevision = Number(conflict.revision);
+      info.revisionKnown = true;
+    }
+    conflictInfo = null;
+    pendingSnapshot = null;
+    info.pendingWrite = false;
+    info.unflushed = false;
+    info.status = "saved";
+    info.lastFailureKind = "";
+    info.lastError = "";
+    info.retryCount = 0;
+    info.nextRetryAt = "";
+    clearUnflushedSnapshot();
+    return conflict;
+  }
+
+  // 仅清理冲突标记（例如已用其他方式恢复同步），不写入任何状态。
+  function clearConflict() {
+    conflictInfo = null;
+    if (info.status === "conflict") {
+      info.status = info.pendingWrite ? "error" : "idle";
+      info.lastFailureKind = "";
+      info.lastError = "";
+    }
   }
 
   function init(localState) {
@@ -843,6 +1191,8 @@
       tokenRequired: info.tokenRequired,
       hasState: info.hasState,
       remoteUpdatedAt: info.remoteUpdatedAt,
+      remoteRevision: info.remoteRevision,
+      revisionKnown: info.revisionKnown,
       remoteSchemaVersion: info.remoteSchemaVersion,
       serverSchemaVersion: info.serverSchemaVersion,
       schemaMismatch: info.schemaMismatch,
@@ -854,6 +1204,7 @@
       nextRetryAt: info.nextRetryAt,
       pendingWrite: info.pendingWrite,
       unflushed: info.unflushed,
+      conflict: getConflict(),
       capabilities: {
         ai: info.capabilities.ai,
         ocr: info.capabilities.ocr,
@@ -871,6 +1222,8 @@
     if (Array.isArray(opts.retryDelays)) retryDelays = opts.retryDelays.slice();
     if (Number.isFinite(Number(opts.debounceMs))) debounceMs = Number(opts.debounceMs);
     if (typeof opts.available === "boolean") info.available = opts.available;
+    if (typeof opts.revisionKnown === "boolean") info.revisionKnown = opts.revisionKnown;
+    if (Number.isInteger(Number(opts.remoteRevision))) info.remoteRevision = Number(opts.remoteRevision);
     if (opts.resetStatus) {
       info.status = "idle";
       info.lastFailureKind = "";
@@ -880,12 +1233,14 @@
       info.pendingWrite = false;
       info.unflushed = false;
       pendingSnapshot = null;
+      conflictInfo = null;
     }
   }
 
   CM.sync = {
     TOKEN_KEY: TOKEN_KEY,
     PUSH_CHANNEL_KEY: PUSH_CHANNEL_KEY,
+    UNFLUSHED_KEY: UNFLUSHED_KEY,
     normalizePushChannel: normalizePushChannel,
     readPushChannel: readPushChannel,
     setPushChannel: setPushChannel,
@@ -899,6 +1254,13 @@
     queueSave: queueSave,
     retryNow: retryNow,
     flushBeforeUnload: flushBeforeUnload,
+    refreshRemote: refreshRemote,
+    forceOverwrite: forceOverwrite,
+    acceptRemote: acceptRemote,
+    getConflict: getConflict,
+    clearConflict: clearConflict,
+    readUnflushedSnapshot: readUnflushedSnapshot,
+    persistUnflushedSnapshot: persistUnflushedSnapshot,
     chat: chat,
     receiptOcr: receiptOcr,
     notifyTest: notifyTest,

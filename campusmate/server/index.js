@@ -144,6 +144,29 @@ function stateOf(body) {
   return null;
 }
 
+// S6.5：revision 是单用户状态的单调版本号（存在 store 的 meta 表 / JSON 外层），
+// 与业务 state.schemaVersion 无关，前端仍保持在 v6。
+function revisionOf(current) {
+  return current && Number.isFinite(Number(current.revision)) ? Number(current.revision) : 0;
+}
+
+function conflictPayload(current, reason, baseRevision) {
+  const revision = revisionOf(current);
+  return {
+    ok: false,
+    conflict: true,
+    reason: reason,
+    revision: revision,
+    updatedAt: current ? current.updatedAt : "",
+    state: current ? current.state : null,
+    baseRevision: baseRevision === undefined ? null : baseRevision,
+    error: reason === "stale-updatedAt"
+      ? "服务端存档已被更新（baseUpdatedAt 与服务端不一致），本次写入被拒绝，避免旧页面覆盖新账本"
+      : "服务端存档已被更新（当前 revision " + revision + "，请求基于 revision " +
+        (baseRevision === null ? "未知" : baseRevision) + "），本次写入被拒绝，避免旧页面覆盖新账本"
+  };
+}
+
 // 服务端写入前复用前端 normalize，并额外做「缺字段 / 非法版本 / 无法解析」的硬校验。
 function validateStatePayload(raw) {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
@@ -235,7 +258,7 @@ function healthPayload(cfg, store, wechat) {
   return {
     ok: true,
     service: "campusmate-local-backend",
-    version: "s6.4",
+    version: "s6.5",
     schemaVersion: SCHEMA_VERSION,
     mode: "local-only",
     experimental: true,
@@ -247,6 +270,7 @@ function healthPayload(cfg, store, wechat) {
       dataDir: dataDirName(cfg),
       hasState: Boolean(current),
       updatedAt: current ? current.updatedAt : "",
+      revision: revisionOf(current),
       versions: store.versions().length
     },
     ai: {
@@ -346,6 +370,8 @@ function createHandler(cfg, store, wechat) {
             hasState: Boolean(current),
             state: current ? current.state : null,
             updatedAt: current ? current.updatedAt : "",
+            // S6.5：乐观锁版本号；前端保存时用 baseRevision 带回。
+            revision: revisionOf(current),
             bytes: current ? current.bytes : 0,
             versions: store.versions()
           });
@@ -358,25 +384,83 @@ function createHandler(cfg, store, wechat) {
         }
 
         readJsonBody(req, cfg.bodyLimit).then((body) => {
-          const raw = body && body.state !== undefined ? body.state : body;
+          const envelope = body && typeof body === "object" && !Array.isArray(body) ? body : {};
+          const raw = envelope.state !== undefined ? envelope.state : body;
           const checked = validateStatePayload(raw);
           if (!checked.ok) {
             sendJson(res, 400, { ok: false, error: checked.error });
             return;
           }
+
+          // S6.5：新前端必须带 baseRevision（或 baseUpdatedAt）走乐观锁；
+          // 两者都不带的旧客户端仍允许写入，但响应与日志会明确标记兼容模式。
+          const hasBaseRevision = envelope.baseRevision !== undefined &&
+            envelope.baseRevision !== null && envelope.baseRevision !== "";
+          const hasBaseUpdatedAt = envelope.baseUpdatedAt !== undefined &&
+            envelope.baseUpdatedAt !== null && envelope.baseUpdatedAt !== "";
+          const force = envelope.force === true;
+
+          let baseRevision = null;
+          if (hasBaseRevision) {
+            baseRevision = Number(envelope.baseRevision);
+            if (!Number.isInteger(baseRevision) || baseRevision < 0) {
+              sendJson(res, 400, { ok: false, error: "baseRevision 必须是非负整数" });
+              return;
+            }
+          }
+          if (force && !hasBaseRevision && !hasBaseUpdatedAt) {
+            sendJson(res, 400, {
+              ok: false,
+              error: "强制覆盖必须携带 baseRevision 或 baseUpdatedAt：请先拉取服务端最新版本再确认覆盖"
+            });
+            return;
+          }
+
+          const expected = hasBaseRevision
+            ? { revision: baseRevision }
+            : (hasBaseUpdatedAt ? { updatedAt: String(envelope.baseUpdatedAt) } : null);
+
           const text = JSON.stringify(checked.state);
           const savedAt = new Date().toISOString();
-          const saved = store.write(checked.state, text, savedAt);
+          let saved;
+          try {
+            saved = store.write(checked.state, text, savedAt, expected);
+          } catch (err) {
+            sendJson(res, 500, { ok: false, error: "写入状态失败：" + (err && err.message ? err.message : "未知错误") });
+            return;
+          }
+
+          if (saved && saved.conflict) {
+            sendJson(res, 409, conflictPayload(saved.current, saved.reason, baseRevision), {
+              "X-CampusMate-Conflict": "1"
+            });
+            return;
+          }
+
+          const legacy = !expected;
+          if (legacy && !cfg.silent) {
+            console.warn(
+              "[CampusMate] PUT /api/state 未携带 baseRevision/baseUpdatedAt（旧客户端兼容写入），revision -> " +
+              saved.revision
+            );
+          }
+
           sendJson(res, 200, {
             ok: true,
             mode: store.mode,
             schemaVersion: SCHEMA_VERSION,
             dataDir: dataDirName(cfg),
             savedAt: savedAt,
+            revision: saved.revision,
             bytes: saved.bytes,
             issues: checked.issues,
-            versions: store.versions().length
-          });
+            versions: store.versions().length,
+            legacyWrite: legacy,
+            forced: force,
+            note: legacy
+              ? "旧客户端未携带版本信息：本次写入按兼容策略覆盖服务端状态，服务端日志已记录"
+              : ""
+          }, legacy ? { "X-CampusMate-Legacy-Write": "1" } : undefined);
         }).catch((err) => sendJson(res, err.status || 500, { ok: false, error: err.message }));
         return;
       }

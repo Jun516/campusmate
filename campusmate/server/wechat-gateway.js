@@ -469,7 +469,8 @@ function createWechatGateway(options) {
       return;
     }
 
-    const state = readState();
+    const current = store.read();
+    const state = current ? current.state : null;
     if (!state) {
       await deliver(msg, "本地还没有同步存档：请先在 CampusMate 页面保存一次状态，再确认入账。");
       return;
@@ -492,16 +493,28 @@ function createWechatGateway(options) {
     state.updatedAt = savedAt;
     const normalized = lib.storage.normalize(state);
     normalized.state.updatedAt = savedAt;
+
+    // S6.5：微信入账是服务端独立写入，必须推进 revision；
+    // 同时用读到的 revision 做条件写入，避免与前端 PUT 并发时互相覆盖。
+    const expected = current && current.revision !== undefined ? { revision: current.revision } : null;
+    let written;
     try {
-      store.write(normalized.state, JSON.stringify(normalized.state), savedAt);
+      written = store.write(normalized.state, JSON.stringify(normalized.state), savedAt, expected);
     } catch (err) {
       await deliver(msg, "写入账本失败，未产生新账目（本地账目未受影响）。");
+      return;
+    }
+    if (!written || written.ok === false) {
+      // 条件写入冲突：不消耗草稿、不产生账目，让用户重新确认。
+      await deliver(msg, "写入未完成：服务端账本刚被其他写入更新，本次没有产生新账目（本地账目未受影响），请重新发送「确认 " +
+        draft.code + "」。");
       return;
     }
 
     draft.status = "confirmed";
     draft.confirmedAt = savedAt;
     draft.entryId = added.entry.id;
+    if (written && Number.isFinite(Number(written.revision))) draft.revision = Number(written.revision);
     persist();
     await deliver(msg, commands.confirmReply(added.entry, normalized.state));
   }

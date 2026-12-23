@@ -1121,6 +1121,152 @@ assert(
     'S6.4 缺少会话 ID 时解绑被拒绝且不发起请求'
   );
 
+  // ---------- S6.5：revision 乐观锁 / 409 冲突 / 补存备份 ----------
+  assert(
+    CM.sync.classifyError({ status: 409, message: '服务端存档已被更新' }).kind === 'conflict' &&
+      CM.sync.classifyError({ status: 409 }).retryable === false,
+    'S6.5 409 归类为冲突且不自动重试'
+  );
+  const lockInfo0 = CM.sync.getInfo();
+  assert(
+    typeof CM.sync.refreshRemote === 'function' && typeof CM.sync.forceOverwrite === 'function' &&
+      typeof CM.sync.acceptRemote === 'function' && typeof CM.sync.getConflict === 'function' &&
+      lockInfo0.conflict === null && typeof lockInfo0.revisionKnown === 'boolean' &&
+      typeof CM.sync.UNFLUSHED_KEY === 'string',
+    'S6.5 暴露冲突决策 API 且初始无冲突'
+  );
+
+  const remoteConflictState = cloneJson(s62Local);
+  remoteConflictState.finance.monthlyBudgetCents += 800;
+  remoteConflictState.updatedAt = '2026-12-23T12:10:00.000Z';
+  let conflictCalls = 0;
+  let lastSaveBody = null;
+  window.fetch = (url, init) => {
+    conflictCalls += 1;
+    lastSaveBody = JSON.parse(init.body);
+    return Promise.resolve(jsonResponse(409, {
+      ok: false,
+      conflict: true,
+      reason: 'stale-revision',
+      revision: 5,
+      updatedAt: '2026-12-23T12:10:00.000Z',
+      state: remoteConflictState,
+      error: '服务端存档已被更新'
+    }));
+  };
+  CM.sync._configure({
+    available: true,
+    retryDelays: [0, 0, 0],
+    resetStatus: true,
+    revisionKnown: true,
+    remoteRevision: 4
+  });
+  const conflictRes = await CM.sync.saveRemote(s62Local);
+  const conflictInfoNow = CM.sync.getInfo();
+  assert(
+    conflictRes.ok === false && conflictRes.conflict === true && conflictCalls === 1,
+    'S6.5 旧 revision 保存收到 409 后立即停止，不自动重试'
+  );
+  assert(
+    Boolean(lastSaveBody) && lastSaveBody.baseRevision === 4,
+    'S6.5 保存请求携带最近一次服务端 revision'
+  );
+  assert(
+    conflictInfoNow.status === 'conflict' && conflictInfoNow.pendingWrite === true &&
+      conflictInfoNow.conflict && conflictInfoNow.conflict.revision === 5 &&
+      conflictInfoNow.conflict.state.finance.ledger.length === remoteConflictState.finance.ledger.length,
+    'S6.5 409 记录服务端状态与 revision，并保留待保存标记'
+  );
+
+  const callsBeforeBlocked = conflictCalls;
+  CM.sync.queueSave(freshState(), null, null);
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert(
+    conflictCalls === callsBeforeBlocked,
+    'S6.5 冲突未解决时定时保存不会 PUT 旧状态'
+  );
+
+  window.fetch = () => Promise.reject(new Error('network down'));
+  CM.sync._configure({
+    available: true,
+    retryDelays: [],
+    resetStatus: true,
+    revisionKnown: true,
+    remoteRevision: 5
+  });
+  const failedSave = await CM.sync.saveRemote(s62Local);
+  assert(
+    failedSave.ok === false && CM.sync.getInfo().pendingWrite === true,
+    'S6.5 网络失败时保留待同步状态（为冲突决策做准备）'
+  );
+  window.fetch = () => Promise.resolve(jsonResponse(200, {
+    ok: true,
+    hasState: true,
+    revision: 5,
+    updatedAt: '2026-12-23T12:10:00.000Z',
+    schemaVersion: CM.storage.SCHEMA_VERSION,
+    state: remoteConflictState
+  }));
+  const diverged = await CM.sync.refreshRemote(s62Local);
+  assert(
+    diverged.ok === true && diverged.action === 'diverged' && diverged.diverge === true,
+    'S6.5 有未提交写入且远端不同：进入冲突决策而不是覆盖'
+  );
+
+  let forceBody = null;
+  window.fetch = (url, init) => {
+    forceBody = JSON.parse(init.body);
+    return Promise.resolve(jsonResponse(200, {
+      ok: true,
+      revision: 6,
+      savedAt: '2026-12-23T12:20:00.000Z',
+      versions: 3,
+      schemaVersion: CM.storage.SCHEMA_VERSION
+    }));
+  };
+  CM.sync._configure({ available: true, resetStatus: true, revisionKnown: true, remoteRevision: 5 });
+  const forcedRes = await CM.sync.forceOverwrite(s62Local);
+  assert(
+    forcedRes.ok === true && Boolean(forceBody) && forceBody.force === true && forceBody.baseRevision === 5,
+    'S6.5 显式强制覆盖基于最新 revision 并带 force 标记'
+  );
+  assert(
+    CM.sync.getInfo().remoteRevision === 6 && CM.sync.getInfo().conflict === null,
+    'S6.5 强制覆盖成功后采用服务端新 revision 并清除冲突'
+  );
+
+  window.fetch = () => Promise.resolve(jsonResponse(409, {
+    ok: false,
+    conflict: true,
+    reason: 'stale-revision',
+    revision: 9,
+    updatedAt: '2026-12-23T12:30:00.000Z',
+    state: remoteConflictState,
+    error: '服务端存档已被更新'
+  }));
+  CM.sync._configure({ available: true, resetStatus: true, revisionKnown: true, remoteRevision: 8 });
+  CM.sync.queueSave(freshState(), null, null);
+  const flushedConflict = CM.sync.flushBeforeUnload();
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert(
+    flushedConflict === true && CM.sync.getInfo().pendingWrite === true &&
+      CM.sync.getInfo().status === 'conflict',
+    'S6.5 keepalive 补存收到 409 时不会假装保存成功'
+  );
+  const unflushedSnapshot = CM.sync.readUnflushedSnapshot();
+  assert(
+    Boolean(unflushedSnapshot) && Boolean(unflushedSnapshot.state) &&
+      unflushedSnapshot.state.schemaVersion === CM.storage.SCHEMA_VERSION,
+    'S6.5 补存失败时把未保存本地快照留在 localStorage'
+  );
+  const accepted = CM.sync.acceptRemote();
+  assert(
+    Boolean(accepted) && accepted.revision === 8 && CM.sync.getInfo().conflict === null &&
+      CM.sync.getInfo().pendingWrite === false,
+    'S6.5 接受服务端版本后清除冲突与待同步标记'
+  );
+  window.localStorage.removeItem(CM.sync.UNFLUSHED_KEY);
+
   console.log(`\n${passed} assertions passed`);
 })().catch((err) => {
   console.error('FAILED', err && err.stack ? err.stack : err);

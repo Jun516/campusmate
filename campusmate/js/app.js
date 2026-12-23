@@ -68,10 +68,46 @@
   // S6：本地后端可用时防抖同步；失败只提示，不阻塞本地写入。
   var syncWarned = false;
 
+  // S6.5：把同步层的 409 冲突转成横幅需要的结构。
+  function syncConflictFromLayer() {
+    var conflict = CM.sync && typeof CM.sync.getConflict === "function" ? CM.sync.getConflict() : null;
+    if (!conflict) return null;
+    return {
+      kind: "conflict",
+      conflict: true,
+      state: conflict.state,
+      revision: conflict.revision,
+      updatedAt: conflict.updatedAt,
+      issues: [],
+      decision: {
+        reason: conflict.reason || "stale-revision",
+        remoteUpdatedAt: conflict.updatedAt || ""
+      },
+      serverMessage: conflict.serverMessage || ""
+    };
+  }
+
+  function showSyncConflictFromLayer() {
+    var conflict = syncConflictFromLayer();
+    if (!conflict) return;
+    var same = app.syncConflict && app.syncConflict.kind === "conflict" &&
+      app.syncConflict.revision === conflict.revision;
+    app.syncConflict = conflict;
+    render();
+    if (same) return;
+    toast("后端账本已被更新：本次保存被拒绝");
+    showNlNote("服务端账本已被微信网关或其他写入更新（revision " + conflict.revision +
+      "）。本页自动保存已停止（HTTP 409），后端账本没有被修改；请在上方冲突横幅选择保留哪一份。");
+  }
+
   function syncRemote() {
     if (!CM.sync || typeof CM.sync.getInfo !== "function") return;
     if (!CM.sync.getInfo().available) return;
-    CM.sync.queueSave(app.state, function (error) {
+    CM.sync.queueSave(app.state, function (error, res) {
+      if (res && (res.kind === "conflict" || res.conflict)) {
+        showSyncConflictFromLayer();
+        return;
+      }
       if (syncWarned) return;
       syncWarned = true;
       toast("后端同步失败：" + error + "（本地存档已保留）");
@@ -1809,6 +1845,12 @@
 
     CM.sync.saveRemote(app.state).then(function (res) {
       if (!res.ok) {
+        if (res.conflict || res.kind === "conflict") {
+          // S6.5：手动保存同样走乐观锁，409 时显示冲突横幅而不是只弹提示。
+          showSyncConflictFromLayer();
+          toast("后端账本已被更新：保存被拒绝");
+          return;
+        }
         toast("保存失败：" + res.error);
         showNlNote("保存到后端失败：" + res.error + "（浏览器本地存档未受影响）。");
         render();
@@ -1909,6 +1951,8 @@
     }
     CM.sync.setWechatNotice(successText ? successText(res.data || {}) : "操作完成", "ok");
     render();
+    // S6.5：微信网关状态刷新后，无未提交写入就拉取服务端最新账本（微信刚记的账立即可见）。
+    refreshFromServer();
     return true;
   }
 
@@ -2931,7 +2975,7 @@
       failureOk = cSchema.kind === "schema" && cSchema.retryable === false &&
         cServer.kind === "retryable" && cServer.retryable === true &&
         cTimeout.kind === "retryable" && cTimeout.retryable === true &&
-        ["idle", "saving", "saved", "error", "schema-rejected"].indexOf(sInfo.status) >= 0 &&
+        ["idle", "saving", "saved", "error", "conflict", "schema-rejected"].indexOf(sInfo.status) >= 0 &&
         typeof sInfo.pendingWrite === "boolean" &&
         typeof sInfo.unflushed === "boolean" &&
         sInfo.lastError.indexOf("Bearer") < 0 &&
@@ -3105,6 +3149,32 @@
       wechatSafeDetail = "微信网关脱敏异常：" + err.message;
     }
     push("S6.4 微信网关脱敏与本地存储", wechatSafeOk, wechatSafeDetail);
+
+    // S6.5：乐观锁 revision、409 分类、冲突横幅与补存备份
+    var lockOk = false;
+    var lockDetail = "乐观锁状态不可用";
+    try {
+      var cConflict = CM.sync.classifyError({ status: 409, message: "服务端存档已被更新" });
+      var lockInfo = CM.sync.getInfo();
+      var hasConflictApi = typeof CM.sync.getConflict === "function" &&
+        typeof CM.sync.forceOverwrite === "function" &&
+        typeof CM.sync.acceptRemote === "function" &&
+        typeof CM.sync.refreshRemote === "function";
+      var conflictViewIsSeparate = CM.render.syncErrorView({ lastFailureKind: "conflict", lastError: "服务端存档已被更新" }, "conflict") === null;
+      lockOk = cConflict.kind === "conflict" && cConflict.retryable === false &&
+        hasConflictApi && conflictViewIsSeparate &&
+        typeof lockInfo.remoteRevision === "number" &&
+        typeof lockInfo.revisionKnown === "boolean" &&
+        CM.sync.getConflict() === null &&
+        typeof CM.sync.UNFLUSHED_KEY === "string" && CM.sync.UNFLUSHED_KEY.length > 0;
+      lockDetail = "409=" + cConflict.kind + "（不重试） / revision=" + lockInfo.remoteRevision +
+        "（已知=" + lockInfo.revisionKnown + "） / 冲突 API=" + (hasConflictApi ? "有" : "无") +
+        " / 冲突横幅独立=" + conflictViewIsSeparate +
+        " / 未保存快照键=" + CM.sync.UNFLUSHED_KEY;
+    } catch (err) {
+      lockDetail = "乐观锁自检异常：" + err.message;
+    }
+    push("S6.5 乐观锁与冲突处理", lockOk, lockDetail);
 
     var ok = checks.every(function (check) { return check.pass; });
     var result = { ok: ok, checks: checks, checkedAt: nowIso() };
@@ -3486,6 +3556,18 @@
           return;
         }
 
+        if (target.closest("#syncConflictDownload")) {
+          event.preventDefault();
+          onConflictDownloadBackup();
+          return;
+        }
+
+        if (target.closest("#syncConflictForce")) {
+          event.preventDefault();
+          onConflictForceOverwrite();
+          return;
+        }
+
         if (target.closest("#syncConflictLater")) {
           event.preventDefault();
           onConflictLater();
@@ -3584,8 +3666,15 @@
   function onConflictKeepLocal() {
     if (!app.syncConflict) return;
     var decision = app.syncConflict.decision || {};
-    CM.sync.saveRemote(app.state).then(function (res) {
+    // S6.5：基于服务端最新 revision 强制上传，避免再次静默覆盖未知的新写入。
+    CM.sync.forceOverwrite(app.state).then(function (res) {
       if (!res.ok) {
+        if (res.conflict) {
+          showSyncConflictFromLayer();
+          toast("服务端又更新了：上传被安全拦截");
+          showNlNote("服务端账本再次更新（revision " + res.revision + "），本次上传未执行，请重新选择。");
+          return;
+        }
         toast("上传失败：" + res.error);
         showNlNote("仍保留浏览器本地存档；" + res.error);
         render();
@@ -3593,29 +3682,35 @@
       }
       clearSyncConflict();
       toast("已保留本地并上传到后端");
-      showNlNote("冲突已解决：以本地存档为准，已上传到 " + syncModeLabel() + "（" +
-        (res.versions || 0) + " 个历史版本）。");
+      showNlNote("冲突已解决：以本地存档为准，已上传到 " + syncModeLabel() + "（revision " +
+        (res.revision != null ? res.revision : "?") + "，" + (res.versions || 0) + " 个历史版本）。");
       render();
     });
     if (decision.reason) syncWarned = false;
   }
 
-  function onConflictLoadRemote() {
+  function onConflictLoadRemote(options) {
+    var opts = options || {};
     var conflict = app.syncConflict;
     if (!conflict || !conflict.state) return;
     var remoteState = conflict.state;
-    askConfirm({
-      mandatory: true,
-      title: "载入后端存档",
-      body: "将用后端存档覆盖当前浏览器存档（后端时间 " + stampText((conflict.decision || {}).remoteUpdatedAt) +
-        "）。覆盖前会先把当前存档备份到 " + CM.storage.OVERWRITE_KEY + "，可在存档页恢复。",
-      okText: "载入后端存档"
-    }).then(function (ok) {
+    var prompt = opts.skipConfirm
+      ? Promise.resolve(true)
+      : askConfirm({
+          mandatory: true,
+          title: "载入后端存档",
+          body: "将用后端存档覆盖当前浏览器存档（后端时间 " + stampText((conflict.decision || {}).remoteUpdatedAt) +
+            "）。覆盖前会先把当前存档备份到 " + CM.storage.OVERWRITE_KEY + "，可在存档页恢复。",
+          okText: "载入后端存档"
+        });
+    prompt.then(function (ok) {
       if (!ok) {
         showNlNote("已取消：继续保留浏览器本地存档，冲突仍未解决。");
         return;
       }
       var backup = CM.storage.backupOverwrite(app.state, "remote-overwrite");
+      // 接受服务端版本：清除 409 冲突标记并采用服务端 revision。
+      if (CM.sync && typeof CM.sync.acceptRemote === "function") CM.sync.acceptRemote();
       applyRemoteState(remoteState, conflict.issues);
       clearSyncConflict();
       render();
@@ -3624,10 +3719,71 @@
     });
   }
 
+  // S6.5：先导出当前浏览器本地快照，再载入服务端版本。
+  function onConflictDownloadBackup() {
+    var conflict = app.syncConflict;
+    if (!conflict) return;
+    var backup = CM.storage.backupOverwrite(app.state, "conflict-local-backup");
+    var payload = {
+      reason: "conflict-local-backup",
+      savedAt: nowIso(),
+      serverRevision: conflict.revision != null ? conflict.revision : null,
+      serverUpdatedAt: conflict.updatedAt || (conflict.decision || {}).remoteUpdatedAt || "",
+      note: "本文件是冲突发生时的浏览器本地存档备份，可直接在存档页导入恢复。",
+      state: app.state
+    };
+    downloadText(
+      "campusmate-conflict-backup-" + todayIso() + ".json",
+      JSON.stringify(payload, null, 2),
+      "application/json;charset=utf-8"
+    );
+    showNlNote("已下载本地存档备份" + (backup.ok ? "（同时写入 " + CM.storage.OVERWRITE_KEY + "）" : "") +
+      "，接下来载入服务端最新账本。");
+    onConflictLoadRemote({ skipConfirm: true });
+  }
+
+  function onConflictForceOverwrite() {
+    var conflict = app.syncConflict;
+    if (!conflict) return;
+    askConfirm({
+      mandatory: true,
+      title: "仍用本页覆盖服务端",
+      body: "服务端账本已被微信网关或其他写入更新（revision " +
+        (conflict.revision != null ? conflict.revision : "未知") + "，时间 " + stampText(conflict.updatedAt) +
+        "）。确认后会用当前浏览器存档覆盖服务端账本，微信刚记的账可能丢失。建议先「下载本地备份后刷新」。",
+      okText: "确认覆盖服务端"
+    }).then(function (ok) {
+      if (!ok) {
+        showNlNote("已取消覆盖：继续保留浏览器本地存档，冲突仍未解决。");
+        return;
+      }
+      CM.sync.forceOverwrite(app.state).then(function (res) {
+        if (!res.ok) {
+          if (res.conflict) {
+            app.syncConflict = syncConflictFromLayer() || app.syncConflict;
+            render();
+            toast("服务端又更新了：覆盖未执行");
+            showNlNote("服务端账本再次更新（revision " + res.revision + "），为安全起见本次覆盖已取消，请重新选择。");
+            return;
+          }
+          toast("覆盖失败：" + res.error);
+          showNlNote("覆盖失败：" + res.error + "（浏览器本地存档仍保留）");
+          render();
+          return;
+        }
+        app.syncConflict = null;
+        syncWarned = false;
+        render();
+        toast("已用本页存档覆盖服务端");
+        showNlNote("已按你的确认覆盖服务端账本（revision " + (res.revision != null ? res.revision : "?") + "）。");
+      });
+    });
+  }
+
   function onConflictLater() {
     if (!app.syncConflict) return;
     toast("冲突未解决：继续使用浏览器本地存档");
-    showNlNote("冲突仍未解决：本地存档保持不变，可稍后在存档页选择「保留本地并上传」或「仍载入后端存档」。");
+    showNlNote("冲突仍未解决：本地存档保持不变，自动保存已暂停。可稍后选择「保留服务端版本并刷新」「下载本地备份后刷新」或二次确认「仍用本页覆盖」。");
   }
 
   function onRestoreOverwrite() {
@@ -3651,13 +3807,90 @@
     });
   }
 
+  /*
+   * S6.5：页面重新可见 / 窗口聚焦 / 微信网关状态刷新时拉取服务端最新状态。
+   * - 没有未提交写入：直接载入服务端较新的账本（载入前备份本地）；
+   * - 有 pending writes 或未解决冲突：进入冲突决策，绝不自动 PUT 覆盖。
+   */
+  function refreshFromServer() {
+    if (!CM.sync || typeof CM.sync.refreshRemote !== "function") return;
+    var info = CM.sync.getInfo();
+    if (!info || !info.available || !info.supported) return;
+    CM.sync.refreshRemote(app.state).then(function (res) {
+      if (!res || !res.ok) return;
+      if (res.action === "conflict") {
+        if (res.conflict) {
+          showSyncConflictFromLayer();
+          return;
+        }
+        app.syncConflict = {
+          kind: "conflict",
+          conflict: true,
+          state: res.state,
+          revision: res.revision,
+          updatedAt: res.updatedAt,
+          issues: res.issues || [],
+          decision: {
+            reason: res.reason || "same-time-different-content",
+            remoteUpdatedAt: res.remoteUpdatedAt || res.updatedAt || ""
+          }
+        };
+        render();
+        toast("后端存档与本页不一致，需要你手动选择");
+        return;
+      }
+      if (res.action === "diverged") {
+        if (!app.syncConflict) {
+          app.syncConflict = {
+            kind: "conflict",
+            conflict: true,
+            state: res.state,
+            revision: res.revision,
+            updatedAt: res.updatedAt,
+            issues: res.issues || [],
+            decision: {
+              reason: "pending-local-writes",
+              remoteUpdatedAt: res.remoteUpdatedAt || res.updatedAt || ""
+            }
+          };
+          render();
+          toast("本页仍有未提交写入，后端也已更新");
+          showNlNote("检测到未提交的本地写入与后端新状态并存，自动保存已暂停，等待你选择保留哪一份。");
+        }
+        return;
+      }
+      if (res.action === "remote-newer") {
+        CM.storage.backupOverwrite(app.state, "remote-overwrite");
+        if (typeof CM.sync.acceptRemote === "function") CM.sync.acceptRemote();
+        app.syncConflict = null;
+        applyRemoteState(res.state, res.issues);
+        render();
+        toast("已拉取后端最新账本");
+        showNlNote("页面重新可见/聚焦时已拉取服务端最新存档（revision " + res.revision + "）。");
+        return;
+      }
+      if (res.action === "in-sync") render();
+    }).catch(function (err) {
+      if (window.console && window.console.warn) {
+        window.console.warn("[CampusMate] refresh remote failed", err && err.message ? err.message : err);
+      }
+    });
+  }
+
   function bindSyncLifecycle() {
     if (!CM.sync || typeof CM.sync.flushBeforeUnload !== "function") return;
     window.addEventListener("pagehide", function () {
       CM.sync.flushBeforeUnload();
     });
     document.addEventListener("visibilitychange", function () {
-      if (document.visibilityState === "hidden") CM.sync.flushBeforeUnload();
+      if (document.visibilityState === "hidden") {
+        CM.sync.flushBeforeUnload();
+      } else {
+        refreshFromServer();
+      }
+    });
+    window.addEventListener("focus", function () {
+      refreshFromServer();
     });
   }
 
@@ -3689,7 +3922,14 @@
         return;
       }
       if (result.action === "conflict") {
-        app.syncConflict = result;
+        var syncInfoNow = CM.sync.getInfo();
+        app.syncConflict = {
+          state: result.state,
+          issues: result.issues || [],
+          revision: syncInfoNow.remoteRevision,
+          updatedAt: result.updatedAt || (result.decision && result.decision.remoteUpdatedAt) || "",
+          decision: result.decision
+        };
         render();
         toast(result.decision && result.decision.reason === "local-newer" ? "本地存档较新，已阻止远端覆盖" : "存在同步冲突，需手动选择");
         showNlNote(syncConflictReason(result) + "（本地存档未被修改）");

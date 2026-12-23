@@ -1615,6 +1615,9 @@ ul { margin: 0; padding: 0; list-style: none; }
 .px-btn:active { transform: translateY(2px); box-shadow: 0 0 0 var(--shell-edge); }
 .px-btn.primary { color: #fff; background: var(--accent); border-color: var(--ink); }
 .px-btn.primary:hover { background: var(--accent-bright); }
+/* S6.5 冲突横幅的「强制覆盖」必须视觉上区别于安全操作 */
+.px-btn.danger { color: var(--danger-ink); background: var(--danger-bg); border-color: var(--danger-border); }
+.px-btn.danger:hover { background: var(--danger-bg); filter: brightness(0.97); }
 .px-btn:disabled {
   opacity: 0.55;
   cursor: not-allowed;

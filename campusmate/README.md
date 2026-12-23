@@ -1,4 +1,4 @@
-# CampusMate S6.4 · 本地完整集成说明
+# CampusMate S6.5 · 本地完整集成说明
 
 CampusMate 是 TRAE 创造力大赛的像素掌机风校园记账 / 学习 / 待办 Demo。
 前端仍是零依赖原生 HTML/CSS/JS：双击 `index.html` 或 `python -m http.server` 即可运行；
@@ -39,7 +39,7 @@ python -m http.server 4173
 
 `server/` 下的代码只在进程启动时加载。改完后端（或拉取新版本）后，**必须停止旧进程并重新执行 `node server/index.js`**，否则 `/api/health`、`/api/state` 仍由旧代码响应。
 
-`/api/health` 与 `GET /api/state` 都返回服务端支持的 `schemaVersion`（当前 `6`）。前端发现服务端版本低于前端，或 `PUT /api/state` 返回 schema 校验错误时，会显示：
+`/api/health` 与 `GET /api/state` 都返回服务端支持的 `schemaVersion`（当前 `6`），`GET /api/state` 还返回单调 `revision`（S6.5 乐观锁）。前端发现服务端版本低于前端，或 `PUT /api/state` 返回 schema 校验错误时，会显示：
 
 > 后端进程可能仍是旧版本，请在 campusmate 目录重启 node server/index.js；重启前不会用旧远端覆盖本地。
 
@@ -85,6 +85,8 @@ node server/index.js
 
 - SQLite：`campusmate/server/data/campusmate.sqlite3`
 - 上一版状态：SQLite 表 `state_versions`（保留最近 **10** 个版本；文件模式为 `server/data/backups/state-*.json`）
+- S6.5 乐观锁版本：SQLite 表 `state_meta`（`revision` + `updated_at`，不写入业务 state）；文件模式写在 `state.json` 外层。
+- S6.5 未保存快照（前端）：`localStorage["campusmate_trae_v1_unflushed_snapshot"]`，仅在 keepalive 补存失败时写入。
 - S5 导出产物：`server/data/campusmate-export-YYYY-MM-DD.md/.sql/.sqlite3`
 - S6.4 微信网关运行数据：`server/data/wechat-gateway.json`（botToken、游标、配对码、会话、context_token、去重集合、待确认草稿）；不进入业务导出与前端主存档。
 - 临时小票图片：**不落盘**。图片只在内存中压缩、转发给视觉模型后丢弃。
@@ -118,6 +120,23 @@ node server/index.js
 - 写入后若 400ms 防抖请求尚未发出就刷新：`pagehide` / `visibilitychange=hidden` 时用 `keepalive` fetch 补存一次；无法确认成功时页面明确提示「仍有未同步内容」。
 - 错误文案统一脱敏，不含 API Key、完整 Webhook、Bearer Token 或外部地址。
 - 单用户、最后写入优先；**不做**多端字段合并、CRDT、账号系统或云端定时任务。
+
+## 5.2 乐观锁：revision 与 409（S6.5）
+
+S6.5 修复了一个真实数据覆盖问题：微信网关确认入账后，旧浏览器标签页的静默 `PUT /api/state`（含 `pagehide` 补存）会用旧 localStorage 覆盖服务端新账本。
+
+- 服务端为单用户状态维护**单调 `revision`**（SQLite 独立 `state_meta` 表；JSON 文件模式写在 `state.json` 外层），**不提升业务 `state.schemaVersion`（仍为 v6）**。
+- `GET /api/state` 返回 `revision`；`GET /api/health` 的 `storage.revision` 也可观测。
+- `PUT /api/state` 支持 `baseRevision`（推荐）或 `baseUpdatedAt`；微信网关确认入账等所有服务端写入都会推进 `revision`。
+- 请求基于旧 revision 且服务端已被推进时返回 **409**，响应包含 `conflict: true`、`reason`、`revision`、`updatedAt`、当前 `state` 与原因；**不会静默覆盖**。
+- 不带版本信息的旧客户端仍可写入（兼容模式），但响应带 `legacyWrite: true`、`X-CampusMate-Legacy-Write: 1` 与服务端日志，便于发现旧页面。
+- 前端保存始终带回最近一次服务端 `revision`；收到 409 后**停止自动重试与定时 PUT**，存档页冲突横幅给出三个选择：
+  1. **保留服务端版本并刷新**（先备份本地再载入后端账本）；
+  2. **下载本地备份后刷新**（导出 `.json` 快照到本地，同时备份到 `campusmate_trae_v1_state_overwrite_backup`）；
+  3. **仍用本页覆盖（需确认）**：二次确认后基于最新 revision 提交 `force: true`，若服务端再次更新会重新拦截。
+- 页面重新可见 / 窗口聚焦 / 微信网关状态刷新时：没有未提交写入就拉取服务端最新状态；有未提交写入则进入冲突决策，不会直接覆盖。
+- `pagehide` / `visibilitychange` 的 `keepalive` 补存同样携带 `baseRevision`；409 或网络失败时把未保存快照留在 `campusmate_trae_v1_unflushed_snapshot`，不会假装保存成功。
+
 
 ## 6. 大模型与 OCR 降级行为
 
@@ -213,8 +232,8 @@ node server/index.js
 
 ```powershell
 # 仓库根目录
-node campusmate/scripts/verify-core.cjs      # 前端纯逻辑断言（218 项：v5→v6、学习规则、OCR 草稿、导出、S6.2 冲突策略、S6.3 渠道回退、S6.4 微信阶段/脱敏）
-node campusmate/scripts/verify-server.cjs    # 后端接口断言（164 项：临时端口 + 临时数据库 + mock fetch + schemaVersion + QQ 出站 + 微信 iLink mock 网关）
+node campusmate/scripts/verify-core.cjs      # 前端纯逻辑断言（231 项：v5→v6、学习规则、OCR 草稿、导出、S6.2 冲突策略、S6.3 渠道回退、S6.4 微信阶段/脱敏、S6.5 乐观锁/409/补存备份）
+node campusmate/scripts/verify-server.cjs    # 后端接口断言（183 项：临时端口 + 临时数据库 + mock fetch + schemaVersion + QQ 出站 + 微信 iLink mock 网关 + revision 409）
 ```
 
 两组测试都不会访问真实模型、OCR、群机器人或微信 iLink，不消耗任何额度；`verify-server.cjs` 启动前会清空真实 LLM / Webhook / QQ / 微信环境变量。结束后自动关闭临时端口、长轮询定时器并删除临时数据目录。
@@ -222,7 +241,7 @@ node campusmate/scripts/verify-server.cjs    # 后端接口断言（164 项：�
 浏览器侧：
 
 ```js
-CM.debug.selfCheck()   // 控制台执行，返回全部 38 项检查与通过状态
+CM.debug.selfCheck()   // 控制台执行，返回全部 39 项检查与通过状态
 ```
 
 ## 11. 演示路径（本地完整闭环）
@@ -237,6 +256,7 @@ CM.debug.selfCheck()   // 控制台执行，返回全部 38 项检查与通过�
 8. S6.2：把 `PUT /api/state` 模拟为 400，点「立即保存到后端」应显示「后端版本或存档校验失败」与「立即重试」，并提示重启后端。覆盖前备份可在存档页一键恢复。
 9. S6.3：旧浏览器若保存过 `notifyChannel=wecom`，打开后推送下拉应自动回退「飞书」；选择 QQ 未配置时应看到三项环境变量提示；QQ 已配置但平台拒绝时应显示具体原因与「本地账目未受影响」。
 10. S6.4：`.env` 开启 `CAMPUSMATE_WECHAT_ILINK_ENABLED=1` 后重启，传令鸟页出现「微信双向网关（实验）」卡片；扫码登录状态可查询，配对码可在微信内 `/pair`；记账文本只出草稿，发送「确认 编号」后才写入账本；解绑后旧会话不再处理消息。
+11. S6.5：微信确认入账后**不要刷新**旧标签页，直接点存档页「立即保存到后端」→ 应出现「未解决的同步冲突（服务端较新）」与 409 文案，后端账本仍保留微信新账；点「保留服务端版本并刷新」后能看到新账，点「下载本地备份后刷新」会先导出 `.json`；只有二次确认「仍用本页覆盖」才会覆盖服务端。切到别的窗口再切回来（或刷新）也会自动拉取后端最新账本。
 
 ## 12. 定时能力说明
 
@@ -248,11 +268,12 @@ CM.debug.selfCheck()   // 控制台执行，返回全部 38 项检查与通过�
 - 包含：冲突决策表、覆盖前备份与恢复、有限自动重试、400 schema 错误横幅、`keepalive` 补存、服务端 `schemaVersion` 可观测。
 - **不包含**：云端定时任务、多端实时字段合并、CRDT、多用户账号 / 权限体系；仍为最后写入优先。
 
-## 14. S6.3 / S6.4 范围
+## 14. S6.3 / S6.4 / S6.5 范围
 
 - **S6.3**：移除企业微信真实推送，保留飞书，新增 QQ 官方机器人手动测试消息与摘要推送；包含旧 `notifyChannel=wecom` 安全回退、QQ token 缓存与错误矩阵（频控 / 额度 / 401 / 403 / 超时 / 非 2xx / 非 JSON）、前端诚实限制说明。
 - **S6.4**：微信 iLink 实验性双向网关（mock 闭环）。包含二维码开始 / 状态轮询、配对码、长轮询游标、消息去重、`context_token` 缓存、只读查询、记账草稿、本人确认 / 取消状态机、解绑、运行阶段与错误分类；服务端复用 `parser` / `model` / `normalize` 写账并保留版本备份。
-- **不包含**：企业微信、公众号、Server酱、QQ 入站 / WebSocket / Webhook、微信群机器人、朋友圈、图片 / OCR 入站、语音消息、定时主动推送、云端部署或公网回调；不改 SQLite schema、同步冲突策略与既有记账 / XP 规则。
+- **S6.5**：单用户状态乐观锁。包含 `state_meta` / JSON 外层单调 `revision`、`GET /api/state` 返回 revision、`PUT /api/state` 支持 `baseRevision` / `baseUpdatedAt`、旧 revision 返回 409（含当前 state / revision / updatedAt / 原因）、微信入账推进 revision、前端 409 后停止自动重试、冲突横幅三选项、聚焦/可见拉取最新账本、keepalive 补存携带版本并保留未保存快照；旧客户端仍兼容但响应与日志明确标记。
+- **不包含**：企业微信、公众号、Server酱、QQ 入站 / WebSocket / Webhook、微信群机器人、朋友圈、图片 / OCR 入站、语音消息、定时主动推送、云端部署或公网回调；不改 SQLite 业务 schema（仍 v6）、既有记账 / XP / 推送协议。
 
 ## 15. 已知限制
 

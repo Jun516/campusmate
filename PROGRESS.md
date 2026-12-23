@@ -10,11 +10,11 @@
 
 | 项目 | 内容 |
 |---|---|
-| 当前阶段 | S6.4 微信 iLink 实验性双向网关已完成 mock 闭环并通过主助手独立复验，准备提交 |
-| 状态 | S1–S6.4 已完成；核心 218/218、后端 164/164、浏览器自检 38/38 PASS（390×844 与 1440×900，console error 0） |
-| 当前存储 Key | `campusmate_trae_v1_state`（schemaVersion v6，含 `preferences.confirmChatWrites` 与 `finance.learnedRules`）；损坏备份 `campusmate_trae_v1_state_corrupt_backup`；档位切换备份 `campusmate_trae_v1_state_scenario_backup`；导入/档位恢复/远端覆盖前备份 `campusmate_trae_v1_state_overwrite_backup` |
+| 当前阶段 | S6.5 单用户状态乐观锁（revision + 409 冲突横幅）已完成并通过本地复验，准备提交 |
+| 状态 | S1–S6.5 已完成；核心 231/231、后端 183/183、浏览器自检 39/39 PASS（390×844 与 1440×900，无 page/script error；唯一 console 日志是预期内的 409 网络记录） |
+| 当前存储 Key | `campusmate_trae_v1_state`（schemaVersion v6，含 `preferences.confirmChatWrites` 与 `finance.learnedRules`）；损坏备份 `campusmate_trae_v1_state_corrupt_backup`；档位切换备份 `campusmate_trae_v1_state_scenario_backup`；导入/档位恢复/远端覆盖前备份 `campusmate_trae_v1_state_overwrite_backup`；S6.5 补存失败快照 `campusmate_trae_v1_unflushed_snapshot` |
 | 预览方式 | 纯静态：`cd campusmate` 后执行 `python -m http.server 4173`，访问 `http://127.0.0.1:4173/`；或直接双击 `campusmate/index.html`。完整集成模式：`node campusmate/server/index.js` 后访问 `http://127.0.0.1:4180/`（SQLite 同步 + AI/OCR/推送代理） |
-| Git 基线提交 | `b96214a`（S6.3 已提交；S6.4 仅保留工作区改动，未 commit） |
+| Git 基线提交 | `b96214a`（S6.3 已提交；S6.4 / S6.5 仅保留工作区改动，未 commit） |
 | 最近更新 | 2026-12-23 |
 
 ## 已锁定产品与技术决策
@@ -88,6 +88,7 @@
 | S6.2 | 同步冲突决策、覆盖前备份、有限重试、keepalive 补存与错误文案 | 完成（人工复验通过） | 同会话续跑 | `3ea0ed4`（S6.2 提交） | 核心 199/199、后端 62/62、浏览器自检 34/34；旧远端不覆盖本地、400 不无限重试、重启指引只出现一次 |
 | S6.3 | 移除企业微信，飞书 / QQ 单向推送，QQ err_code 兼容 | 完成（人工复验通过） | 同会话续跑 | `b96214a`（S6.3 提交） | 核心 211/211、后端 88/88、浏览器自检 36/36；旧 wecom 回退飞书、QQ 频控/额度不提示重启 |
 | S6.4 | 微信 iLink 实验性双向网关（mock 闭环） | 完成，独立复验通过 | 同会话续跑 | 待提交 | 核心 218/218、后端 164/164、浏览器自检 38/38（390/1440）；扫码/配对/草稿/确认/解绑与错误分类全部 mock 验证 |
+| S6.5 | 单用户状态乐观锁：revision + 409，阻止旧标签页覆盖微信新账 | 完成，本地复验通过 | 同会话续跑 | 待提交 | 核心 231/231、后端 183/183、浏览器自检 39/39（390/1440）；旧 revision PUT 返回 409 且微信账目不丢，最新 revision 写入成功，重复确认不重复入账 |
 
 ## S1 范围
 
@@ -697,3 +698,46 @@
 - 新增截图：`screenshots/s6.4-wechat-gateway-390.png`、`screenshots/s6.4-wechat-gateway-1440.png`、`screenshots/s6.4-wechat-enabled-390.png`。
 - **自动化全部为 mock**：未进行真实微信扫码和收发，未请求真实 iLink；启用态截图由本地 mock fetch 驱动。
 - **真机缺口**：可扫码的微信测试号、真实 iLink 响应字段、`context_token` 有效期、频控与账号风控验证；建议使用测试小号，不要用主号高频测试。
+
+## S6.5 状态并发修复：revision 乐观锁与旧标签页覆盖（2026-12-23）
+
+### 复现（真实数据覆盖）
+
+1. 微信发送「晚饭 80」并确认，`server/data/wechat-gateway.json` 中草稿状态为 `confirmed`，含 `entryId` 与 `confirmedAt`。
+2. 随后旧浏览器标签页多次 `PUT /api/state`（自动防抖保存 + `pagehide` keepalive 补存）。
+3. SQLite 当前账本回到旧的 13 笔，微信新增账单消失。
+4. 原因：旧页面只用 localStorage 的旧状态整份覆盖服务端，S6.2 的冲突判断只在初始化/手动保存时生效，拦不住后续静默 PUT 与补存。
+
+### 修复方案
+
+- **服务端 revision**：`server/store.js` 新增单调 `revision`。SQLite 使用独立 `state_meta(id, revision, updated_at)` 表，JSON 文件模式写在 `state.json` 外层；**不提升业务 state schema（仍 v6）**。旧库首次读取时用 `state_versions` 计数推断初始 revision。
+- **条件写入**：`store.write(state, text, savedAt, expected)` 支持 `expected.revision` / `expected.updatedAt`，不匹配时不写入并返回冲突信息。
+- **GET /api/state**：新增 `revision`；`/api/health` 的 `storage` 新增 `revision`（服务端版本标记改为 s6.5）。
+- **PUT /api/state**：支持 `baseRevision`（推荐）与 `baseUpdatedAt`；旧 revision → **409**，响应含 `conflict: true`、`reason`（`stale-revision` / `stale-updatedAt`）、当前 `revision`、`updatedAt`、完整服务端 `state` 与中文原因，并带 `X-CampusMate-Conflict: 1`。`force: true` 必须同时携带版本，且只对“请求方已看到的最新 revision”生效；服务端再次推进会继续 409。
+- **旧客户端兼容**：两者都不带时仍允许写入，但响应 `legacyWrite: true`、`note` 说明兼容模式、响应头 `X-CampusMate-Legacy-Write: 1`，服务端 `console.warn` 记录 revision 推进。
+- **微信入账推进 revision**：`server/wechat-gateway.js` 的 `handleConfirm` 用读到的 revision 做条件写入；成功即推进 revision 并把 revision 记入草稿；条件写入冲突时不消耗草稿、不产生账目，回复让用户重新确认。
+- **前端乐观锁**（`js/sync.js`）：记录 `remoteRevision` / `revisionKnown`，保存时带 `baseRevision`；`classifyError` 将 409 归为 `conflict`（不可重试）。收到 409 后记录服务端状态与 revision、停止自动重试，`queueSave` / `saveRemote` / `retryNow` 在冲突未解决时一律不发 PUT（除显式强制覆盖）。
+- **冲突横幅**（`js/render.js` + `js/app.js`）：409 时横幅文案为“服务端较新”，提供 4 个动作：保留服务端版本并刷新、下载本地备份后刷新、仍用本页覆盖（需二次确认）、稍后处理。强制覆盖使用最新 revision 重新提交；若服务端又更新会再次拦截。
+- **可见性/聚焦拉取**：`refreshFromServer()` 在 `visibilitychange`（可见）、`focus`、微信网关操作成功后调用。无未提交写入 → 拉取并载入服务端较新账本（先备份本地）；有 pending 写 → 进入 `diverged` 冲突决策；本地较新则只提示不自动上传。
+- **补存安全**：`flushBeforeUnload` 的 keepalive 请求同样带 `baseRevision`；返回非 2xx（含 409）时不标记已保存，把快照写入 `campusmate_trae_v1_unflushed_snapshot` 并记录冲突。
+- **自检**：`CM.debug.selfCheck()` 新增「S6.5 乐观锁与冲突处理」1 项，共 39 项。
+
+### 测试与截图
+
+- `node campusmate/scripts/verify-server.cjs` → **183/183 PASS**（S6.4 的 164 + 19 项 S6.5：空库 revision=0、GET revision、微信草稿不推进/确认推进 revision、旧 revision PUT 409 且微信账目不丢、最新 revision 写入成功、重复确认不重复入账不推进、baseUpdatedAt 冲突、旧客户端兼容标记、force 缺版本 400、force 成功）。
+- `node campusmate/scripts/verify-core.cjs` → **231/231 PASS**（S6.4 的 218 + 13 项 S6.5：409 分类、冲突 API、保存带 baseRevision、409 不重试、冲突期间定时保存不发 PUT、pending 分歧、force、keepalive 409 不假装成功、未保存快照、接受服务端版本）。
+- 浏览器 `CM.debug.selfCheck()` → **39/39 PASS**（390×844 与 1440×900，无 page/script error，无横向溢出）。真实 409 由“服务端先推进 revision → 页面点『立即保存到后端』”触发，横幅文案与 4 个按钮均可见；唯一 console 记录是浏览器对 409 响应的网络日志，不是脚本异常。
+- 新增截图：`screenshots/s6.5-conflict-390.png`、`screenshots/s6.5-conflict-1440.png`。
+
+### 修改文件（S6.5）
+
+- 修改：`server/store.js`、`server/index.js`、`server/wechat-gateway.js`、`js/sync.js`、`js/render.js`、`js/app.js`、`css/styles.css`、`scripts/verify-core.cjs`、`scripts/verify-server.cjs`、`README.md`、`PROGRESS.md`、`HANDOFF.md`
+- 截图新增：`campusmate/screenshots/s6.5-conflict-390.png`、`s6.5-conflict-1440.png`
+- 未改：`.env`、QQ / 飞书推送、微信 iLink 协议适配（`wechat-ilink.js` / `wechat-commands.js`）、业务 state schema、金额 / 分类 / XP / OCR / 导出行规则、`scripts/qq-listen-openid.cjs`（独立辅助脚本，未纳入）。
+
+### 仍存在的限制
+
+1. revision 只在本机单进程内可靠；多实例并发写同一个 SQLite 文件不在支持范围。
+2. 旧客户端兼容写入仍可能覆盖新状态，只在响应/日志中显式标记，无法强制其升级。
+3. 冲突处理不做字段级自动合并，仍是“整份选择”；用户选择强制覆盖时，服务端在该 revision 之后的新写入仍需再次确认。
+4. keepalive 补存响应体不一定可读，此时冲突只记录 revision 与本地快照，不包含完整服务端 state；下次聚焦/刷新会补齐。

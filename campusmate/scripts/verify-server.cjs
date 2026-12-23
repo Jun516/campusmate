@@ -451,7 +451,9 @@ async function main() {
       res.status === 200 && emptyRemote.hasState === false && emptyRemote.state === null,
       'S6 初始远端状态为空'
     );
-    ok(emptyRemote.schemaVersion === 6, 'S6.2 GET /api/state 返回外层 schemaVersion');
+    ok(
+      emptyRemote.schemaVersion === 6, 'S6.2 GET /api/state 返回外层 schemaVersion');
+    ok(emptyRemote.revision === 0, 'S6.5 空数据库初始 revision 为 0');
 
     res = await request(serverA.port, 'PUT', '/api/state', { state });
     const putFirst = JSON.parse(res.text);
@@ -1312,6 +1314,152 @@ async function main() {
     ok(
       fs.existsSync(path.join(dataDirD, 'wechat-gateway.json')),
       'S6.4 网关运行数据单独落在 server/data 的 wechat-gateway.json'
+    );
+
+    // ---------- S6.5：revision 乐观锁 / 微信入账推进 / 旧页面 409 不覆盖 ----------
+    let revSnapshot = await wechatState();
+    ok(
+      Number.isInteger(revSnapshot.revision) && revSnapshot.revision >= 1,
+      'S6.5 GET /api/state 返回单调 revision（当前 ' + revSnapshot.revision + '）'
+    );
+    const revBeforeWechat = revSnapshot.revision;
+    const ledgerBeforeWechat = revSnapshot.state.finance.ledger.length;
+
+    queueWechat('打印 6.5', { from_user_id: 'wx-user-b', context_token: 'ctx-b-1' });
+    await wechatGateway.pollOnce({ manual: true });
+    const revDraftCode = (lastWechatText().match(/编号\s*([A-Za-z0-9]+)/) || [])[1];
+    ok(Boolean(revDraftCode), 'S6.5 微信记账文本生成待确认草稿');
+    ok((await wechatState()).revision === revBeforeWechat, 'S6.5 仅生成草稿不会推进 revision');
+
+    queueWechat('确认 ' + revDraftCode, { from_user_id: 'wx-user-b', context_token: 'ctx-b-1' });
+    await wechatGateway.pollOnce({ manual: true });
+    const afterWechatConfirm = await wechatState();
+    ok(
+      afterWechatConfirm.revision === revBeforeWechat + 1 &&
+        afterWechatConfirm.state.finance.ledger.length === ledgerBeforeWechat + 1,
+      'S6.5 微信确认入账推进 revision 且账本 +1'
+    );
+
+    // 旧标签页基于旧 revision 的 PUT 必须被 409 拒绝，且不能覆盖微信新增账目。
+    const staleLocal = buildState();
+    staleLocal.finance.monthlyBudgetCents = 123400;
+    staleLocal.updatedAt = new Date().toISOString();
+    res = await request(serverD.port, 'PUT', '/api/state', { state: staleLocal, baseRevision: revBeforeWechat });
+    const staleConflict = JSON.parse(res.text);
+    ok(
+      res.status === 409 && staleConflict.ok === false && staleConflict.conflict === true &&
+        staleConflict.reason === 'stale-revision' && staleConflict.revision === afterWechatConfirm.revision &&
+        Boolean(staleConflict.state) && Boolean(staleConflict.updatedAt) &&
+        String(staleConflict.error).indexOf('已被更新') >= 0,
+      'S6.5 旧 revision 的 PUT 返回 409 且响应含当前 state / revision / updatedAt / 原因'
+    );
+    const afterStale = await wechatState();
+    ok(
+      afterStale.state.finance.ledger.length === ledgerBeforeWechat + 1 &&
+        afterStale.state.finance.ledger.some((entry) => entry.source === 'wechat' && entry.amountCents === 650),
+      'S6.5 旧页面静默 PUT 不会覆盖微信新增账目'
+    );
+
+    // 基于最新 revision 的 PUT 成功并推进 revision。
+    const latestLocal = JSON.parse(JSON.stringify(afterWechatConfirm.state));
+    latestLocal.finance.monthlyBudgetCents = 188800;
+    latestLocal.updatedAt = new Date().toISOString();
+    res = await request(serverD.port, 'PUT', '/api/state', {
+      state: latestLocal,
+      baseRevision: afterWechatConfirm.revision
+    });
+    const latestPut = JSON.parse(res.text);
+    ok(
+      res.status === 200 && latestPut.ok === true && latestPut.revision === afterWechatConfirm.revision + 1,
+      'S6.5 基于最新 revision 的 PUT 成功并推进 revision'
+    );
+
+    // 重复确认同一草稿：不重复入账、不推进 revision。
+    const revBeforeDuplicate = (await wechatState()).revision;
+    queueWechat('确认 ' + revDraftCode, { from_user_id: 'wx-user-b', context_token: 'ctx-b-1' });
+    await wechatGateway.pollOnce({ manual: true });
+    const duplicateConfirm = await wechatState();
+    ok(
+      duplicateConfirm.revision === revBeforeDuplicate &&
+        duplicateConfirm.state.finance.ledger.length === ledgerBeforeWechat + 1,
+      'S6.5 微信重复确认同一草稿不重复入账也不推进 revision'
+    );
+
+    // baseUpdatedAt 过期同样拒绝。
+    res = await request(serverD.port, 'PUT', '/api/state', {
+      state: latestLocal,
+      baseUpdatedAt: '2000-01-01T00:00:00.000Z'
+    });
+    ok(
+      res.status === 409 && JSON.parse(res.text).reason === 'stale-updatedAt',
+      'S6.5 baseUpdatedAt 与服务端不一致时返回 409'
+    );
+
+    // serverA：旧客户端兼容写入显式标记 + revision 单调 + 显式强制覆盖。
+    res = await request(serverA.port, 'GET', '/api/state');
+    const revA = JSON.parse(res.text).revision;
+    ok(Number.isInteger(revA) && revA >= 1, 'S6.5 serverA 已保存状态返回整数 revision');
+
+    const legacyPutState = buildState();
+    res = await request(serverA.port, 'PUT', '/api/state', { state: legacyPutState });
+    const legacyPut = JSON.parse(res.text);
+    ok(
+      res.status === 200 && legacyPut.ok === true && legacyPut.legacyWrite === true &&
+        legacyPut.revision === revA + 1 &&
+        String(res.headers['x-campusmate-legacy-write']) === '1' &&
+        String(legacyPut.note).indexOf('旧客户端') >= 0,
+      'S6.5 不带版本信息的旧客户端写入成功但响应明确标记兼容模式'
+    );
+
+    const newerState = buildState();
+    newerState.finance.monthlyBudgetCents = 175000;
+    newerState.updatedAt = new Date().toISOString();
+    res = await request(serverA.port, 'PUT', '/api/state', {
+      state: newerState,
+      baseRevision: legacyPut.revision
+    });
+    const newerPut = JSON.parse(res.text);
+    ok(
+      res.status === 200 && newerPut.revision === legacyPut.revision + 1 && newerPut.legacyWrite === false,
+      'S6.5 携带最新 revision 的写入成功且不再标记兼容模式'
+    );
+
+    res = await request(serverA.port, 'PUT', '/api/state', {
+      state: legacyPutState,
+      baseRevision: legacyPut.revision
+    });
+    const staleA = JSON.parse(res.text);
+    const afterStaleA = JSON.parse((await request(serverA.port, 'GET', '/api/state')).text);
+    ok(
+      res.status === 409 && staleA.conflict === true && staleA.revision === newerPut.revision &&
+        staleA.state && staleA.state.finance.monthlyBudgetCents === 175000,
+      'S6.5 过期 revision 的 PUT 返回 409 并携带服务端当前状态'
+    );
+    ok(
+      afterStaleA.state.finance.monthlyBudgetCents === 175000,
+      'S6.5 409 之后服务端状态没有被旧版本覆盖'
+    );
+
+    res = await request(serverA.port, 'PUT', '/api/state', { state: newerState, baseRevision: 'abc' });
+    ok(res.status === 400, 'S6.5 baseRevision 非整数被拒绝');
+    res = await request(serverA.port, 'PUT', '/api/state', { state: newerState, force: true });
+    ok(res.status === 400, 'S6.5 强制覆盖缺少 baseRevision 时被拒绝');
+
+    res = await request(serverA.port, 'PUT', '/api/state', {
+      state: legacyPutState,
+      baseRevision: newerPut.revision,
+      force: true
+    });
+    const forcedPut = JSON.parse(res.text);
+    ok(
+      res.status === 200 && forcedPut.ok === true && forcedPut.forced === true &&
+        forcedPut.revision === newerPut.revision + 1,
+      'S6.5 显式强制覆盖（基于最新 revision）才被允许'
+    );
+    const afterForce = JSON.parse((await request(serverA.port, 'GET', '/api/state')).text);
+    ok(
+      afterForce.state.finance.monthlyBudgetCents === legacyPutState.finance.monthlyBudgetCents,
+      'S6.5 强制覆盖后服务端采用显式提交的本地版本'
     );
 
     // ---------- S6.4：假时钟覆盖配对码过期、草稿过期、缺 context_token 与有限退避 ----------
