@@ -303,10 +303,17 @@
     var preferences = {
       confirmOptionalWrites: typeof rawPreferences.confirmOptionalWrites === "boolean"
         ? rawPreferences.confirmOptionalWrites
+        : true,
+      // S6.1：普通对话写入前的独立确认偏好，缺失或非法一律回退为「先确认」。
+      confirmChatWrites: typeof rawPreferences.confirmChatWrites === "boolean"
+        ? rawPreferences.confirmChatWrites
         : true
     };
     if (typeof rawPreferences.confirmOptionalWrites !== "boolean") {
       issues.push("统一确认偏好缺失，已回退默认（非账务写入先确认）");
+    }
+    if (typeof rawPreferences.confirmChatWrites !== "boolean") {
+      issues.push("普通对话确认偏好缺失，已回退默认（对话写入先确认）");
     }
 
     var rawDiary = isObj(raw.diary) ? raw.diary : {};

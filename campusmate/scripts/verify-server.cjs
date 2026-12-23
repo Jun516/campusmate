@@ -73,6 +73,20 @@ function buildState() {
 }
 
 async function main() {
+  // 测试隔离：清空进程内可能存在的真实模型 / Webhook 配置，避免读取用户 .env 后真实外呼。
+  [
+    'CAMPUSMATE_LLM_BASE_URL',
+    'CAMPUSMATE_LLM_API_KEY',
+    'CAMPUSMATE_LLM_MODEL',
+    'CAMPUSMATE_VISION_MODEL',
+    'CAMPUSMATE_FEISHU_WEBHOOK',
+    'CAMPUSMATE_FEISHU_SECRET',
+    'CAMPUSMATE_WECOM_WEBHOOK',
+    'CAMPUSMATE_LOCAL_TOKEN'
+  ].forEach((key) => {
+    process.env[key] = '';
+  });
+
   const state = buildState();
   const dataDirA = fs.mkdtempSync(path.join(os.tmpdir(), 'campusmate-server-a-'));
   const dataDirB = fs.mkdtempSync(path.join(os.tmpdir(), 'campusmate-server-b-'));
@@ -266,9 +280,13 @@ async function main() {
     ok(
       gotRemote.hasState === true &&
         gotRemote.state.finance.ledger.length === state.finance.ledger.length &&
-        gotRemote.state.schemaVersion === 5 &&
+        gotRemote.state.schemaVersion === 6 &&
         Array.isArray(gotRemote.state.finance.learnedRules),
-      'S6 读取远端状态并归一化为 schema v5'
+      'S6 读取远端状态并归一化为 schema v6'
+    );
+    ok(
+      gotRemote.state.preferences.confirmChatWrites === true,
+      'S6.1 远端状态补齐普通对话确认偏好（默认开启）'
     );
 
     const changedState = buildState();
@@ -303,14 +321,16 @@ async function main() {
 
     const legacyState = buildState();
     delete legacyState.finance.learnedRules;
+    delete legacyState.preferences.confirmChatWrites;
     legacyState.schemaVersion = 4;
     res = await request(serverA.port, 'PUT', '/api/state', { state: legacyState });
     ok(res.status === 200 && JSON.parse(res.text).ok === true, 'S6 接受 v4 存档并归一化');
     res = await request(serverA.port, 'GET', '/api/state');
     const migratedRemote = JSON.parse(res.text);
     ok(
-      migratedRemote.state.schemaVersion === 5 && Array.isArray(migratedRemote.state.finance.learnedRules),
-      'S6 v4 → v5 迁移在服务端复用了 normalize'
+      migratedRemote.state.schemaVersion === 6 && Array.isArray(migratedRemote.state.finance.learnedRules) &&
+        migratedRemote.state.preferences.confirmChatWrites === true,
+      'S6 v4 → v6 迁移在服务端复用了 normalize'
     );
 
     // ---------- S6：AI 降级（未配置） ----------

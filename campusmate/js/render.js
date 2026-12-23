@@ -669,6 +669,7 @@
 
       '<article class="px-card">' +
         cardHead("长期规矩与静默时段", badge("启用 " + d.ruleEnabled + "/" + d.ruleTotal, d.ruleEnabled ? "ok" : "muted")) +
+        '<p class="card-note rule-disclaimer">这里保存的是提醒规则文本，不会自动定时执行；当前群推送需手动点击按钮。</p>' +
         '<div class="dnd-summary">' +
           '<span class="dnd-block"><span class="dnd-label">静默时段判定</span>' +
             '<span class="dnd-time">' + esc(state.messenger.dnd.start) + " — " + esc(state.messenger.dnd.end) + "</span></span>" +
@@ -680,11 +681,11 @@
           "跨零点的时段同样判定为静默。</p>" +
         '<form class="rule-add-form" id="ruleForm" autocomplete="off">' +
           '<input type="text" class="px-input" id="ruleText" maxlength="' + seed.RULE_TEXT_MAX +
-            '" placeholder="新增长期规矩，例：每周日复盘本周支出" aria-label="新增长期规矩">' +
+            '" placeholder="新增长期规矩，例：每周日复盘本周支出（仅记录规则，不代表已创建定时任务）" aria-label="新增长期规矩">' +
           '<button type="submit" class="px-btn" id="ruleAddBtn">添加</button>' +
         "</form>" +
         '<ul class="rule-list">' + (rules || '<li class="empty-note">暂无提醒规矩</li>') + "</ul>" +
-        '<p class="disabled-hint">新增、启用/停用与删除均可撤销；删除二次确认。渠道切换与早报落库已在本轮接入。</p>' +
+        '<p class="disabled-hint">这里只记录提醒规则文本，不会创建定时任务或自动推送；新增、启用/停用与删除均可撤销，删除二次确认。</p>' +
       "</article>" +
 
       '<article class="px-card">' +
@@ -795,6 +796,9 @@
       ["导入覆盖备份", info.overwrite ? formatStamp(info.overwrite.savedAt) : "无"],
       ["档位切换备份", info.scenarioBackup ? formatStamp(info.scenarioBackup.savedAt) : "无"],
       ["学习规则", learnedEnabled + " / " + learned.length + " 条启用"],
+      ["普通对话确认", state.preferences.confirmOptionalWrites === false
+        ? "随全局偏好跳过"
+        : (state.preferences.confirmChatWrites === false ? "已关闭（直接写入）" : "开启")],
       ["后端同步", syncModeText],
       ["存储模式", storageMode]
     ].map(function (pair) {
@@ -803,6 +807,7 @@
     }).join("");
 
     var confirmPref = state.preferences.confirmOptionalWrites !== false;
+    var chatPref = state.preferences.confirmChatWrites !== false;
     var scenarioBackup = info.scenarioBackup;
 
     return '<article class="px-card">' +
@@ -814,6 +819,13 @@
           "<span>统一确认偏好：非账务写入（NOW 纸条 / 手动日记 / 长期规矩 / 早报 / 对话）先弹确认卡</span>" +
         "</label>" +
         '<p class="pref-hint">账务写入（自然语言记账、小票模拟、订阅确认入账）与所有删除/忽略操作始终强制确认，不受此开关影响；每次写入都提供单步撤销。</p>' +
+      "</div>" +
+      '<div class="pref-block">' +
+        '<label class="pref-label" for="prefChatConfirm">' +
+          '<input type="checkbox" id="prefChatConfirm"' + (chatPref ? " checked" : "") + ">" +
+          "<span>普通对话写入前确认（S6.1 独立开关）</span>" +
+        "</label>" +
+        '<p class="pref-hint">关闭后普通问答（本地规则或大模型普通回复）直接追加 user/bot 消息并可撤销；大模型记账建议、小票、删除与导入仍强制确认。仅在「统一确认偏好」开启时生效。</p>' +
       "</div>" +
       '<div class="io-block">' +
         '<div class="briefing-head"><span class="briefing-title">导入 / 导出 JSON</span>' +

@@ -10,11 +10,11 @@
 
 | 项目 | 内容 |
 |---|---|
-| 当前阶段 | S6 已通过主助手独立复验，待提交并由用户配置真实凭证体验 |
-| 状态 | S1–S6 已完成；主助手复跑核心 148/148、后端 57/57、390px 浏览器 27/27 均 PASS |
-| 当前存储 Key | `campusmate_trae_v1_state`（schemaVersion v5，新增 `finance.learnedRules`）；损坏备份 `campusmate_trae_v1_state_corrupt_backup`；档位切换备份 `campusmate_trae_v1_state_scenario_backup`；导入覆盖/恢复前备份 `campusmate_trae_v1_state_overwrite_backup` |
+| 当前阶段 | S6.1 已通过主助手独立复验，准备提交 |
+| 状态 | S1–S6.1 已完成；主助手复跑核心 170/170、后端 58/58、390px 浏览器整体 31/31 PASS |
+| 当前存储 Key | `campusmate_trae_v1_state`（schemaVersion v6，新增 `preferences.confirmChatWrites` 与 `finance.learnedRules`）；损坏备份 `campusmate_trae_v1_state_corrupt_backup`；档位切换备份 `campusmate_trae_v1_state_scenario_backup`；导入覆盖/恢复前备份 `campusmate_trae_v1_state_overwrite_backup` |
 | 预览方式 | 纯静态：`cd campusmate` 后执行 `python -m http.server 4173`，访问 `http://127.0.0.1:4173/`；或直接双击 `campusmate/index.html`。完整集成模式：`node campusmate/server/index.js` 后访问 `http://127.0.0.1:4180/`（SQLite 同步 + AI/OCR/推送代理） |
-| Git 基线提交 | `caeb181 feat(s5): 本地后端骨架、Markdown/SQLite 导出与实验 Webhook`；S6 待提交 |
+| Git 基线提交 | `69bcaa3 feat(s6): SQLite 状态同步、AI/OCR 代理、群机器人推送与记账规则学习`；S6.1 提交信息：`fix(s6.1): 拆分聊天确认偏好、修复聊天滚动并澄清无定时推送` |
 | 最近更新 | 2026-12-23 |
 
 ## 已锁定产品与技术决策
@@ -62,6 +62,10 @@
 41. 大模型/OCR 只能返回文本或待确认草稿：`/api/ai/chat` 的 `suggestion` 与 `/api/ai/receipt-ocr` 的 `receipt` 都经 `amountToCents` / `parseOcrResult` 转整数分，前端必须走确认卡与 `commitWrite()` 才能落账。
 42. S6 自动化测试全部 mock `fetch`（`start({ fetchImpl })`），不访问真实模型、OCR 或群机器人；截图所需的成功态由本地 mock 服务提供，真实凭证由用户手动验收。
 43. 自检继续只追加不替换：S6 在 23 项基础上追加 4 项（学习规则优先级与回退、取消确认不学习、S6 后端同步模式、配置脱敏与 OCR 整数分），共 27 项。
+44. schemaVersion 从 v5 升到 v6：新增 `preferences.confirmChatWrites`（默认 `true`），v5→v6 迁移、缺失与非法值回退都在 `normalize()` 内完成，旧存档不动其他字段。
+45. 确认策略集中在 `model.confirmPolicy(state, kind)`：账务 / 删除 / 导入 / 恢复 / 订阅恒定 `mandatory`，非账务写入受 `confirmOptionalWrites` 控制，普通对话额外受 `confirmChatWrites` 控制，禁止在调用点各写一套判断。
+46. 聊天滚动采用「渲染前记录 + 渲染后恢复 + 显式吸底标记」：只有刚发送/刚写入新一轮或原本接近底部才滚到底；普通状态刷新保持用户上滑位置；切回冒险日记定位最新消息。
+47. 传令鸟长期规矩只保存文本，不实现每分钟推送、浏览器 `setInterval` 假推送或前端定时器；S6 群推送仍为手动单向触发。
 
 ## 阶段计划
 
@@ -72,7 +76,8 @@
 | S3 | 冒险日记、每日摘要、长期规矩、NOW 纸条、统一确认偏好 | 完成（人工复验通过） | 6b2a9bcb5ba45bbad92af6b8 | `ac36d03 feat(s3): 冒险日记摘要、NOW 纸条与长期规矩统一确认` | 浏览器自检 16/16 PASS；固化核心断言 57/57 PASS；v2→v3 迁移、NOW/日记/规矩增删启停与撤销、偏好开关通过 |
 | S4 | 传令鸟早报与静默判定、渠道切换、本地规则问答、订阅待确认、导入导出与档位恢复 | 完成（人工复验通过） | 6b2a9f4b5ba45bbad92af7d2 | `9679b06 feat(s4): 传令鸟早报落库、订阅待确认与导入恢复` | 浏览器自检 20/20 PASS（390 实测）；核心断言 96/96 PASS；v3→v4 迁移、早报去重、静默判定、渠道/订阅撤销、导入分流与档位恢复通过 |
 | S5 | 可选本地后端骨架、`.env.example`、Markdown/SQLite、Webhook 实验接口 | 完成（人工复验通过） | `6b2aa2d15ba45bbad92af8a3`（TRAE 标注为附件目录 ID，提交比赛材料前需在会话列表核对） | `caeb181 feat(s5): 本地后端骨架、Markdown/SQLite 导出与实验 Webhook` | 人工复跑核心 111/111、后端 21/21、390px 浏览器 23/23；导出、目录穿越防护、Webhook 本地 outbox 与产物忽略规则通过 |
-| S6 | SQLite 同步、AI/OCR 代理、飞书/企微推送、记账规则学习 | 完成（人工复验通过） | `6b2b7ec577828a95927f98ab`（TRAE 会话附件目录 ID，提交材料前需在会话列表核对） | `feat(s6): SQLite 状态同步、AI/OCR 代理、群机器人推送与记账规则学习` | 主助手复跑核心 148/148、后端 57/57、真实 390px CDP 自检 27/27；确认写接口鉴权、密钥脱敏、AI/OCR 不直接写账、`.env`/`server/data` 忽略；真实凭证由用户本地验收 |
+| S6 | SQLite 同步、AI/OCR 代理、飞书/企微推送、记账规则学习 | 完成（人工复验通过） | `6b2b7ec577828a95927f98ab`（TRAE 会话附件目录 ID，提交材料前需在会话列表核对） | `69bcaa3 feat(s6): SQLite 状态同步、AI/OCR 代理、群机器人推送与记账规则学习` | 主助手复跑核心 148/148、后端 57/57、真实 390px CDP 自检 27/27；确认写接口鉴权、密钥脱敏、AI/OCR 不直接写账、`.env`/`server/data` 忽略；真实凭证由用户本地验收 |
+| S6.1 | 普通对话确认偏好、聊天滚动吸底、传令鸟定时误导文案 | 完成（人工复验通过） | `6b2b7ec577828a95927f98ab`（同一会话续跑） | `fix(s6.1): 拆分聊天确认偏好、修复聊天滚动并澄清无定时推送` | 主助手复跑核心 170/170、后端 58/58、390px CDP 整体 31/31；临时滚动夹具清理后存档仍为 3 条消息/2750B，无横向溢出、console error 0；未新增定时调度 |
 
 ## S1 范围
 
@@ -440,6 +445,48 @@
   6. 在确认卡中改一次分类并确认，回到存档页检查学习规则新增；停用后再次输入同一商户，确认分类回退内置关键词。
   7. 重启 `node server/index.js` 并刷新页面，确认数据从 `server/data/campusmate.sqlite3` 恢复；`server/data/` 不应出现在 `git status` 中。
 
+### S6.1（2026-12-23）
+
+- 完成时间：2026-12-23
+- Session ID：`6b2b7ec577828a95927f98ab`（同一会话续跑；TRAE 标注为附件目录 ID，提交前需在会话列表核对）
+- 基线提交：`69bcaa3 feat(s6): SQLite 状态同步、AI/OCR 代理、群机器人推送与记账规则学习`；本次改动仅保留工作区，未执行 Git commit。
+- 范围：只做「聊天确认偏好拆分、聊天窗口滚动、传令鸟定时误导文案」三项；**不实现**分钟级自动推送、定时任务、浏览器假推送，也不改后端 AI/OCR/通知接口。
+- 修改文件：
+  - `campusmate/js/seed.js`：`SCHEMA_VERSION` v5 → v6，默认 `preferences.confirmChatWrites = true`。
+  - `campusmate/js/storage.js`：normalize 补齐 `confirmChatWrites`（缺失/非布尔回退 true），v5→v6 迁移写入问题清单。
+  - `campusmate/js/model.js`：`PREFERENCE_KEYS` 增加 `confirmChatWrites`；新增 `confirmPolicy(state, kind)` 与 `chatNeedsConfirm(state)`（账务/删除/导入/恢复/订阅恒强制）。
+  - `campusmate/js/app.js`：askConfirm 走统一策略；普通对话确认卡增加「以后普通对话直接写入」复选框（取消不改偏好）；存档页开关事件；聊天滚动保持与吸底；自检 27 → 31 项。
+  - `campusmate/js/render.js`：存档页新增聊天确认开关与 KV 行；长期规矩区新增「不会自动定时执行」声明、替换示例 placeholder、更新底部说明。
+  - `campusmate/css/styles.css`：`.confirm-check` 与 `.rule-disclaimer` 样式。
+  - `campusmate/scripts/verify-core.cjs`：schema 断言升 v6，新增 v5→v6 迁移、偏好更新、策略表、直接写入与撤销等 22 项（148 → 170）。
+  - `campusmate/scripts/verify-server.cjs`：新增远端状态聊天偏好断言（57 → 58），并在测试启动前清空真实 LLM/Webhook 环境变量，避免读取用户 `.env` 后真实外呼。
+  - `campusmate/README.md`、`PROGRESS.md`、`HANDOFF.md`：补充 S6.1 范围、行为与「无定时推送」说明。
+- 行为确认：
+  1. `confirmOptionalWrites=false`：NOW、日记、规矩、早报、普通对话均跳过确认（保持原逻辑）。
+  2. `confirmOptionalWrites=true` 且 `confirmChatWrites=false`：仅普通对话直接追加 user/bot 两条消息，并保留单步撤销。
+  3. 大模型记账建议、自然语言记账、小票、删除、导入覆盖、恢复备份、订阅入账仍全部强制确认，`confirmPolicy` 对这些 kind 永远返回 `mandatory: true`。
+  4. AI 不可用回退本地问答时复用同一聊天偏好与确认卡。
+  5. 勾选「以后普通对话直接写入」并确认后关闭偏好；点取消不改偏好（浏览器实测：取消前后 `confirmChatWrites` 均为 true，消息数不变）。
+- 自动化复验：
+  - `node campusmate/scripts/verify-core.cjs`：**170/170 PASS**
+  - `node campusmate/scripts/verify-server.cjs`：**58/58 PASS**（mock fetch 与临时库，未访问真实服务）
+- 浏览器实测（Chrome headless + CDP，`file://` 纯静态模式）：
+  - 桌面 1440×900：`CM.debug.selfCheck()` **31/31 PASS**，console error 0。
+  - 移动 390×844：**31/31 PASS**，`scrollWidth === clientWidth === 390`，发送后最新气泡在视口内（`lastVisible=true`），聊天窗口 `scrollHeight - scrollTop - clientHeight <= 2`，console error 0。
+  - 滚动保持：自检临时注入 16 条长对话（390px 可滚动 1564px、1440px 可滚动 736px，均 > 200px），滚到顶部后普通重渲染 `scrollTop` 保持 0，强制吸底后距底部 ≤ 2px；用例结束在 `finally` 还原原 messages 并重新渲染，前后 `chat.messages` 均为 3 条、localStorage 长度不变（2750B），不影响后续自检项与导出。
+  - 传令鸟文案：长期规矩区含「这里保存的是提醒规则文本，不会自动定时执行；当前群推送需手动点击按钮。」，S6 卡片保留「单向 · 手动触发」，无「每分钟」示例。
+- 截图路径：
+  - 带「不再询问」复选框的对话确认卡：`campusmate/screenshots/s6.1-chat-confirm-desktop.png`
+  - 存档页独立聊天确认开关：`campusmate/screenshots/s6.1-chat-pref-save.png`
+  - 关闭确认后发送并自动到底部：`campusmate/screenshots/s6.1-chat-autoscroll.png`
+  - 390px 发送后最新消息可见：`campusmate/screenshots/s6.1-mobile-chat-bottom.png`
+  - 传令鸟无定时推送说明：`campusmate/screenshots/s6.1-messenger-timer-notice.png`
+- 已知问题 / 人工验收点：
+  1. 聊天吸底按「接近底部（≤24px）」判定；如果用户停在中间但期望回到底部，需手动点击或发送新消息。
+  2. 关闭聊天确认后仍会写 localStorage 与本地后端同步；撤销只覆盖整轮 user/bot 消息，不改变偏好。
+  3. 传令鸟仍无任何定时调度；「每周复盘」等只是文本规则，需要用户手动点推送或在页面上查看。
+  4. 用户本机 `.env` 若已配置真实模型，`verify-server.cjs` 会主动清空相关环境变量后再启动测试；手工联调请用独立 `.env` 并确认没有真实额度消耗。
+
 ## S6 计划（2026-12-23 冻结，已按此执行）
 
 ### 目标
@@ -489,14 +536,14 @@
 - 后端约定：`campusmate/server/` 只做本地导出与实验载荷落盘，不持久化存档、不写业务数据、不发起出站请求；默认可不启动。
 - 自检基线：`CM.debug.selfCheck()` 必须继续保持 23 项全 PASS；新增功能请追加检查项而不是替换。
 
-## 收尾与提交交接（S6 完成后）
+## 收尾与提交交接（S6.1 完成后）
 
-- 先读：`PROGRESS.md`、`HANDOFF.md`、`campusmate/README.md`、`campusmate/server/index.js`、`campusmate/js/sync.js`、`campusmate/scripts/verify-server.cjs`。
-- 数据红线：金额整数分、日期 ISO、派生值不落库、XP 幂等、`preferences.confirmOptionalWrites` 只影响非账务写入；S6 已升 `schemaVersion=5`（`finance.learnedRules`）。
-- S6 提交文件：`campusmate/js/sync.js`、`campusmate/server/{index,config,shared,store,ai,notify}.js`、`js/{seed,storage,parser,model,render,app}.js`、`index.html`、`css/styles.css`、`.env.example`、`scripts/verify-core.cjs`、`scripts/verify-server.cjs`、`campusmate/README.md`、8 张 S6 截图、`PROGRESS.md`、`HANDOFF.md`、`README.md`；不提交 `.env`、`server/data/`、`server/out/`、`*.sqlite3`、临时图片和真实 Webhook。
-- 提交前自检：`node campusmate/scripts/verify-core.cjs`（148 项）、`node campusmate/scripts/verify-server.cjs`（57 项）、浏览器 `CM.debug.selfCheck()`（27 项）。
-- 提交建议：单次提交 `feat(s6): SQLite 同步、AI/OCR 代理、群机器人推送与记账规则学习`。
-- 材料收尾项：录屏补「SQLite 同步 → OCR 确认 → 推送成功 → 学习规则命中」段落；确认 390px 截图；核对提交树中无密钥、`server/data/` 与运行产物。
+- 先读：`PROGRESS.md`、`HANDOFF.md`、`campusmate/README.md`、`campusmate/server/index.js`、`campusmate/js/sync.js`、`campusmate/js/app.js`、`campusmate/scripts/verify-server.cjs`。
+- 数据红线：金额整数分、日期 ISO、派生值不落库、XP 幂等、`preferences.confirmOptionalWrites` 只影响非账务写入、`confirmChatWrites` 只影响普通对话；S6.1 已升 `schemaVersion=6`（`finance.learnedRules` + `preferences.confirmChatWrites`）。
+- S6.1 待提交文件：`campusmate/js/{seed,storage,model,render,app}.js`、`css/styles.css`、`scripts/verify-core.cjs`、`scripts/verify-server.cjs`、`campusmate/README.md`、5 张 S6.1 截图、`PROGRESS.md`、`HANDOFF.md`；不提交 `.env`、`server/data/`、`server/out/`、`*.sqlite3`、临时图片和真实 Webhook。
+- 提交前自检：`node campusmate/scripts/verify-core.cjs`（170 项）、`node campusmate/scripts/verify-server.cjs`（58 项）、浏览器 `CM.debug.selfCheck()`（31 项）。
+- 提交建议：`fix(s6.1): 拆分聊天确认偏好、修复聊天滚动并澄清无定时推送`（S6 已由 `69bcaa3` 提交）。
+- 材料收尾项：录屏补「对话确认卡勾选不再询问 → 存档页开关 → 发送后自动到底部 → 传令鸟无定时说明」段落；确认 390px 截图；核对提交树中无密钥、`server/data/` 与运行产物。
 
 ## 变更日志
 
@@ -520,3 +567,6 @@
 - 2026-12-23：完成 S6，`schemaVersion` v4→v5（`finance.learnedRules`）；新增 `js/sync.js` 与 `server/{config,shared,store,ai,notify}.js`，后端扩到 `GET/PUT /api/state`、AI 对话、视觉 OCR、飞书/企微推送；前端新增 SQLite 同步状态、立即保存、OCR 上传 + 可编辑确认卡、推送按钮与学习规则管理；自检 23 → 27 项，核心断言 111 → 148 项，后端断言 21 → 57 项，新增 8 张 S6 截图与 `campusmate/README.md`。
 - 2026-12-23：S6 实测使用本地 mock fetch 服务生成 OCR/AI/推送成功态截图，未消耗任何真实模型额度；真实凭证联调步骤写入 `campusmate/README.md` 与 PROGRESS 的 S6 验收段。
 - 2026-12-23：S6 浏览器实测 1440×900 与 390×844 均 27/27 PASS，`scrollWidth === clientWidth`，console error 0；`file://` 纯静态回归仍可用且自动显示本地模式。
+- 2026-12-23：完成 S6.1 补丁：`schemaVersion` v5 → v6（`preferences.confirmChatWrites`），对话确认卡增加「以后普通对话直接写入」复选框、存档页新增独立开关，确认策略集中到 `model.confirmPolicy()`；聊天窗口支持滚动保持与发送/写入吸底；传令鸟长期规矩区明确「不会自动定时执行」。核心断言 148 → 170、后端 57 → 58、浏览器自检 27 → 31，新增 5 张 S6.1 截图；未实现分钟级推送或前端假定时器。
+- 2026-12-23：S6.1 复验修复自检夹具缺陷：原「聊天吸底」用例在 390px 下真实对话仅可滚动约 24px，`scrollTop=0` 仍满足「距底部 ≤24px」的产品吸底规则，导致断言与设计冲突。现改为自检内存注入 16 条临时长对话（可滚动 >200px）验证「保持顶部 + 强制吸底」，并在 `finally` 还原原 messages、重新渲染，不写 localStorage、不影响导出；产品滚动策略未改。复跑核心 170/170、后端 58/58、桌面与 390px 自检均 31/31 `ok=true`、console error 0。主助手随后独立复跑相同三组命令通过，并确认自检前后消息数与存档大小不变。
+- 2026-12-23：`verify-server.cjs` 启动前清空真实 LLM/Webhook 环境变量，避免用户本机 `.env` 导致测试真实外呼；测试仍全部使用临时数据库与 mock fetch。

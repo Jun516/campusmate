@@ -7,7 +7,7 @@
   var MAX_AMOUNT_CENTS = 100000000;
   var MAX_STUDY_HOURS = 12;
   var MAX_NOTE_LEN = 40;
-  var PREFERENCE_KEYS = ["confirmOptionalWrites"];
+  var PREFERENCE_KEYS = ["confirmOptionalWrites", "confirmChatWrites"];
 
   var SPLIT_RULES = [
     { name: "复习拆解", test: /期末|复习|考试|考点|Boss/i, steps: ["列出本章核心考点", "手写一份知识框架", "做两道典型例题", "整理错因与易混点"] },
@@ -351,6 +351,35 @@
     if (typeof value !== "boolean") return fail("偏好值必须是布尔值");
     state.preferences[key] = value;
     return { ok: true };
+  }
+
+  /*
+   * S6.1 确认策略表（单一事实来源，便于 Node 断言）：
+   * - 账务与破坏性操作（ledger / delete / import / restore / subscription）永远 mandatory，绝不跳过。
+   * - 非账务写入（now / diary / rule / briefing / chat）受 confirmOptionalWrites 控制。
+   * - 普通对话额外受 confirmChatWrites 控制，只影响聊天，不影响其他非账务写入。
+   */
+  var OPTIONAL_WRITE_KINDS = ["chat", "now", "diary", "rule", "briefing"];
+
+  function confirmPolicy(state, kind) {
+    var prefs = state && state.preferences ? state.preferences : {};
+    var optional = prefs.confirmOptionalWrites !== false;
+    var type = String(kind || "optional");
+
+    if (OPTIONAL_WRITE_KINDS.indexOf(type) < 0) {
+      return { mandatory: true, skip: false, reason: "always-confirm" };
+    }
+    if (!optional) {
+      return { mandatory: false, skip: true, reason: "optional-writes-off" };
+    }
+    if (type === "chat" && prefs.confirmChatWrites === false) {
+      return { mandatory: false, skip: true, reason: "chat-confirm-off" };
+    }
+    return { mandatory: false, skip: false, reason: "confirm" };
+  }
+
+  function chatNeedsConfirm(state) {
+    return !confirmPolicy(state, "chat").skip;
   }
 
   /* ---------- S6: 用户修正后的记账规则学习 ---------- */
@@ -845,6 +874,8 @@
     removeRule: removeRule,
     restoreRule: restoreRule,
     setPreference: setPreference,
+    confirmPolicy: confirmPolicy,
+    chatNeedsConfirm: chatNeedsConfirm,
     cleanMatchText: cleanMatchText,
     buildLearnedRule: buildLearnedRule,
     addLearnedRule: addLearnedRule,

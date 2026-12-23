@@ -3,7 +3,7 @@
 
   var CM = (window.CM = window.CM || {});
 
-  var SCHEMA_VERSION = 5;
+  var SCHEMA_VERSION = 6;
   var CATEGORIES = ["餐饮", "饮品零食", "学习书本", "交通社交", "订阅其他"];
   var MOODS = ["稳", "燃", "急", "爽", "记"];
   var NOW_NOTE_MAX = 200;
@@ -229,7 +229,8 @@
         scenario: scenario
       },
       preferences: {
-        confirmOptionalWrites: true
+        confirmOptionalWrites: true,
+        confirmChatWrites: true
       },
       pet: {
         xp: preset.xp,

@@ -2369,6 +2369,26 @@ ul { margin: 0; padding: 0; list-style: none; }
   justify-content: center;
 }
 
+.confirm-check {
+  margin: 2px 0 4px;
+}
+
+.confirm-check span {
+  font-size: 10.5px;
+  line-height: 1.5;
+}
+
+.rule-disclaimer {
+  margin: 0 0 8px;
+  padding: 6px 8px;
+  font-size: 10px;
+  line-height: 1.5;
+  color: var(--ink-2);
+  background: #FFFDF7;
+  border: 1.5px dashed var(--shell-edge);
+  border-radius: 4px;
+}
+
 @media (max-width: 420px) {
   .confirm-item { grid-template-columns: 18px minmax(0, 1fr) 62px 74px; }
   .notify-row .px-select { flex: 1 1 100%; }

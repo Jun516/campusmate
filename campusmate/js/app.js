@@ -161,10 +161,47 @@
     }
   }
 
-  function render() {
+  /* ---------- S6.1: 聊天窗口滚动位置保持 ---------- */
+
+  var chatScroll = null;
+  var chatFollow = false;
+
+  function chatPanelHidden() {
+    var panel = qs("panel-diary");
+    return Boolean(panel && panel.hidden);
+  }
+
+  function captureChatScroll() {
+    var win = document.querySelector(".chat-window");
+    if (!win || chatPanelHidden()) return;
+    chatScroll = {
+      top: win.scrollTop,
+      height: win.scrollHeight,
+      nearBottom: win.scrollHeight - win.scrollTop - win.clientHeight <= 24
+    };
+  }
+
+  // 只有「刚发送/写入新一轮对话」或原本就在底部时才吸底，避免打断上滑看历史。
+  function restoreChatScroll(force) {
+    var win = document.querySelector(".chat-window");
+    if (!win || chatPanelHidden()) return;
+    if (force || !chatScroll || chatScroll.nearBottom) {
+      win.scrollTop = win.scrollHeight;
+      return;
+    }
+    var max = Math.max(0, win.scrollHeight - win.clientHeight);
+    win.scrollTop = Math.min(chatScroll.top, max);
+  }
+
+  function render(options) {
+    var opts = options || {};
+    var follow = Boolean(opts.forceChatBottom || chatFollow);
+    chatFollow = false;
+    captureChatScroll();
     CM.render.renderAll(app.state, { selfCheck: app.selfCheckResult });
     syncChrome();
     syncUndoBar();
+    restoreChatScroll(follow);
   }
 
   function setTab(tab, options) {
@@ -183,6 +220,12 @@
       var panel = qs("panel-" + key);
       if (panel) panel.hidden = key !== tab;
     });
+
+    // S6.1：切回冒险日记时定位到最新消息（有对话才滚动）。
+    if (tab === "diary") {
+      var chatWin = document.querySelector(".chat-window");
+      if (chatWin) chatWin.scrollTop = chatWin.scrollHeight;
+    }
 
     if (!options || !options.silent) {
       saveState();
@@ -274,11 +317,12 @@
   /* ---------- 统一确认与撤销管道（S3 沉淀 S2 模式） ---------- */
 
   // 非账务写入可按统一确认偏好跳过确认卡；账务写入与删除必须 mandatory。
+  // S6.1：普通对话额外受 preferences.confirmChatWrites 控制（kind="chat"）。
   function askConfirm(options) {
     var opts = options || {};
-    var prefs = app.state && app.state.preferences ? app.state.preferences : {};
-    if (!opts.mandatory && prefs.confirmOptionalWrites === false) {
-      return Promise.resolve(true);
+    if (!opts.mandatory) {
+      var policy = CM.model.confirmPolicy(app.state, opts.kind || "optional");
+      if (policy.skip) return Promise.resolve(true);
     }
     return openConfirm(opts);
   }
@@ -1137,6 +1181,18 @@
     toast(checked ? "已开启：非账务写入先弹确认卡" : "已关闭：非账务写入直接落库（仍可撤销）");
   }
 
+  // S6.1：普通对话写入前确认（独立开关，仅影响聊天）。
+  function onChatPrefChange(checked) {
+    var result = CM.model.setPreference(app.state, "confirmChatWrites", Boolean(checked));
+    if (!result.ok) {
+      toast("偏好更新失败：" + result.error);
+      return;
+    }
+    saveState();
+    render();
+    toast(checked ? "已开启：普通对话写入前确认" : "已关闭：普通对话直接写入（仍可撤销）");
+  }
+
   /* ---------- S4: 传令鸟（渠道 / 早报 / 静默 / 本地问答） ---------- */
 
   function briefingLines(d) {
@@ -1180,6 +1236,7 @@
         showNlNote("早报未写入：" + result.error);
         return;
       }
+      chatFollow = true;
       commitWrite({
         undo: {
           label: "早报 · 落库",
@@ -1274,12 +1331,32 @@
     };
   }
 
+  function chatConfirmFields() {
+    return '<label class="pref-label confirm-check" for="cfChatNoAsk">' +
+        '<input type="checkbox" id="cfChatNoAsk">' +
+        "<span>以后普通对话直接写入，不再逐次确认；可在存档设置重新开启。</span>" +
+      "</label>" +
+      '<p class="confirm-hint">只影响普通聊天问答；大模型记账建议、小票、删除、导入覆盖与订阅入账仍然强制确认。</p>';
+  }
+
+  function collectChatConfirmFields(root) {
+    var box = root.querySelector("#cfChatNoAsk");
+    return { ok: true, value: { skipNext: Boolean(box && box.checked) } };
+  }
+
+  function disableChatConfirm() {
+    var result = CM.model.setPreference(app.state, "confirmChatWrites", false);
+    if (!result.ok) return;
+    saveState();
+  }
+
   function writeChatExchange(userText, botText, note) {
     var result = CM.model.addChatExchange(app.state, { userText: userText, botText: botText });
     if (!result.ok) {
       toast("对话写入失败：" + result.error);
       return false;
     }
+    chatFollow = true;
     commitWrite({
       undo: {
         label: "对话 · " + userText.slice(0, 10),
@@ -1336,6 +1413,7 @@
           ops.push({ kind: "messages-remove", ids: chat.messages.map(function (msg) { return msg.id; }) });
         }
 
+        chatFollow = true;
         commitWrite({
           undo: {
             label: "AI 记账 · " + written.entry.note + " " + money(written.entry.amountCents),
@@ -1351,14 +1429,18 @@
     }
 
     askConfirm({
+      kind: "chat",
       title: "写入对话记录",
       body: "「" + userText + "」→ " + data.reply + "（大模型回复，经本地服务代理；确认后追加到 chat.messages）",
-      okText: "写入对话"
-    }).then(function (ok) {
-      if (!ok) {
-        showNlNote("已取消：这句话没有写入对话。");
+      okText: "写入对话",
+      fields: chatConfirmFields(),
+      collect: collectChatConfirmFields
+    }).then(function (value) {
+      if (!value) {
+        showNlNote("已取消：这句话没有写入对话，聊天偏好未修改。");
         return;
       }
+      if (value.skipNext) disableChatConfirm();
       writeChatExchange(userText, data.reply, "已写入 1 轮大模型问答，可在下方撤销。");
     });
   }
@@ -1372,14 +1454,18 @@
     }
 
     askConfirm({
+      kind: "chat",
       title: "写入对话记录",
       body: "「" + value + "」→ " + answer.reply + "（本地关键词规则，无网络；确认后追加到 chat.messages）",
-      okText: "写入对话"
-    }).then(function (ok) {
-      if (!ok) {
-        showNlNote("已取消：这句话没有写入对话。");
+      okText: "写入对话",
+      fields: chatConfirmFields(),
+      collect: collectChatConfirmFields
+    }).then(function (result) {
+      if (!result) {
+        showNlNote("已取消：这句话没有写入对话，聊天偏好未修改。");
         return;
       }
+      if (result.skipNext) disableChatConfirm();
       writeChatExchange(value, answer.reply, "已写入 1 轮本地问答对话，可在下方撤销。");
     });
   }
@@ -2404,6 +2490,134 @@
         : "脱敏或 OCR 校验异常"
     );
 
+    var chatPolicyGuard = clone();
+    chatPolicyGuard.preferences.confirmOptionalWrites = true;
+    chatPolicyGuard.preferences.confirmChatWrites = true;
+    var chatDefaultNeeds = CM.model.chatNeedsConfirm(chatPolicyGuard);
+    var chatSetOff = CM.model.setPreference(chatPolicyGuard, "confirmChatWrites", false);
+    var chatOffNeeds = CM.model.chatNeedsConfirm(chatPolicyGuard);
+    var ledgerPolicy = CM.model.confirmPolicy(chatPolicyGuard, "ledger");
+    var deletePolicy = CM.model.confirmPolicy(chatPolicyGuard, "delete");
+    var optionalOffGuard = clone();
+    optionalOffGuard.preferences.confirmOptionalWrites = false;
+    optionalOffGuard.preferences.confirmChatWrites = true;
+    var nowPolicyOff = CM.model.confirmPolicy(optionalOffGuard, "now");
+    var chatNeedsWhenGlobalOff = CM.model.chatNeedsConfirm(optionalOffGuard);
+    var ledgerWhenGlobalOff = CM.model.confirmPolicy(optionalOffGuard, "ledger");
+    var v5PrefGuard = clone();
+    delete v5PrefGuard.preferences.confirmChatWrites;
+    v5PrefGuard.schemaVersion = 5;
+    var v5PrefMigrated = CM.storage.normalize(v5PrefGuard).state;
+    var badChatGuard = clone();
+    badChatGuard.preferences.confirmChatWrites = "yes";
+    var badChatNorm = CM.storage.normalize(badChatGuard).state;
+    var chatPolicyOk = chatDefaultNeeds === true && chatSetOff.ok && chatOffNeeds === false &&
+      ledgerPolicy.mandatory === true && ledgerPolicy.skip === false &&
+      deletePolicy.mandatory === true && deletePolicy.skip === false &&
+      nowPolicyOff.skip === true && chatNeedsWhenGlobalOff === false && ledgerWhenGlobalOff.mandatory === true &&
+      v5PrefMigrated.preferences.confirmChatWrites === true &&
+      v5PrefMigrated.schemaVersion === CM.storage.SCHEMA_VERSION &&
+      badChatNorm.preferences.confirmChatWrites === true;
+    push(
+      "S6.1 聊天确认偏好与 v5→v6 迁移",
+      chatPolicyOk,
+      chatPolicyOk
+        ? "默认开启；关闭后仅聊天跳过确认；全局偏好关闭时非账务全部跳过；账务/删除始终强制；v5 缺字段回退开启；非法值回退开启"
+        : "聊天确认策略或迁移异常"
+    );
+
+    var chatSkipGuard = clone();
+    CM.model.setPreference(chatSkipGuard, "confirmChatWrites", false);
+    var chatSkipNeeds = CM.model.chatNeedsConfirm(chatSkipGuard) === false;
+    var chatSkipWrite = CM.model.addChatExchange(chatSkipGuard, { userText: "自检：还剩多少钱", botText: "自检回答：余额充足" });
+    var chatSkipUndo = chatSkipWrite.ok
+      ? CM.model.undo(chatSkipGuard, {
+          label: "自检",
+          ops: [{ kind: "messages-remove", ids: chatSkipWrite.messages.map(function (msg) { return msg.id; }) }]
+        })
+      : null;
+    var chatSkipOk = chatSkipNeeds && chatSkipWrite.ok && Boolean(chatSkipUndo && chatSkipUndo.ok);
+    push(
+      "S6.1 对话直接写入与撤销",
+      chatSkipOk,
+      chatSkipOk
+        ? "关闭聊天确认后可直接追加 user/bot 消息，并通过 messages-remove 整轮回滚"
+        : "对话直接写入或撤销异常"
+    );
+
+    var diaryPanel = document.getElementById("panel-diary");
+    var diaryWasHidden = diaryPanel ? diaryPanel.hidden : true;
+    var scrollOk = false;
+    var scrollDetail = "未找到聊天窗口";
+    var chatWinStart = document.querySelector(".chat-window");
+    if (chatWinStart) {
+      var originalMessages = state.chat.messages;
+      var originalTop = chatWinStart.scrollTop;
+      var originalFollow = chatFollow;
+      // 自检夹具：临时拼足够长的对话，保证可滚动距离 > 200px；
+      // 只替换内存数组，不写 localStorage / 不调用 saveState，finally 中整体还原。
+      var tempMessages = [];
+      for (var mi = 0; mi < 16; mi += 1) {
+        tempMessages.push({
+          id: "selfcheck_scroll_" + mi,
+          role: mi % 2 === 0 ? "user" : "bot",
+          text: "自检临时对话 " + (mi + 1) + "：用于验证聊天窗口滚动位置的夹具文本，仅存在于本次自检内存中，不会写入存档或导出。",
+          time: "自检"
+        });
+      }
+      try {
+        if (diaryPanel) diaryPanel.hidden = false;
+        state.chat.messages = tempMessages;
+        chatScroll = null;
+        chatFollow = false;
+        render();
+        var winStart = document.querySelector(".chat-window");
+        var scrollable = winStart ? winStart.scrollHeight - winStart.clientHeight : 0;
+        if (winStart) winStart.scrollTop = 0;
+        render();
+        var winKeep = document.querySelector(".chat-window");
+        var keptTop = winKeep ? winKeep.scrollTop : -1;
+        CM.debug.followChatAndRender();
+        var winFollow = document.querySelector(".chat-window");
+        var bottomed = winFollow
+          ? winFollow.scrollHeight - winFollow.scrollTop - winFollow.clientHeight <= 2
+          : false;
+        scrollOk = scrollable > 200 && keptTop === 0 && bottomed;
+        scrollDetail = scrollOk
+          ? "临时 " + tempMessages.length + " 条对话（可滚动 " + Math.round(scrollable) +
+            "px）：顶部重渲染保持 scrollTop=0，强制吸底后距底部 ≤ 2px"
+          : "滚动保持/吸底异常：scrollable=" + Math.round(scrollable) +
+            " keep=" + keptTop + " bottomed=" + bottomed;
+      } finally {
+        state.chat.messages = originalMessages;
+        chatFollow = originalFollow;
+        chatScroll = null;
+        render();
+        var winRestore = document.querySelector(".chat-window");
+        if (winRestore) winRestore.scrollTop = originalTop;
+        if (diaryPanel) diaryPanel.hidden = diaryWasHidden;
+      }
+    } else {
+      scrollDetail = "未找到 .chat-window，无法验证滚动";
+    }
+    push("S6.1 聊天吸底与滚动保持", scrollOk, scrollDetail);
+
+    var messengerPanel = document.getElementById("panel-messenger");
+    var messengerText = messengerPanel ? messengerPanel.textContent : "";
+    var ruleInput = document.getElementById("ruleText");
+    var rulePlaceholder = ruleInput ? String(ruleInput.getAttribute("placeholder") || "") : "";
+    var timerCopyOk = messengerText.indexOf("不会自动定时执行") >= 0 &&
+      messengerText.indexOf("单向 · 手动触发") >= 0 &&
+      messengerText.indexOf("每分钟") < 0 &&
+      rulePlaceholder.indexOf("不代表已创建定时任务") >= 0;
+    push(
+      "S6.1 传令鸟定时说明",
+      timerCopyOk,
+      timerCopyOk
+        ? "长期规矩明确标注只记录规则、不自动执行；群机器人保持「单向 · 手动触发」，无每分钟/定时示例"
+        : "传令鸟仍存在定时误导文案或缺少手动推送标注"
+    );
+
     var root = document.documentElement;
     var overflow = root.scrollWidth - root.clientWidth;
     push(
@@ -2809,6 +3023,7 @@
 
       savePanel.addEventListener("change", function (event) {
         if (event.target && event.target.id === "prefConfirm") onPrefChange(event.target.checked);
+        if (event.target && event.target.id === "prefChatConfirm") onChatPrefChange(event.target.checked);
       });
     }
 
@@ -2897,6 +3112,11 @@
 
   CM.debug = {
     selfCheck: runSelfCheck,
+    render: render,
+    followChatAndRender: function () {
+      chatFollow = true;
+      render();
+    },
     getState: function () { return app.state; },
     getUndo: function () { return app.undo; },
     getSync: function () { return CM.sync && CM.sync.getInfo ? CM.sync.getInfo() : null; },

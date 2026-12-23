@@ -166,7 +166,7 @@ delete migratedInput.diary.nowNoteUpdatedAt;
 delete migratedInput.finance.learnedRules;
 
 const migrated = CM.storage.normalize(migratedInput);
-assert(migrated.state.schemaVersion === 5, '旧存档迁移到 schema v5');
+assert(migrated.state.schemaVersion === 6, '旧存档迁移到 schema v6');
 assert(
   migrated.state.settings.skin === 'shiba' && migrated.state.settings.activeTab === 'quests',
   '迁移保留皮肤和页签'
@@ -184,7 +184,7 @@ assert(
   '缺失确认偏好时回退默认开启'
 );
 assert(migrated.state.diary.nowNoteUpdatedAt === '', '缺失 NOW 更新时间时安全初始化');
-assert(Array.isArray(migrated.state.finance.learnedRules), '缺失学习规则时按 v5 补空数组');
+assert(Array.isArray(migrated.state.finance.learnedRules), '缺失学习规则时按 v6 补空数组');
 assert(migrated.issues.length > 0, '迁移问题被记录，页面可提示修复');
 
 // ---------- S3：NOW 纸条 ----------
@@ -298,15 +298,15 @@ assert(!CM.model.setPreference(state, 'notExistPreference', true).ok, '未知偏
 
 const prefKept = CM.storage.normalize(JSON.parse(JSON.stringify(state)));
 assert(prefKept.state.preferences.confirmOptionalWrites === false, 'normalize 保留用户关闭的确认偏好');
-assert(prefKept.state.schemaVersion === 5, 'normalize 输出 schema v5');
+assert(prefKept.state.schemaVersion === 6, 'normalize 输出 schema v6');
 
 const v2State = freshState();
 delete v2State.preferences;
 v2State.schemaVersion = 2;
 const v2Norm = CM.storage.normalize(v2State);
 assert(
-  v2Norm.state.preferences.confirmOptionalWrites === true && v2Norm.state.schemaVersion === 5,
-  'v2 存档迁移时补默认确认偏好并升到 v5'
+  v2Norm.state.preferences.confirmOptionalWrites === true && v2Norm.state.schemaVersion === 6,
+  'v2 存档迁移时补默认确认偏好并升到 v6'
 );
 
 // ---------- S4：静默判定与早报落库 ----------
@@ -451,7 +451,7 @@ assert(
 
 const goodImport = CM.storage.validateImport(CM.storage.exportText(freshState()));
 assert(
-  goodImport.ok && goodImport.state.schemaVersion === 5 && goodImport.summary.ledger > 0,
+  goodImport.ok && goodImport.state.schemaVersion === 6 && goodImport.summary.ledger > 0,
   '合法 JSON 可导入并输出摘要'
 );
 
@@ -515,15 +515,18 @@ assert(hook.summary.budgetCents === exportState.finance.monthlyBudgetCents, 'Web
 assert(Array.isArray(hook.digest) && hook.digest.length >= 2, 'Webhook 摘要包含多条本地派生简报');
 assert(JSON.stringify(hook).indexOf('http') < 0, 'Webhook 载荷不含任何外部地址');
 
-// ---------- S6：v4 → v5 迁移与学习规则默认值 ----------
+// ---------- S6：v4 → v6 迁移与学习规则默认值 ----------
 const v4State = freshState();
 delete v4State.finance.learnedRules;
+delete v4State.preferences.confirmChatWrites;
 v4State.schemaVersion = 4;
 const v4Norm = CM.storage.normalize(v4State);
 assert(Array.isArray(v4Norm.state.finance.learnedRules), 'v4 存档迁移补齐 finance.learnedRules 数组');
 assert(v4Norm.state.finance.learnedRules.length === 0, '学习规则默认值为空数组');
-assert(v4Norm.state.schemaVersion === 5, 'v4 存档迁移到 schema v5');
-assert(v4Norm.issues.some((issue) => issue.indexOf('学习规则') >= 0), 'v4 → v5 迁移问题被记录');
+assert(v4Norm.state.preferences.confirmChatWrites === true, 'v4 存档迁移补齐 confirmChatWrites 默认开启');
+assert(v4Norm.state.schemaVersion === 6, 'v4 存档迁移到 schema v6');
+assert(v4Norm.issues.some((issue) => issue.indexOf('学习规则') >= 0), 'v4 → v6 迁移问题被记录');
+assert(v4Norm.issues.some((issue) => issue.indexOf('普通对话确认偏好') >= 0), 'v4 → v6 迁移补聊天偏好问题被记录');
 
 const ruleShape = freshState();
 const shaped = CM.model.addLearnedRule(ruleShape, { matchText: '瑞幸', category: '学习书本', matchType: 'merchant' });
@@ -700,6 +703,99 @@ assert(
     badRulesNorm.state.finance.learnedRules[0].source === 'learned' &&
     Number.isInteger(badRulesNorm.state.finance.learnedRules[0].usageCount),
   'normalize 为学习规则补齐默认字段'
+);
+
+// ---------- S6.1：普通对话确认偏好 v5 → v6 ----------
+const v6Default = freshState();
+assert(v6Default.preferences.confirmChatWrites === true, 'v6 默认开启普通对话写入前确认');
+assert(CM.seed.SCHEMA_VERSION === 6 && CM.storage.SCHEMA_VERSION === 6, 'schemaVersion 升到 v6');
+
+const v5State = freshState();
+delete v5State.preferences.confirmChatWrites;
+v5State.schemaVersion = 5;
+const v5Norm = CM.storage.normalize(v5State);
+assert(v5Norm.state.schemaVersion === 6, 'v5 存档迁移到 schema v6');
+assert(v5Norm.state.preferences.confirmChatWrites === true, 'v5 缺 confirmChatWrites 时回退默认开启');
+assert(v5Norm.state.preferences.confirmOptionalWrites === true, 'v5 → v6 迁移保留统一确认偏好');
+assert(
+  v5Norm.issues.some((issue) => issue.indexOf('普通对话确认偏好') >= 0),
+  'v5 → v6 迁移问题被记录'
+);
+
+const badChatState = freshState();
+badChatState.preferences.confirmChatWrites = 'yes';
+const badChatNorm = CM.storage.normalize(badChatState);
+assert(badChatNorm.state.preferences.confirmChatWrites === true, '非法聊天确认偏好回退为开启');
+
+const keptChatOff = freshState();
+keptChatOff.preferences.confirmChatWrites = false;
+const keptChatNorm = CM.storage.normalize(keptChatOff);
+assert(keptChatNorm.state.preferences.confirmChatWrites === false, '显式关闭的聊天确认偏好被保留');
+
+const prefModel = freshState();
+assert(CM.model.setPreference(prefModel, 'confirmChatWrites', false).ok, 'setPreference 支持 confirmChatWrites');
+assert(prefModel.preferences.confirmChatWrites === false, '偏好更新写入 state');
+assert(!CM.model.setPreference(prefModel, 'confirmChatWrites', 'no').ok, '聊天偏好只接受布尔值');
+assert(!CM.model.setPreference(prefModel, 'confirmChatWrites2', true).ok, '未知偏好项仍被拒绝');
+
+// ---------- S6.1：确认策略表 ----------
+const policyDefault = freshState();
+const chatNeedsDefault = CM.model.chatNeedsConfirm(policyDefault);
+CM.model.setPreference(policyDefault, 'confirmChatWrites', false);
+const chatNeedsOff = CM.model.chatNeedsConfirm(policyDefault);
+const ledgerPolicyChatOff = CM.model.confirmPolicy(policyDefault, 'ledger');
+const deletePolicyChatOff = CM.model.confirmPolicy(policyDefault, 'delete');
+const importPolicyChatOff = CM.model.confirmPolicy(policyDefault, 'import');
+const restorePolicyChatOff = CM.model.confirmPolicy(policyDefault, 'restore');
+const subscriptionPolicyChatOff = CM.model.confirmPolicy(policyDefault, 'subscription');
+const nowPolicyChatOff = CM.model.confirmPolicy(policyDefault, 'now');
+assert(chatNeedsDefault === true && chatNeedsOff === false, '仅关闭聊天偏好后普通对话跳过确认');
+assert(
+  ledgerPolicyChatOff.mandatory === true && ledgerPolicyChatOff.skip === false &&
+    deletePolicyChatOff.mandatory === true && deletePolicyChatOff.skip === false &&
+    importPolicyChatOff.mandatory === true && restorePolicyChatOff.mandatory === true &&
+    subscriptionPolicyChatOff.mandatory === true,
+  '聊天偏好关闭后账务/删除/导入/恢复/订阅仍强制确认'
+);
+assert(nowPolicyChatOff.skip === false, '聊天偏好不影响 NOW 等其他非账务写入');
+
+const policyGlobalOff = freshState();
+CM.model.setPreference(policyGlobalOff, 'confirmOptionalWrites', false);
+CM.model.setPreference(policyGlobalOff, 'confirmChatWrites', true);
+assert(
+  CM.model.confirmPolicy(policyGlobalOff, 'now').skip === true &&
+    CM.model.confirmPolicy(policyGlobalOff, 'diary').skip === true &&
+    CM.model.confirmPolicy(policyGlobalOff, 'rule').skip === true &&
+    CM.model.confirmPolicy(policyGlobalOff, 'briefing').skip === true &&
+    CM.model.chatNeedsConfirm(policyGlobalOff) === false,
+  '统一确认偏好关闭时非账务写入与普通对话全部跳过确认'
+);
+assert(
+  CM.model.confirmPolicy(policyGlobalOff, 'ledger').mandatory === true &&
+    CM.model.confirmPolicy(policyGlobalOff, 'delete').mandatory === true,
+  '统一确认偏好关闭也不降低账务与删除确认强度'
+);
+
+// ---------- S6.1：聊天直接写入仍可撤销 ----------
+const chatSkipState = freshState();
+CM.model.setPreference(chatSkipState, 'confirmChatWrites', false);
+const chatSkipBefore = chatSkipState.chat.messages.length;
+const chatWritten = CM.model.addChatExchange(chatSkipState, {
+  userText: '还剩多少钱',
+  botText: '本月还剩 ¥1,686.10'
+});
+const chatWrittenOk = chatWritten.ok && chatSkipState.chat.messages.length === chatSkipBefore + 2;
+const chatSkipUndo = chatWrittenOk
+  ? CM.model.undo(chatSkipState, {
+      label: '自检',
+      ops: [{ kind: 'messages-remove', ids: chatWritten.messages.map((msg) => msg.id) }]
+    })
+  : null;
+assert(chatWrittenOk, '关闭聊天确认后可一次追加 user/bot 两条消息');
+assert(chatSkipUndo && chatSkipUndo.ok && chatSkipState.chat.messages.length === chatSkipBefore, '直接写入的对话轮次可整体撤销');
+assert(
+  chatWritten.messages.every((msg) => typeof msg.text === 'string' && msg.text.length > 0),
+  '聊天消息仍为合法结构'
 );
 
 console.log(`\n${passed} assertions passed`);
