@@ -323,6 +323,14 @@ S6.5 修复了一个真实数据覆盖问题：微信网关确认入账后，旧
 - **边界**：这不是把调度器改成可任意重复推送；重置必须由用户显式点击并二次确认。手动「立即发送」仍不影响当天定时去重，静默时段仍不拦截 S7.1 定时推送，QQ / 微信仍无定时主动推送。
 - **重启**：`server/push-scheduler.js`、`server/index.js`、`js/render.js`、`js/sync.js`、`js/app.js` 均有变更，需重启 `node server/index.js` 并强制刷新页面。
 
+## 7.11 解锁后保存未来时间可正常触发（S7.5.2）
+
+- **根因**：`holdDate`（S7.5.1 用于“解锁时设定时间已过 → 今天不补发”）只在 `resetToday()` 时写入、成功发送时清空，`configure()` 保存新时间时没有重新评估。于是“先对过去时间解锁、再改成未来时间”仍被旧的 `holdDate` 锁住，到点也不发送。
+- **修复**：`configure()` 保存 `enabled/time` 后调用 `syncHoldDate()`：`holdDate` 不是今天 → 清空（跨天失效）；是今天且新目标时间仍在未来（同一分钟内也算未来，避免几十秒误差误判）→ 清空；目标时间今天已过 → 保留。`resetAttemptsIfNeeded()` 也会清掉非今天的旧 `holdDate`，`tick()` 在它返回变更时 `persist()`，因此清理结果会落盘。
+- **不变**：`resetToday()` 语义不变（过去时间写 `holdDate=今天` + warning；未来时间 `holdDate=""` 且 `nextRunAt` 指向今天目标时间）；成功发送仍清空 `holdDate`；当天成功默认不重复发送的主规则、`runNow()` 不写 `lastSuccessDate` 均未改。
+- **前端**：`scheduleResetPlan()` 改为以表单即将保存的开启状态为准——表单未开启时返回“请先开启每日定时推送”，只有“表单开启 + 服务端已配置飞书”才允许先保存草稿再进入二次确认；确认弹窗、取消不请求、`confirm:true` 才调用重置接口等行为不变。
+- **重启**：`server/push-scheduler.js`、`js/sync.js` 有变更，需重启 `node server/index.js` 并强制刷新页面。
+
 ## 8. 普通对话确认与滚动（S6.1）
 
 - `schemaVersion=6` 新增 `preferences.confirmChatWrites`（默认 `true`）。确认策略集中在 `model.confirmPolicy()`：
@@ -346,8 +354,8 @@ S6.5 修复了一个真实数据覆盖问题：微信网关确认入账后，旧
 
 ```powershell
 # 仓库根目录
-node campusmate/scripts/verify-core.cjs      # 前端纯逻辑断言（343 项：v5→v6、学习规则、OCR 草稿、导出、S6.2 冲突策略、S6.3 渠道回退、S6.4 微信阶段/脱敏、S6.5 乐观锁/409/补存备份、S6.6 卡片边界、S7.1 简报纯函数与定时卡片文案、S7.2 本月口径与订阅/任务闭环、S7.3 自定义分类/补记日期/月份浏览/任务折叠/日记心情、S7.4 分类直接输入自动创建与心情候选修复、S7.4.1 日记心情候选管理、S7.5 启用规矩进入简报、S7.5.1 今日定时锁提示与解锁按钮）
-node campusmate/scripts/verify-server.cjs    # 后端接口断言（270 项：临时端口 + 临时数据库 + mock fetch + schemaVersion + QQ 出站 + 微信 iLink mock 网关 + revision 409 + 受限模型问答 + 原子写入重试 + 写意图拦截 + S7.1 定时调度/退避/去重/run-now + S7.3 微信本月口径与 AI 动态分类提示 + S7.5 服务端简报规矩 + S7.5.1 今日调度锁重置接口）
+node campusmate/scripts/verify-core.cjs      # 前端纯逻辑断言（345 项：v5→v6、学习规则、OCR 草稿、导出、S6.2 冲突策略、S6.3 渠道回退、S6.4 微信阶段/脱敏、S6.5 乐观锁/409/补存备份、S6.6 卡片边界、S7.1 简报纯函数与定时卡片文案、S7.2 本月口径与订阅/任务闭环、S7.3 自定义分类/补记日期/月份浏览/任务折叠/日记心情、S7.4 分类直接输入自动创建与心情候选修复、S7.4.1 日记心情候选管理、S7.5 启用规矩进入简报、S7.5.1 今日定时锁提示与解锁按钮、S7.5.2 表单开启状态校验）
+node campusmate/scripts/verify-server.cjs    # 后端接口断言（276 项：临时端口 + 临时数据库 + mock fetch + schemaVersion + QQ 出站 + 微信 iLink mock 网关 + revision 409 + 受限模型问答 + 原子写入重试 + 写意图拦截 + S7.1 定时调度/退避/去重/run-now + S7.3 微信本月口径与 AI 动态分类提示 + S7.5 服务端简报规矩 + S7.5.1 今日调度锁重置接口 + S7.5.2 holdDate 与保存时间重新校准）
 ```
 
 两组测试都不会访问真实模型、OCR、群机器人或微信 iLink，不消耗任何额度；`verify-server.cjs` 启动前会清空真实 LLM / Webhook / QQ / 微信环境变量。结束后自动关闭临时端口、长轮询定时器并删除临时数据目录。

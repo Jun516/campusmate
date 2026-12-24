@@ -2279,12 +2279,26 @@ assert(
     { available: true, enabled: true, feishuConfigured: true, time: '08:30' }, true, '09:10');
   const planClean751 = CM.sync.scheduleResetPlan(
     { available: true, enabled: true, feishuConfigured: true, time: '08:30' }, true, '08:30');
-  const planOff751 = CM.sync.scheduleResetPlan(
-    { available: true, enabled: false, feishuConfigured: true, time: '08:30' }, true, '08:30');
   assert(
     planDirty751.allowed === true && planDirty751.saveFirst === true &&
-      planClean751.saveFirst === false && planOff751.allowed === false,
-    'S7.5.1 解锁前按草稿差异决定是否先保存，未开启时不允许'
+      planClean751.allowed === true && planClean751.saveFirst === false,
+    'S7.5.1 解锁前按草稿差异决定是否先保存'
+  );
+
+  const planFormOff752 = CM.sync.scheduleResetPlan(
+    { available: true, enabled: true, feishuConfigured: true, time: '08:30' }, false, '08:30');
+  const planServerOff752 = CM.sync.scheduleResetPlan(
+    { available: true, enabled: false, feishuConfigured: true, time: '08:30' }, true, '08:35');
+  const planNoFeishu752 = CM.sync.scheduleResetPlan(
+    { available: true, enabled: true, feishuConfigured: false, time: '08:30' }, true, '08:30');
+  assert(
+    planFormOff752.allowed === false && planFormOff752.reason === '请先开启每日定时推送' &&
+      planNoFeishu752.allowed === false,
+    'S7.5.2 表单关闭定时开关或飞书未配置时不允许进入解锁确认'
+  );
+  assert(
+    planServerOff752.allowed === true && planServerOff752.saveFirst === true,
+    'S7.5.2 表单开启但服务端尚未开启时仍允许先保存草稿再确认'
   );
 
   mockSchedule751(sentStatus751);

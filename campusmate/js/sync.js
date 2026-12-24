@@ -1364,11 +1364,13 @@
   }
 
   // S7.5.1：解锁今日定时的前置判断（纯函数，便于自检与测试）。
+  // S7.5.2：以表单里即将保存的开启状态为准，而不是只看服务端已保存的 enabled。
   function scheduleResetPlan(ui, enabled, time) {
     var s = ui || {};
     if (!s.available) return { allowed: false, reason: "本地后端不可用" };
-    if (!s.enabled || !s.feishuConfigured) return { allowed: false, reason: "请先开启并完成飞书配置" };
     var nextEnabled = enabled === true;
+    if (!nextEnabled) return { allowed: false, reason: "请先开启每日定时推送" };
+    if (!s.feishuConfigured) return { allowed: false, reason: "请先完成飞书配置" };
     var nextTime = String(time == null ? "" : time);
     var saveFirst = nextEnabled !== Boolean(s.enabled) || nextTime !== String(s.time || "");
     return { allowed: true, saveFirst: saveFirst, enabled: nextEnabled, time: nextTime };

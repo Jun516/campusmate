@@ -2205,6 +2205,79 @@ async function main() {
       'S7.5.1 未开启定时推送时 resetToday 返回 400'
     );
 
+    // ---------- S7.5.2 保存未来时间时清除过期的当日 holdDate ----------
+    const clockI = { value: new Date(2026, 11, 24, 18, 20, 0).getTime() };
+    const dirI = schedulerDir('i');
+    const schedI = makeScheduler(dirI, clockI);
+    schedI.configure({ enabled: true, time: '18:02' });
+    const resetI = schedI.resetToday(new Date(clockI.value));
+    const sendsBeforeHoldI = scheduleSends.length;
+    const holdTickI = await schedI.tick(new Date(clockI.value));
+    ok(
+      resetI.status === 200 && /已经过去/.test(resetI.data.warning) &&
+        schedI._debug().holdDate === '2026-12-24' &&
+        holdTickI.skipped === 'hold-today' && scheduleSends.length === sendsBeforeHoldI,
+      'S7.5.2 过去时间解锁后 tick 返回 hold-today 且不发送'
+    );
+
+    const configureFutureI = schedI.configure({ enabled: true, time: '18:25' });
+    const fileI = JSON.parse(fs.readFileSync(path.join(dirI, 'push-schedule.json'), 'utf8'));
+    const nextI = new Date(configureFutureI.data.nextRunAt);
+    ok(
+      configureFutureI.status === 200 && schedI._debug().holdDate === '' &&
+        fileI.holdDate === '' && nextI.getDate() === 24 && nextI.getHours() === 18 &&
+        nextI.getMinutes() === 25,
+      'S7.5.2 保存今天仍未来的时间后 holdDate 清空并持久化，nextRunAt 指向新时间'
+    );
+
+    clockI.value = new Date(2026, 11, 24, 18, 25, 6).getTime();
+    const sendsBeforeRetryI = scheduleSends.length;
+    const retickI = await schedI.tick(new Date(clockI.value));
+    ok(
+      retickI.ok === true && scheduleSends.length === sendsBeforeRetryI + 1 &&
+        schedI._debug().lastSuccessDate === '2026-12-24',
+      'S7.5.2 清除 holdDate 后到达新时间可真实发送并记录当天成功'
+    );
+
+    const clockJ = { value: new Date(2026, 11, 24, 18, 20, 0).getTime() };
+    const dirJ = schedulerDir('j');
+    const schedJ = makeScheduler(dirJ, clockJ);
+    schedJ.configure({ enabled: true, time: '18:02' });
+    schedJ.resetToday(new Date(clockJ.value));
+    const pastAgainJ = schedJ.configure({ enabled: true, time: '17:00' });
+    const sendsBeforePastJ = scheduleSends.length;
+    const pastTickJ = await schedJ.tick(new Date(clockJ.value + 60 * 1000));
+    ok(
+      pastAgainJ.status === 200 && schedJ._debug().holdDate === '2026-12-24' &&
+        pastTickJ.skipped === 'hold-today' && scheduleSends.length === sendsBeforePastJ,
+      'S7.5.2 保存仍然已过去的时间时保留 holdDate，不补发'
+    );
+
+    clockJ.value = new Date(2026, 11, 25, 17, 0, 5).getTime();
+    const sendsBeforeNextDayJ = scheduleSends.length;
+    const nextDayTickJ = await schedJ.tick(new Date(clockJ.value));
+    const fileJ = JSON.parse(fs.readFileSync(path.join(dirJ, 'push-schedule.json'), 'utf8'));
+    ok(
+      nextDayTickJ.ok === true && scheduleSends.length === sendsBeforeNextDayJ + 1 &&
+        schedJ._debug().holdDate === '' && fileJ.holdDate === '' &&
+        schedJ._debug().lastSuccessDate === '2026-12-25',
+      'S7.5.2 跨天后旧 holdDate 自动失效并持久化，新一天按设定时间正常调度'
+    );
+
+    const clockK = { value: new Date(2026, 11, 24, 8, 40, 0).getTime() };
+    const schedK = makeScheduler(schedulerDir('k'), clockK);
+    schedK.configure({ enabled: true, time: '08:45' });
+    const futureResetK = schedK.resetToday(new Date(clockK.value));
+    clockK.value = new Date(2026, 11, 24, 8, 45, 3).getTime();
+    const sendsBeforeK = scheduleSends.length;
+    const tickK = await schedK.tick(new Date(clockK.value));
+    ok(
+      futureResetK.status === 200 && futureResetK.data.warning === '' &&
+        schedK._debug().holdDate === '' &&
+        tickK.ok === true && scheduleSends.length === sendsBeforeK + 1,
+      'S7.5.2 未来时间解锁不写 holdDate，到点可正常发送'
+    );
+
     // run-now 走真实 notify.send + mock fetch：确认服务端简报入 payload 且不改状态
     const scheduleStateBefore = JSON.parse((await request(serverC.port, 'GET', '/api/state')).text);
     if (!scheduleStateBefore.hasState) {

@@ -1,25 +1,46 @@
-# 当前交接：S7.5.1 今日定时锁提示与测试解锁已完成，等待提交
+# 当前交接：S7.5.2 解锁后保存未来时间可正常触发已完成，等待提交
 
 > 每个新 TRAE 对话开始时，先完整阅读 `PROGRESS.md`、本文件和 `campusmate/README.md`。
 
 ## 一句话状态
 
-S1–S7.5.1 已完成；S6.4 `1f0b46a`、S6.5 `822437f`、S6.6 + S6.6.1 `bdb26d4`、S6.6.3 `4f53ee3`、S7.1 `1a3c581`、S7.3 `67b170a`、S7.4 `0acb7e4`、S7.4.1 `bf29dd7`、S7.5 `0632a09` 已提交；S7.5.1 基于 `0632a09` 改在工作区未提交。复跑核心 **343/343**、后端 **270/270**、浏览器自检 **43/43**（1440×900 与 390×844，无横向溢出，console error 0）。
+S1–S7.5.2 已完成；S6.4 `1f0b46a`、S6.5 `822437f`、S6.6 + S6.6.1 `bdb26d4`、S6.6.3 `4f53ee3`、S7.1 `1a3c581`、S7.3 `67b170a`、S7.4 `0acb7e4`、S7.4.1 `bf29dd7`、S7.5 `0632a09`、S7.5.1 `b88a386` 已提交；S7.5.2 基于 `b88a386` 改在工作区未提交。复跑核心 **345/345**、后端 **276/276**、浏览器自检 **43/43**（1440×900 与 390×844，无横向溢出，console error 0）。
 
 ## 当前基线
 
-- Git 父提交：`0632a09`（S7.5）；S7.5.1 改动位于工作区，未 `git add` / `commit`；`scripts/qq-listen-openid.cjs` 与各阶段截图仍为未跟踪文件。
-- 存档：单 Key `campusmate_trae_v1_state`，`schemaVersion=6`（S7.5.1 未改 schema、字段、数据库表，未加 npm 依赖）。
-- 并发控制：服务端单调 `revision`（SQLite `state_meta` 表 / JSON 外层），`PUT /api/state` 走 `baseRevision` 乐观锁，旧 revision 返回 **409**；S7.5.1 未触碰。
-- 真实推送渠道：**飞书 / QQ**；S7.1 的飞书本机定时调度（时间、当天去重、失败退避、run-now 语义）未改动，S7.5.1 只增加状态解释与显式解锁。QQ 仍手动。
-- 微信：真实双向能力只通过传令鸟页「微信双向网关（实验）」卡片，默认关闭；S7.5.1 未改微信 / QQ / 飞书协议、账本分类、日记心情、S7.6 预警解析。
+- Git 父提交：`b88a386`（S7.5.1）；S7.5.2 改动位于工作区，未 `git add` / `commit`；`scripts/qq-listen-openid.cjs` 与各阶段截图仍为未跟踪文件。
+- 存档：单 Key `campusmate_trae_v1_state`，`schemaVersion=6`（S7.5.1 / S7.5.2 未改 schema、字段、数据库表，未加 npm 依赖）。
+- 并发控制：服务端单调 `revision`（SQLite `state_meta` 表 / JSON 外层），`PUT /api/state` 走 `baseRevision` 乐观锁，旧 revision 返回 **409**；S7.5.1 / S7.5.2 未触碰。
+- 真实推送渠道：**飞书 / QQ**；S7.1 的飞书本机定时调度（时间、当天去重、失败退避、run-now 语义）未改动，S7.5.1 增加状态解释与显式解锁，S7.5.2 只修 `holdDate` 生命周期。QQ 仍手动。
+- 微信：真实双向能力只通过传令鸟页「微信双向网关（实验）」卡片，默认关闭；S7.5.1 / S7.5.2 未改微信 / QQ / 飞书协议、账本分类、日记心情、S7.6 预警解析。
 - 自动化基线：
-  - `node campusmate/scripts/verify-core.cjs` → **343/343 PASS**
-  - `node campusmate/scripts/verify-server.cjs` → **270/270 PASS**
+  - `node campusmate/scripts/verify-core.cjs` → **345/345 PASS**
+  - `node campusmate/scripts/verify-server.cjs` → **276/276 PASS**
   - 浏览器 `CM.debug.selfCheck()` → **43/43 PASS**（1440×900 与 390×844：390 时 scrollWidth=375、innerWidth=390；console error 0、未捕获异常 0）
-- **`js/render.js` 与 `server/push-scheduler.js`、`server/index.js` 已变更，且服务端通过 vm 加载 `js/render.js`**：必须重启 `node server/index.js`，网页端再强制刷新（Ctrl+F5）。
+- **`js/render.js`、`js/sync.js` 与 `server/push-scheduler.js`、`server/index.js` 已变更，且服务端通过 vm 加载 `js/render.js`**：必须重启 `node server/index.js`，网页端再强制刷新（Ctrl+F5）。
 
-## S7.5.1 已实现内容（待提交）
+## S7.5.2 已实现内容（待提交）
+
+1. **根因**：`holdDate` 只在 `resetToday()` 写入、成功发送时清空，`configure()` 保存新时间时未重新评估，导致“先对过去时间解锁 → 再改成未来时间”仍被 `hold-today` 锁住。
+2. **`syncHoldDate(nowValue, time)`**：`configure()` 保存 `enabled/time` 后调用——`holdDate` 非今天 → 清空；是今天且目标时间仍在未来（`target + 60s > now`，同一分钟内算未来）→ 清空；目标时间今天已过 → 保留；`enabled=false` 时保留。
+3. **跨天失效**：`resetAttemptsIfNeeded(today)` 清掉 `holdDate !== today` 的旧值并返回“有变更”，`tick()` 在此返回 `true` 时 `persist()`，清理结果落盘。
+4. **语义不变**：`resetToday()` 过去时间写 `holdDate=今天` + warning、未来时间 `holdDate=""` 且 `nextRunAt` 指向今天目标时间；成功发送清空 `holdDate`；当天成功不重复发送；`runNow()` 仍不写 `lastSuccessDate`、不增加定时 `attemptsToday`。
+5. **前端 `scheduleResetPlan()`**：先看表单即将保存的 `nextEnabled`，非 `true` 返回 `{allowed:false, reason:"请先开启每日定时推送"}`；再由 `feishuConfigured` 决定；先保存草稿、强制确认、取消不请求、`confirm:true` 才调用接口等行为不变。
+
+## S7.5.2 修改文件清单
+
+- 修改：`campusmate/server/push-scheduler.js`、`campusmate/js/sync.js`、`campusmate/scripts/verify-core.cjs`、`campusmate/scripts/verify-server.cjs`、`campusmate/README.md`、`PROGRESS.md`、`HANDOFF.md`
+- 新增内部函数：`syncHoldDate(nowValue, time)`；`status()` 对外字段未变
+- 未改：`server/index.js`、`js/render.js`、`js/app.js`、`css/styles.css`、QQ / 微信 / 账本 / 日记 / 预警解析、`.env`、`server/data/`、SQLite、`SCHEMA_VERSION`（仍 6）、`screenshots/`、`scripts/qq-listen-openid.cjs`、`server/data/push-schedule.json`（运行时文件，不能提交）
+
+## S7.5.2 测试结果
+
+- 核心 **345/345**：新增 2 项（表单关闭 / 飞书未配置不允许进入确认；表单开启但服务端未开启仍允许先保存草稿），原 S7.5.1 按钮显示、取消确认、`confirm:true` 请求与 warning 断言保留。
+- 后端 **276/276**：新增 6 项（过去时间解锁后 `hold-today` 且 0 次发送；保存今天未来时间后 `holdDate` 清空并落盘、`nextRunAt` 指向新时间；到点真实发送并写 `lastSuccessDate`；保存仍过去的时间保留 `holdDate` 不补发；跨天后旧 `holdDate` 自动失效并落盘、新一天正常发送；未来时间解锁不写 `holdDate` 且到点发送）；原有“成功后改时间不重发”“runNow 不影响定时去重”断言未削弱。
+- 浏览器 **43/43**：390 按钮与说明可见、无横向溢出；1440 取消勾选开关后点解锁只提示「请先开启每日定时推送，再解锁今日定时。」且不弹确认；勾回后弹二次确认，取消不改变状态；确认后按钮隐藏、提示成功 + 过去时间 warning；console error 0、未捕获异常 0。
+- 截图（未跟踪、不提交）：`screenshots/s7.5.2-schedule-reset-1440.png`、`s7.5.2-schedule-reset-1440-after.png`、`screenshots/s7.5.2-schedule-reset-390.png`。
+
+## S7.5.1 已实现内容（已提交 `b88a386`）
 
 1. **状态字段**：`scheduler.status()` 新增脱敏 `lastSuccessDate`、`todaySent`、`canResetToday`（今天已成功，或今天仍有失败尝试 / 退避状态）；不返回 Webhook、secret、绝对路径、用户 ID。
 2. **`resetToday(reference)`**：只清 `lastSuccessDate / attemptsToday / attemptsDate / nextRetryAt / lastErrorKind / lastErrorMessage`，保留 `lastSuccessAt / lastAttemptAt / lastManualAt / lastManualOk`；必须 `persist()`，失败返回 500 且不假装成功；不发消息、不写账本、不改 `/api/state`；未开启或飞书未配置返回 400「请先开启并完成飞书配置，再重置今日调度状态」。
@@ -43,17 +64,18 @@ S1–S7.5.1 已完成；S6.4 `1f0b46a`、S6.5 `822437f`、S6.6 + S6.6.1 `bdb26d4
 - 浏览器 **43/43**：预置「今天已发送」后 1440 显示说明与「下次自动运行：明天设定时间。」、解锁按钮可见；点按钮弹确认且文案/按钮符合要求，取消后 `todaySent/canResetToday` 不变；再次确认后按钮隐藏，提示成功并附过去时间 warning；390 无横向溢出（375/390），按钮可见，console error 0、未捕获异常 0。
 - 截图（未跟踪、不提交）：`screenshots/s7.5.1-schedule-reset-1440.png`、`s7.5.1-schedule-reset-1440-after.png`、`screenshots/s7.5.1-schedule-reset-390.png`。
 
-## S7.5.1 真机验证步骤
+## S7.5.1 / S7.5.2 真机验证步骤（更新版）
 
-1. `Ctrl+C` 停掉旧服务，再重启 `node server/index.js`（`server/*.js` 与 `js/render.js` 均已变更），浏览器 Ctrl+F5。
-2. 先点「立即发送今日简报」验证内容（可看到 S7.5 的「📌 我的关注」），确认发送链路正常；此时页面会出现「今天已发送」说明。
-3. 把推送时间改成未来 1–2 分钟并保存，再点「解锁今日定时（测试）」→ 在确认弹窗点「解锁并等待定时发送」。
-4. 保持服务运行并等待到点：`nextRunAt` 到点后应真实发送一次飞书简报，`lastSuccessDate` 回到今天，解锁按钮重新隐藏。
+1. `Ctrl+C` 停掉旧服务，再重启 `node server/index.js`（`server/*.js`、`js/sync.js`、`js/render.js` 均已变更），浏览器 Ctrl+F5。
+2. 把推送时间设为**未来 1–2 分钟**并保存。若之前对过去时间解锁过，保存未来时间会自动清除 `holdDate`，`nextRunAt` 指向新时间。
+3. 先点「立即发送今日简报」验证内容（应包含 S7.5 的「📌 我的关注」），确认发送链路正常。
+4. 再点「解锁今日定时（测试）」并在确认弹窗点「解锁并等待定时发送」，保持服务运行等待到点自动发送。
+5. 若把时间改回已过去的时间再解锁，仍会返回 warning 且今天不补发（次日按设定时间正常调度）。
 
 ## S7.5.1 仍存在的限制
 
 1. 重置不校验时间是否在未来，只给 warning；用户需自行把时间改到未来 1–2 分钟。
-2. `holdDate` 只是当天日期字符串，跨天自动失效，不做额外清理。
+2. `holdDate` 是当天日期字符串：S7.5.2 起 `configure()` 保存未来时间会清空、`tick` / `configure` 惰性清理跨天旧值，但仍取决于进程运行或有请求触发。
 3. `canResetToday` 仅表示「今天有锁可解」，不保证下次发送一定成功（飞书配置或网络仍可能失败）。
 
 ## S7.5 已实现内容（已提交 `0632a09`）

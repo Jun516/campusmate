@@ -1152,3 +1152,48 @@
 1. `holdDate` 只在内存与 `push-schedule.json` 中保存日期字符串；跨天自动失效，不做额外清理。
 2. 重置不校验「设定时间是否在未来」，只给 warning；用户需要自行把时间改到未来 1–2 分钟。
 3. `canResetToday` 仅代表「今天有锁可解」，不保证一定能发送成功（飞书配置或网络仍可能导致失败）。
+
+---
+
+## S7.5.2 修复解锁后保存未来时间仍不触发
+
+- 日期：2026-12-24；基线 S7.5.1（提交 `b88a386`）；改动前 core 343、server 270、浏览器 43/43
+- 范围：只修 `holdDate` 生命周期与 `scheduleResetPlan()` 的开启判定；未改当天去重主规则、`runNow()` 语义、QQ / 微信 / 账本 / 日记 / S7.6 预警解析，`SCHEMA_VERSION` 仍 6，未加依赖或数据库表，未执行任何 Git 写操作。
+
+### 根因
+
+`holdDate` 只在 `resetToday()` 写入、成功发送时清空，`configure()` 保存新时间时未重新评估。因此“先对已过去时间解锁 → 再改成未来时间”后，`tick()` 仍在开头返回 `hold-today`，到点也不发送。
+
+### 修复
+
+1. **`syncHoldDate(nowValue, time)`**：`configure()` 保存 `enabled/time` 后调用——`holdDate` 非今天 → 清空；是今天且目标时间仍在未来（`target + 60s > now`，同一分钟内算未来，避免几十秒误差误判）→ 清空；目标时间今天已过 → 保留；`enabled=false` 时保留不清。
+2. **跨天失效**：`resetAttemptsIfNeeded(today)` 发现 `holdDate !== today` 时清空并返回“有变更”；`tick()` 在它返回 `true` 时 `persist()`，清理结果落盘。
+3. **语义不变**：`resetToday()` 过去时间写 `holdDate=今天` + warning、未来时间 `holdDate=""` 且 `nextRunAt` 指向今天目标时间；成功发送清空 `holdDate`；当天成功不重复发送；`runNow()` 仍不写 `lastSuccessDate`、不增加定时 `attemptsToday`。
+4. **前端**：`scheduleResetPlan()` 先看表单即将保存的 `nextEnabled`——非 `true` 返回 `{allowed:false, reason:"请先开启每日定时推送"}`；再要求服务端 `feishuConfigured`；其余（先保存草稿、强制确认、取消不请求、`confirm:true` 才调用重置接口）不变。
+
+### 测试
+
+- `node campusmate/scripts/verify-core.cjs` → **345/345 PASS**（新增 2 项：表单关闭 / 飞书未配置不允许进入确认；表单开启但服务端未开启仍允许先保存草稿。原草稿差异断言保留）。
+- `node campusmate/scripts/verify-server.cjs` → **276/276 PASS**（新增 6 项：过去时间解锁后 `hold-today` 且 0 次发送；保存今天未来时间后 `holdDate` 清空并落盘、`nextRunAt` 指向新时间；到点可真实发送并写 `lastSuccessDate`；保存仍过去的时间保留 `holdDate` 不补发；跨天后旧 `holdDate` 自动失效并落盘、新一天正常发送；未来时间解锁不写 `holdDate` 且到点发送）。
+- 浏览器（无头 Chrome + CDP，1440×900 与 390×844，本地临时数据目录 + 预置“今天已发送”）：
+  - 390：selfCheck **43/43**、按钮与说明可见、`scrollWidth 375 / innerWidth 390` 无横向溢出。
+  - 1440：说明与「下次自动运行：明天设定时间。」正常；取消勾选「开启每日定时推送」后点解锁 → 只提示「请先开启每日定时推送，再解锁今日定时。」且不弹确认；勾回后点解锁弹二次确认（文案与「解锁并等待定时发送」符合要求），取消不改变 `todaySent/canResetToday`；确认后按钮隐藏，提示「今日定时锁已重置……历史发送时间仍保留。」并附过去时间 warning；console error 0、未捕获异常 0。
+  - 截图（未跟踪、不提交）：`screenshots/s7.5.2-schedule-reset-1440.png`、`s7.5.2-schedule-reset-1440-after.png`、`screenshots/s7.5.2-schedule-reset-390.png`。
+
+### 修改文件（S7.5.2）
+
+- 修改：`campusmate/server/push-scheduler.js`、`campusmate/js/sync.js`、`campusmate/scripts/verify-core.cjs`、`campusmate/scripts/verify-server.cjs`、`campusmate/README.md`、`PROGRESS.md`、`HANDOFF.md`
+- 新增内部函数：`syncHoldDate(nowValue, time)`（不改变 `status()` 对外字段）
+- 未改：`server/index.js`（接口与字段不变）、`js/render.js`、`js/app.js`、QQ / 微信 / 账本 / 日记 / 预警解析、`.env`、`server/data/`、SQLite、`SCHEMA_VERSION`、`screenshots/`、`scripts/qq-listen-openid.cjs`、`server/data/push-schedule.json`（运行时文件，不提交）
+
+### 真机验收路径（更新）
+
+1. 重启 `node server/index.js`，浏览器 Ctrl+F5。
+2. 把推送时间设为**未来 1–2 分钟**并保存。若之前对过去时间解锁过，保存未来时间会自动清空 `holdDate`，`nextRunAt` 指向新时间。
+3. 再点「立即发送今日简报」验证内容，或直接点「解锁今日定时（测试）」并确认，然后保持服务运行等待到点自动发送。
+4. 若把时间改成另一个过去时间并解锁，仍会返回 warning 且今天不补发。
+
+### 已知限制
+
+1. 同一分钟内保存算“未来”，但若保存时该分钟只剩几秒，仍可能错过触发（需等下一次手动解锁或次日）。
+2. `holdDate` 只按日期比较，跨天靠 `tick` / `configure` 惰性清理，不做定时任务。

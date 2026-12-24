@@ -222,11 +222,38 @@ function createPushScheduler(options) {
   }
 
   function resetAttemptsIfNeeded(today) {
-    if (data.attemptsDate === today) return false;
+    let changed = false;
+    // S7.5.2：跨天后旧 holdDate 自动失效，避免运行文件长期残留旧日期。
+    if (data.holdDate && data.holdDate !== today) {
+      data.holdDate = "";
+      changed = true;
+    }
+    if (data.attemptsDate === today) return changed;
     data.attemptsDate = today;
     data.attemptsToday = 0;
     data.nextRetryAt = "";
     return true;
+  }
+
+  // S7.5.2：按当前时间与设定时间校准 holdDate。
+  // - holdDate 不是今天：过期，直接清空；
+  // - 今天的目标时间仍在之后（同一分钟内也算未来，避免几十秒误差误判）：清空，允许新时间触发；
+  // - 目标时间今天已经过去：保留今天，继续不补发。
+  function syncHoldDate(nowValue, time) {
+    if (!data.holdDate) return false;
+    const now = new Date(nowValue);
+    const today = dateKey(now);
+    if (data.holdDate !== today) {
+      data.holdDate = "";
+      return true;
+    }
+    if (!data.enabled) return false;
+    const target = atLocalTime(now, time);
+    if (target.getTime() + 60000 > nowValue) {
+      data.holdDate = "";
+      return true;
+    }
+    return false;
   }
 
   function nextRunAt(reference) {
@@ -311,6 +338,8 @@ function createPushScheduler(options) {
     data.time = time;
     data.channel = CHANNEL;
     if (!feishuConfigured()) data.enabled = false;
+    // S7.5.2：保存新时间时重新校准 holdDate，避免“改成未来时间仍被上次解锁锁住”。
+    syncHoldDate(nowMs(), data.time);
 
     const saved = persist();
     if (!saved) {
@@ -490,7 +519,7 @@ function createPushScheduler(options) {
     const nowValue = now.getTime();
     // S7.5.1：解锁时设定时间已过 → 今天不再触发，避免补发。
     if (data.holdDate === today) return { skipped: "hold-today" };
-    resetAttemptsIfNeeded(today);
+    if (resetAttemptsIfNeeded(today)) persist();
 
     if (data.lastSuccessDate === today) return { skipped: "already-sent-today" };
     if (data.attemptsToday >= MAX_ATTEMPTS_PER_DAY) return { skipped: "attempts-exhausted" };
