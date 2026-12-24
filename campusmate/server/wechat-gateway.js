@@ -781,6 +781,13 @@ function createWechatGateway(options) {
       return;
     }
 
+    // S6.6.3：确定性拦截不支持的自然语言写操作意图。必须在查询 / parser / 模型 / 本地兜底之前，
+    // 且不依赖模型提示词；命中后不写账、不改任务 / 日记 / 规矩、不导入恢复，也不调用模型。
+    if (commands.detectWriteIntent(text)) {
+      await deliver(msg, commands.WRITE_INTENT_REPLY);
+      return;
+    }
+
     const state = readState();
     if (!state) {
       await deliver(msg, "本地还没有同步存档：请先在 CampusMate 页面保存一次状态，再使用微信查询与记账。");

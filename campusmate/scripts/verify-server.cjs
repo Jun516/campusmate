@@ -1729,6 +1729,119 @@ async function main() {
       'S6.6.1 持久化恢复后 storage 错误清除，文件仍为完整 JSON'
     );
 
+    // ---------- S6.6.3：确定性拦截“不支持的写操作意图” ----------
+    wechatMock.aiMode = 'reply';
+    const beforeWriteIntent = await wechatState();
+    const writeIntentTasks = JSON.stringify(beforeWriteIntent.state.tasks);
+    const writeIntentLedger = beforeWriteIntent.state.finance.ledger.length;
+    let aiCallsBeforeWriteIntent = wechatMock.aiCalls;
+
+    queueWechat('帮我把明天的任务都删了', { from_user_id: 'wx-user-b', context_token: 'ctx-b-1' });
+    await wechatGateway.pollOnce({ manual: true });
+    const deleteTaskReply = lastWechatText();
+    ok(
+      deleteTaskReply.indexOf('目前微信只支持查询和记账草稿确认') >= 0 &&
+        deleteTaskReply.indexOf('任务进度') < 0 &&
+        wechatMock.aiCalls === aiCallsBeforeWriteIntent,
+      'S6.6.3 “帮我把明天的任务都删了”返回固定拒绝且不调用模型'
+    );
+
+    const writeIntentCases = [
+      ['把今天这笔账删掉', '删除账目'],
+      ['勾选第一个任务', '勾选任务'],
+      ['写一篇今天的日记', '写日记'],
+      ['导入昨天的备份', '导入存档'],
+      ['恢复上次的存档', '恢复存档'],
+      ['新增一条长期规矩', '新增规矩']
+    ];
+    for (let i = 0; i < writeIntentCases.length; i += 1) {
+      queueWechat(writeIntentCases[i][0], { from_user_id: 'wx-user-b', context_token: 'ctx-b-1' });
+      await wechatGateway.pollOnce({ manual: true });
+      ok(
+        lastWechatText().indexOf('目前微信只支持查询和记账草稿确认') >= 0 &&
+          wechatMock.aiCalls === aiCallsBeforeWriteIntent,
+        'S6.6.3 写操作意图被确定性拒绝：' + writeIntentCases[i][1]
+      );
+    }
+
+    const afterWriteIntent = await wechatState();
+    ok(
+      JSON.stringify(afterWriteIntent.state.tasks) === writeIntentTasks &&
+        afterWriteIntent.state.finance.ledger.length === writeIntentLedger,
+      'S6.6.3 拒绝写操作后任务与账本完全不变'
+    );
+
+    queueWechat('任务完成多少了', { from_user_id: 'wx-user-b', context_token: 'ctx-b-1' });
+    await wechatGateway.pollOnce({ manual: true });
+    const taskProgressReply = lastWechatText();
+    ok(
+      taskProgressReply.indexOf('任务') >= 0 &&
+        taskProgressReply.indexOf('目前微信只支持查询') < 0 &&
+        wechatMock.aiCalls === aiCallsBeforeWriteIntent,
+      'S6.6.3 只读的“任务完成多少了”仍返回任务进度且不触发模型'
+    );
+
+    // 记账文本仍生成 pending 草稿，并走原有确认 / 取消状态机。
+    queueWechat('奶茶 15', { from_user_id: 'wx-user-b', context_token: 'ctx-b-1' });
+    await wechatGateway.pollOnce({ manual: true });
+    const ledgerDraftCode = (lastWechatText().match(/编号\s*([A-Za-z0-9]+)/) || [])[1];
+    const ledgerAfterDraft = await wechatState();
+    ok(
+      Boolean(ledgerDraftCode) && lastWechatText().indexOf('¥15.00') >= 0 &&
+        ledgerAfterDraft.state.finance.ledger.length === writeIntentLedger,
+      'S6.6.3 记账文本仍只生成 pending 草稿，不误伤拦截'
+    );
+
+    const revBeforeConfirmDraft = ledgerAfterDraft.revision;
+    queueWechat('确认 ' + ledgerDraftCode, { from_user_id: 'wx-user-b', context_token: 'ctx-b-1' });
+    await wechatGateway.pollOnce({ manual: true });
+    const afterConfirmDraft = await wechatState();
+    ok(
+      lastWechatText().indexOf('已入账') >= 0 &&
+        afterConfirmDraft.state.finance.ledger.length === writeIntentLedger + 1 &&
+        afterConfirmDraft.revision === revBeforeConfirmDraft + 1,
+      'S6.6.3 确认 编号 仍按草稿状态机入账并推进 revision'
+    );
+
+    queueWechat('夜宵 20', { from_user_id: 'wx-user-b', context_token: 'ctx-b-1' });
+    await wechatGateway.pollOnce({ manual: true });
+    const cancelDraftCode = (lastWechatText().match(/编号\s*([A-Za-z0-9]+)/) || [])[1];
+    const ledgerBeforeCancel = (await wechatState()).state.finance.ledger.length;
+    queueWechat('取消 ' + cancelDraftCode, { from_user_id: 'wx-user-b', context_token: 'ctx-b-1' });
+    await wechatGateway.pollOnce({ manual: true });
+    ok(
+      Boolean(cancelDraftCode) && lastWechatText().indexOf('已取消') >= 0 &&
+        (await wechatState()).state.finance.ledger.length === ledgerBeforeCancel,
+      'S6.6.3 取消 编号 仍正常且不写账'
+    );
+
+    // 模型降级/不可用时，删除请求也不能被 answerLocal 的“任务”关键词误判。
+    const degradeModes = ['invalid-json', 'timeout'];
+    for (let i = 0; i < degradeModes.length; i += 1) {
+      wechatMock.aiMode = degradeModes[i];
+      const callsBeforeDegrade = wechatMock.aiCalls;
+      queueWechat('删除我的所有任务', { from_user_id: 'wx-user-b', context_token: 'ctx-b-1' });
+      await wechatGateway.pollOnce({ manual: true });
+      ok(
+        lastWechatText().indexOf('目前微信只支持查询和记账草稿确认') >= 0 &&
+          lastWechatText().indexOf('任务进度') < 0 &&
+          wechatMock.aiCalls === callsBeforeDegrade,
+        'S6.6.3 模型 ' + degradeModes[i] + ' 时删除请求仍被确定性拒绝'
+      );
+    }
+    wechatMock.aiMode = 'reply';
+
+    const unpairedCallsBefore = wechatMock.aiCalls;
+    queueWechat('删除任务', { from_user_id: 'wx-user-z', context_token: 'ctx-z-1' });
+    await wechatGateway.pollOnce({ manual: true });
+    ok(
+      lastWechatText().indexOf('配对') >= 0 &&
+        lastWechatText().indexOf('目前微信只支持查询') < 0 &&
+        wechatMock.aiCalls === unpairedCallsBefore,
+      'S6.6.3 未配对用户仍只进入配对流程，不触发写操作拦截后的任何逻辑'
+    );
+    wechatMock.aiMode = '';
+
     // ---------- S6.4：假时钟覆盖配对码过期、草稿过期、缺 context_token 与有限退避 ----------
     const fakeNowRef = { value: Date.now() };
     let fakeState = buildState();

@@ -17,7 +17,31 @@ const PAIR_CODE_TTL_MS = 10 * 60 * 1000;
 const DRAFT_TTL_MS = 15 * 60 * 1000;
 const MAX_REPLY_LEN = 480;
 
-const QUERY_RE = /余额|还剩|剩多少|多少钱|生活费|预算|今日支出|今天支出|今日花销|今天花销|今天花了|今日花了|本月支出|这个月支出|花了多少/;
+const QUERY_RE = /余额|还剩|剩多少|多少钱|生活费|预算|今日支出|今天支出|今日花销|今天花销|今天花了|今日花了|本月支出|这个月支出|花了多少|任务进度|任务完成多少|待办/;
+
+// S6.6.3：确定性拦截“不支持的自然语言写操作意图”，不依赖模型提示词。
+const WRITE_INTENT_REPLY = "目前微信只支持查询和记账草稿确认，不能删除或修改任务、账目、日记、规矩与设置。";
+const WRITE_TARGET = "任务|待办|账目|账单|账本|日记|规矩|规则|记录|数据|存档|设置|预算|账";
+const WRITE_INTENT_PATTERNS = [
+  // 把…任务/账目/日记…删掉/清空/完成/勾选/改…
+  new RegExp("把[^，。！？\\n]{0,12}(" + WRITE_TARGET + ")[^，。！？\\n]{0,10}(删|清空|清除|重置|完成|勾选|打勾|改|加)"),
+  // 删除/清空/重置 + 对象
+  new RegExp("(删除|删掉|删了|清空|清除|重置)[^，。！？\\n]{0,10}(" + WRITE_TARGET + ")"),
+  // 勾选/完成/新增/修改 + 任务等
+  new RegExp("(勾选|打勾|标记完成|标记为完成|完成掉|完成了|完成一下|新增|添加|新建|修改|改一下)[^，。！？\\n]{0,8}(任务|账目|账单|日记|规矩|规则)"),
+  // 写 / 记 / 修改日记
+  new RegExp("(写|记|补写|添加|新增|修改|删除)[^，。！？\\n]{0,6}日记"),
+  // 新增 / 修改 / 删除长期规矩
+  new RegExp("(新增|添加|新建|修改|删除|调整)[^，。！？\\n]{0,6}(规矩|规则)"),
+  // 导入 / 恢复 / 还原 / 覆盖存档或数据
+  new RegExp("(导入|恢复|还原|覆盖)[^，。！？\\n]{0,6}(存档|备份|数据|账本|账目|文件|设置)")
+];
+
+function detectWriteIntent(text) {
+  const raw = String(text == null ? "" : text).trim();
+  if (!raw) return false;
+  return WRITE_INTENT_PATTERNS.some(function (pattern) { return pattern.test(raw); });
+}
 
 function trimReply(text) {
   const value = String(text == null ? "" : text).trim();
@@ -238,5 +262,7 @@ module.exports = {
   describeDraft: describeDraft,
   checkDraft: checkDraft,
   confirmReply: confirmReply,
-  cancelReply: cancelReply
+  cancelReply: cancelReply,
+  detectWriteIntent: detectWriteIntent,
+  WRITE_INTENT_REPLY: WRITE_INTENT_REPLY
 };
