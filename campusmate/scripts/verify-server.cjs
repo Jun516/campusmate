@@ -3188,6 +3188,24 @@ async function main() {
       'S8.1 GET /api/integrations/config 返回脱敏分组状态且不含密钥字段'
     );
 
+    ok(
+      !Object.prototype.hasOwnProperty.call(integrationGetData.groups.llm, 'visionModel'),
+      'S8.2 GET 集成配置 llm 快照不再返回 visionModel'
+    );
+
+    const fileBeforeVision = fs.readFileSync(integrationEnvFile, 'utf8');
+    const visionRejected = await request(serverE.port, 'PUT', '/api/integrations/config', {
+      group: 'llm', values: { visionModel: 'deepseek-vl' }
+    });
+    const fileAfterVision = fs.readFileSync(integrationEnvFile, 'utf8');
+    ok(
+      visionRejected.status === 400 &&
+        JSON.parse(visionRejected.text).error.indexOf('不支持字段') >= 0 &&
+        fileBeforeVision === fileAfterVision &&
+        fileAfterVision.indexOf('CAMPUSMATE_VISION_MODEL') < 0,
+      'S8.2 PUT llm.values.visionModel 按非白名单字段拒绝，返回 400 且不写 .env'
+    );
+
     const llmSave = await request(serverE.port, 'PUT', '/api/integrations/config', {
       group: 'llm',
       values: {

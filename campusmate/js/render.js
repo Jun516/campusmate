@@ -1435,7 +1435,6 @@
     var lines = [];
     if (group === "llm") {
       lines.push("兼容 OpenAI 的 /chat/completions 服务；也可填写其他兼容服务地址。");
-      lines.push("视觉模型（visionModel）用于小票 OCR，留空则 OCR 不可用。");
     }
     if (group === "feishu") {
       lines.push("安全设置可使用签名或关键词；若使用关键词，请包含 CampusMate。");
@@ -1512,9 +1511,6 @@
       fields.push(integrationFieldHtml("llm", "model", "文本模型",
         integrationDraftValue(ui, "llm", "model", data && data.model),
         { placeholder: "deepseek-chat" }));
-      fields.push(integrationFieldHtml("llm", "visionModel", "视觉模型（可选）",
-        integrationDraftValue(ui, "llm", "visionModel", data && data.visionModel),
-        { placeholder: "留空则小票 OCR 不可用" }));
     }
 
     if (group === "feishu") {

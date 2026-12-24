@@ -2962,6 +2962,14 @@ assert(
       }),
     'S8.1 集成配置渲染四个分组，并在传令鸟卡片提供四个上下文跳转入口'
   );
+  assert(
+    integrationSaveHtml.indexOf('data-integration-field="visionModel"') < 0 &&
+      integrationSaveHtml.indexOf('视觉模型') < 0 &&
+      integrationSaveHtml.indexOf('小票 OCR') < 0 &&
+      integrationSaveHtml.indexOf('data-integration-field="model"') >= 0 &&
+      integrationSaveHtml.indexOf('文本模型') >= 0,
+    'S8.2 集成配置 LLM 区域不再展示视觉模型，仍保留文本模型字段'
+  );
   const passwordTags = integrationSaveHtml.match(/<input[^>]*type="password"[^>]*>/g) || [];
   assert(
     passwordTags.length >= 4 &&

@@ -1,23 +1,31 @@
-# 当前交接：S8.1 本机集成配置中心（等待提交）
+# 当前交接：S8.2 集成配置字段精简（等待提交）
 
 > 每个新 TRAE 对话开始时，先完整阅读 `PROGRESS.md`、本文件和 `campusmate/README.md`。
 
 ## 一句话状态
 
-S1–S8.1.1 已完成；S7.9.2 已提交为 `b60be84`，**S8.1 + S8.1.1 基于 `b60be84` 改在工作区未提交**。复跑核心 **400/400**、后端 **338/338**、无头浏览器 `selfCheck` **44/44**（1440×900 与 390×844，无横向溢出，console error 0）。
+S1–S8.2 已完成；S8.1 / S8.1.1 / S8.1.2 已提交为 `3bf0fab`，**S8.2 基于 `3bf0fab` 改在工作区待提交**。复跑核心 **401/401**、后端 **340/340**；S8.1 阶段无头浏览器 `selfCheck` 为 **44/44**（1440×900 与 390×844，无横向溢出，console error 0）。
 
 ## 当前基线
 
-- Git 提交基线：`b60be84`（S7.9.2）；S8.1 改动位于工作区，未 `git add` / `commit`；`scripts/qq-listen-openid.cjs` 与各阶段截图仍为未跟踪文件。
+- Git 提交基线：`3bf0fab`（S8.1 本机集成配置中心，含 S8.1.1/S8.1.2）；S8.2 改动位于工作区，未 `git add` / `commit`；`scripts/qq-listen-openid.cjs` 与各阶段截图仍为未跟踪文件。
 - 存档：单 Key `campusmate_trae_v1_state`，`schemaVersion=6`（S8.1 未改 schema / 数据库表 / 依赖）。
 - 并发控制：服务端单调 `revision`（SQLite `state_meta` 表 / JSON 外层），`PUT /api/state` 走 `baseRevision` 乐观锁，旧 revision 返回 **409**；巡检只读 state，不推进 revision。
 - 真实推送渠道：**飞书 / QQ**；S7.1 定时调度、S7.5 简报规矩、S7.5.1/S7.5.2 解锁逻辑、S7.8 自动巡检均未改动。
 - 微信：真实双向能力只通过传令鸟页「微信双向网关（实验）」卡片，默认关闭；S8.1 未改微信 / QQ / 飞书发送协议与业务逻辑。
 - 自动化基线：
-  - `node campusmate/scripts/verify-core.cjs` → **400/400 PASS**
-  - `node campusmate/scripts/verify-server.cjs` → **338/338 PASS**
+  - `node campusmate/scripts/verify-core.cjs` → **401/401 PASS**
+  - `node campusmate/scripts/verify-server.cjs` → **340/340 PASS**
   - 无头浏览器 `CM.debug.selfCheck()` → **44/44 PASS**（1440×900 与 390×844：390 时 scrollWidth=390、innerWidth=390；console error 0）
 - **服务端与前端均有变更**：需要重启 `node server/index.js` 并刷新网页（Ctrl+F5）才能看到配置中心接口与页面。
+
+## S8.2 移除网页视觉模型配置项（待提交）
+
+- `server/integration-config.js`：llm 分组移除 `visionModel / CAMPUSMATE_VISION_MODEL`，GET 不再返回 `visionModel`，PUT 传该字段按非白名单返回 400 且不写 `.env`；白名单 11 → 10。
+- `js/render.js`：删除「视觉模型（可选）」输入框与「小票 OCR」说明，保留 Base URL、API Key、文本模型和其他分组。
+- 保留 `server/config.js` 的 `CAMPUSMATE_VISION_MODEL` 读取、`.env.example` 高级说明、`/api/ai/receipt-ocr`、OCR parser、历史 `receipt` 来源展示与既有 OCR 测试。
+- **测试**：核心 **401/401**、后端 **340/340**；`git diff --check` 退出码 0。
+- **生效**：服务端有改动，需重启 `node server/index.js` 并 Ctrl+F5。
 
 ## S8.1.1 边界修正（待提交）
 

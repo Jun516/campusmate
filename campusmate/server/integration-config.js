@@ -39,8 +39,7 @@ const GROUPS = {
     fields: {
       baseUrl: { env: "CAMPUSMATE_LLM_BASE_URL", kind: "url" },
       apiKey: { env: "CAMPUSMATE_LLM_API_KEY", kind: "secret" },
-      model: { env: "CAMPUSMATE_LLM_MODEL", kind: "model" },
-      visionModel: { env: "CAMPUSMATE_VISION_MODEL", kind: "model" }
+      model: { env: "CAMPUSMATE_LLM_MODEL", kind: "model" }
     }
   },
   feishu: {
@@ -298,7 +297,6 @@ function groupPayload(group, file, running) {
       pendingRestart: pendingRestart,
       baseUrl: fileValue("baseUrl"),
       model: fileValue("model"),
-      visionModel: fileValue("visionModel"),
       hasApiKey: Boolean(fileValue("apiKey") || runningValue("apiKey"))
     };
   }

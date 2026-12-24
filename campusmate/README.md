@@ -145,7 +145,7 @@ S6.5 修复了一个真实数据覆盖问题：微信网关确认入账后，旧
 - **未配置大模型**：`POST /api/ai/chat` 返回 `fallback: true, reason: "not-configured"`，前端继续使用 `parser.answerLocal()` 本地关键词问答。
 - **超时 / 网络失败 / 上游非 2xx / 非法 JSON**：同样返回 `fallback: true`，错误信息经过脱敏（不含 Key、Authorization、URL）。
 - **模型给出记账建议**：服务端只把元金额转成整数分并返回 `suggestion`，前端转成可编辑确认卡，确认后才写入账本（来源 `nl`）。
-- **未配置视觉模型**：OCR 按钮禁用，接口返回 503。
+- **未配置视觉模型**：`/api/ai/receipt-ocr` 返回 503；网页已不再提供 OCR 入口，视觉模型仅作为 `.env` 高级手动配置保留。
 - **OCR 输入限制**：仅 `image/png` / `image/jpeg` / `image/webp` 的 Data URL，解码后 ≤ 4MB，Body ≤ 8MB；前端先把图片压到最长边 1280px。
 - **OCR 输出校验**：必须是 JSON，金额经 `parser.parseOcrResult()` 转为整数分，日期非法回退今日并给出警告；没有可用条目时返回 422，不生成假账目。
 
@@ -379,10 +379,10 @@ S6.5 修复了一个真实数据覆盖问题：微信网关确认入账后，旧
 
 - **网页统一填写 .env**：存档设置页新增「集成配置」区域，按模型 API、飞书机器人、QQ 机器人、微信网关四个分组填写 `campusmate/.env`；传令鸟卡片提供「配置模型 API」「配置飞书」「配置 QQ」「配置微信」入口，点击后切到存档设置并滚动高亮对应分组，不复制多份密钥表单。
 - **接口**：
-  - `GET /api/integrations/config`：只返回 `hasApiKey / hasWebhook / hasSecret / hasAppSecret` 等布尔值，以及 `appId / groupOpenId / baseUrl / model / visionModel / enabled` 等非敏感字段；**永不返回 Webhook、Secret、API Key、AppSecret 明文**。
+  - `GET /api/integrations/config`：只返回 `hasApiKey / hasWebhook / hasSecret / hasAppSecret` 等布尔值，以及 `appId / groupOpenId / baseUrl / model / enabled` 等非敏感字段；**永不返回 Webhook、Secret、API Key、AppSecret 明文**。
   - `PUT /api/integrations/config`：请求体 `{ group, values, clear }`，按分组保存；密钥留空表示保留原值，只有显式 `clear` 才清空。点击「清除」后如果直接输入新密钥，会自动取消本次清除标记；同一字段不能同时提交非空新值和 `clear`，后端会返回 400。成功返回 `{ ok: true, restartRequired: true }` 与重启说明，不自动重启进程。
   - 两个接口都经过现有 `X-CampusMate-Token` 中间件，并额外限制为 `127.0.0.1 / ::1` 回环访问。
-- **白名单与校验**：只允许 `CAMPUSMATE_LLM_BASE_URL / CAMPUSMATE_LLM_API_KEY / CAMPUSMATE_LLM_MODEL / CAMPUSMATE_VISION_MODEL / CAMPUSMATE_FEISHU_WEBHOOK / CAMPUSMATE_FEISHU_SECRET / CAMPUSMATE_QQ_APP_ID / CAMPUSMATE_QQ_APP_SECRET / CAMPUSMATE_QQ_GROUP_OPENID / CAMPUSMATE_WECHAT_ILINK_ENABLED / CAMPUSMATE_WECHAT_ILINK_BASE_URL`；不能改 `HOST / PORT / LOCAL_TOKEN / DATA_DIR`。URL 必须合法，飞书 Webhook 必须 https 且域名属于飞书 / Lark 官方域名，http 只允许 `127.0.0.1 / localhost`；布尔值只接受 `1/0/true/false`；所有值禁止换行符，任一字段非法返回 400 且本次不写文件。
+- **白名单与校验**：只允许 10 个 key：`CAMPUSMATE_LLM_BASE_URL / CAMPUSMATE_LLM_API_KEY / CAMPUSMATE_LLM_MODEL / CAMPUSMATE_FEISHU_WEBHOOK / CAMPUSMATE_FEISHU_SECRET / CAMPUSMATE_QQ_APP_ID / CAMPUSMATE_QQ_APP_SECRET / CAMPUSMATE_QQ_GROUP_OPENID / CAMPUSMATE_WECHAT_ILINK_ENABLED / CAMPUSMATE_WECHAT_ILINK_BASE_URL`；不能改 `HOST / PORT / LOCAL_TOKEN / DATA_DIR`。`CAMPUSMATE_VISION_MODEL` 仍可通过 `.env` 手动配置，用于后端 OCR 兼容接口，但网页集成配置中心不展示、也不接受通过接口写入。URL 必须合法，飞书 Webhook 必须 https 且域名属于飞书 / Lark 官方域名，http 只允许 `127.0.0.1 / localhost`；布尔值只接受 `1/0/true/false`；所有值禁止换行符，任一字段非法返回 400 且本次不写文件。
 - **写入方式**：保留原注释、空行、未知 key 与顺序，存在则更新、不存在则追加；临时文件 + rename 原子替换，Windows 下 `EPERM/EBUSY/EACCES` 有限重试。只管理 `campusmate/.env`，不修改上级目录 `.env`。
 - **前端边界**：密钥使用 `password` 输入框且不预填明文；保存中禁用按钮显示「保存中…」；失败展示服务端中文错误且不清空非密钥字段；后端不可用或 `file://` 静态打开时只显示「需启动本机 Node 服务后才能写入 .env」，不会写 localStorage 冒充已保存。配置不会进入前端 state、localStorage、sessionStorage、SQLite、导出文件或聊天消息。
 - **平台引导**：飞书自定义机器人、QQ 机器人、DeepSeek API 文档与 API Keys 均提供 `target="_blank" rel="noopener noreferrer"` 官方链接；微信仅说明实验开关与服务地址，扫码 / 配对 / `context_token` 仍由现有微信网关页面管理。
@@ -411,8 +411,8 @@ S6.5 修复了一个真实数据覆盖问题：微信网关确认入账后，旧
 
 ```powershell
 # 仓库根目录
-node campusmate/scripts/verify-core.cjs      # 前端纯逻辑断言（400 项：v5→v6、学习规则、OCR 草稿、导出、S6.2 冲突策略、S6.3 渠道回退、S6.4 微信阶段/脱敏、S6.5 乐观锁/409/补存备份、S6.6 卡片边界、S7.1 简报纯函数与定时卡片文案、S7.2 本月口径与订阅/任务闭环、S7.3 自定义分类/补记日期/月份浏览/任务折叠/日记心情、S7.4 分类直接输入自动创建与心情候选修复、S7.4.1 日记心情候选管理、S7.5 启用规矩进入简报、S7.5.1 今日定时锁提示与解锁按钮、S7.5.2 表单开启状态校验、S7.6 预警解析白名单与评估、S7.7 统一规矩识别结果 / 迁移 / 手动检查、S7.8 静默时段编辑与自动巡检区域、S8.1 集成配置渲染与降级提示、S8.1.1 清除密钥与输入新值冲突处理）
-node campusmate/scripts/verify-server.cjs    # 后端接口断言（338 项：临时端口 + 临时数据库 + mock fetch + schemaVersion + QQ 出站 + 微信 iLink mock 网关 + revision 409 + 受限模型问答 + 原子写入重试 + 写意图拦截 + S7.1 定时调度/退避/去重/run-now + S7.3 微信本月口径 + S7.5 服务端简报规矩 + S7.5.1 今日调度锁重置接口 + S7.5.2 holdDate 校准 + S7.6 预警解析白名单与错误码 + S7.7 旧 alertRules 迁移 + S7.8 自动巡检边沿/冷却/静默/持久化/接口确认 + S8.1 集成配置脱敏/白名单/原子写入/回环限制、S8.1.1 同一字段新值 + clear 冲突校验）
+node campusmate/scripts/verify-core.cjs      # 前端纯逻辑断言（401 项：v5→v6、学习规则、OCR 草稿、导出、S6.2 冲突策略、S6.3 渠道回退、S6.4 微信阶段/脱敏、S6.5 乐观锁/409/补存备份、S6.6 卡片边界、S7.1 简报纯函数与定时卡片文案、S7.2 本月口径与订阅/任务闭环、S7.3 自定义分类/补记日期/月份浏览/任务折叠/日记心情、S7.4 分类直接输入自动创建与心情候选修复、S7.4.1 日记心情候选管理、S7.5 启用规矩进入简报、S7.5.1 今日定时锁提示与解锁按钮、S7.5.2 表单开启状态校验、S7.6 预警解析白名单与评估、S7.7 统一规矩识别结果 / 迁移 / 手动检查、S7.8 静默时段编辑与自动巡检区域、S8.1 集成配置渲染与降级提示、S8.1.1 清除密钥与输入新值冲突处理、S8.2 移除网页视觉模型配置项）
+node campusmate/scripts/verify-server.cjs    # 后端接口断言（340 项：临时端口 + 临时数据库 + mock fetch + schemaVersion + QQ 出站 + 微信 iLink mock 网关 + revision 409 + 受限模型问答 + 原子写入重试 + 写意图拦截 + S7.1 定时调度/退避/去重/run-now + S7.3 微信本月口径 + S7.5 服务端简报规矩 + S7.5.1 今日调度锁重置接口 + S7.5.2 holdDate 校准 + S7.6 预警解析白名单与错误码 + S7.7 旧 alertRules 迁移 + S7.8 自动巡检边沿/冷却/静默/持久化/接口确认 + S8.1 集成配置脱敏/白名单/原子写入/回环限制、S8.1.1 同一字段新值 + clear 冲突校验、S8.2 visionModel 非白名单拒绝）
 ```
 
 两组测试都不会访问真实模型、OCR、群机器人或微信 iLink，不消耗任何额度；`verify-server.cjs` 启动前会清空真实 LLM / Webhook / QQ / 微信环境变量。结束后自动关闭临时端口、长轮询定时器并删除临时数据目录。
@@ -426,7 +426,7 @@ CM.debug.selfCheck()   // 控制台执行，返回全部 44 项检查与通过�
 ## 11. 演示路径（本地完整闭环）
 
 1. `node server/index.js`，打开 `http://127.0.0.1:4180/`，存档页确认显示「SQLite 同步」。
-2. 「道具与任务」→ 小票 OCR：选一张小票图片 → 识别 → 在确认卡修改分类/金额 → 确认入账（来源 `receipt`）。
+2. 小票 OCR 网页入口已下线：历史 `receipt` 来源账目仍在账本展示，但不能从网页新增。`/api/ai/receipt-ocr` 仅保留后端兼容与自动化测试，不作为普通用户功能引导。
 3. 打开「存档设置」→ 学习规则列表出现刚修正的规则；停用后再次输入同一商户，分类回退内置关键词。
 4. 「传令鸟」→ 选择「飞书」或「QQ」→ 发送测试消息 / 推送今日摘要，页面显示成功或后端返回的具体失败原因（本地账目不受影响）。
 5. 重启 `node server/index.js`，刷新页面，数据从 SQLite 恢复。

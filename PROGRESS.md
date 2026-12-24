@@ -1617,3 +1617,14 @@
 - `campusmate/README.md`：第 10 节核心断言计数更新为 **400**，后端计数更新为 **338**；测试范围补上「S8.1.1 清除密钥与输入新值冲突处理」；7.16 节补充「点击清除后直接输入新密钥会自动取消清除标记；同一字段不能同时提交非空新值和 clear，后端返回 400」。
 - `PROGRESS.md` 追加本记录；`HANDOFF.md` 已是 400/338，无需重复修改。
 - 未改任何 `.js`、样式、测试或服务端逻辑；未执行 Git 写操作。
+
+---
+
+## S8.2 移除集成配置中心的视觉模型配置项
+
+- `campusmate/server/integration-config.js`：llm 分组字段移除 `visionModel / CAMPUSMATE_VISION_MODEL`；GET 的 llm 快照不再返回 `visionModel`；PUT 传 `values.visionModel` 按非白名单字段返回 400，且不写 `.env`。网页白名单由 11 个减为 10 个。
+- `campusmate/js/render.js`：删除 LLM 分组的「视觉模型（可选）」输入框，以及「视觉模型用于小票 OCR，留空则 OCR 不可用」说明；保留 Base URL、API Key、文本模型与其他三个分组。
+- 保留：`server/config.js` 对 `CAMPUSMATE_VISION_MODEL` 的读取、`.env.example` 高级手动配置说明、`/api/ai/receipt-ocr`、OCR parser、历史 `receipt` 来源展示及既有 OCR 测试。
+- 文档：README 7.16 更新可管理字段与 10 个白名单、补充视觉模型仅 `.env` 手动配置；演示路径改为「网页 OCR 入口已下线，接口仅保留兼容与测试」；`.env.example` 注释标注「高级手动配置；网页集成配置中心不展示」。
+- 测试：`verify-core.cjs` **401/401 PASS**（新增 LLM 区域无 visionModel / 视觉模型 / 小票 OCR 提示，文本模型仍存在）；`verify-server.cjs` **340/340 PASS**（新增 GET llm 无 visionModel、PUT visionModel 返回 400 且文件不变；既有 OCR 200/422/503 测试继续通过）。
+- `git diff --check` → 退出码 0；未改 SCHEMA_VERSION、数据库、同步协议、推送 / 巡检逻辑与整体样式；未执行 Git 写操作。
