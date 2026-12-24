@@ -117,6 +117,41 @@
     var budget = asPositiveInt(rawFinance.monthlyBudgetCents, fallback.finance.monthlyBudgetCents);
     if (budget !== rawFinance.monthlyBudgetCents) issues.push("月预算金额非法，已回退 seed");
 
+    // S7.3：先规范化可选的自定义分类（旧存档缺失时安全补 []），再校验账本与学习规则分类。
+    var customCategories = [];
+    if (Array.isArray(rawFinance.customCategories)) {
+      var seenCustom = Object.create(null);
+      rawFinance.customCategories.forEach(function (rawName, index) {
+        if (typeof rawName !== "string") {
+          issues.push("自定义分类 #" + index + " 不是字符串，已丢弃");
+          return;
+        }
+        var name = rawName.trim();
+        if (!name) {
+          issues.push("自定义分类 #" + index + " 为空，已丢弃");
+          return;
+        }
+        if (name.length > seed.CUSTOM_CATEGORY_MAX) {
+          issues.push("自定义分类「" + name + "」超出 " + seed.CUSTOM_CATEGORY_MAX + " 字，已丢弃");
+          return;
+        }
+        if (seed.CATEGORIES.indexOf(name) >= 0) {
+          issues.push("自定义分类「" + name + "」与内置分类重名，已丢弃");
+          return;
+        }
+        if (seenCustom[name]) {
+          issues.push("自定义分类「" + name + "」重复，已丢弃");
+          return;
+        }
+        seenCustom[name] = true;
+        customCategories.push(name);
+      });
+    } else if (rawFinance.customCategories !== undefined) {
+      issues.push("自定义分类字段非法，已按 v" + SCHEMA_VERSION + " 补空数组");
+    }
+
+    var allowedCategories = seed.CATEGORIES.concat(customCategories);
+
     var ledger;
     if (Array.isArray(rawFinance.ledger)) {
       ledger = rawFinance.ledger.reduce(function (list, item, index) {
@@ -129,7 +164,7 @@
           issues.push("账目 #" + index + " 金额非法，已丢弃");
           return list;
         }
-        var category = seed.CATEGORIES.indexOf(item.category) >= 0 ? item.category : "订阅其他";
+        var category = allowedCategories.indexOf(item.category) >= 0 ? item.category : "订阅其他";
         if (category !== item.category) issues.push("账目 #" + index + " 分类非法，已归入订阅其他");
         var date = isIsoDate(item.date) ? item.date : seed.todayISO(0);
         if (date !== item.date) issues.push("账目 #" + index + " 日期非法，已回退今日");
@@ -194,7 +229,7 @@
           issues.push("学习规则 #" + index + " 关键词长度非法，已丢弃");
           return list;
         }
-        if (seed.CATEGORIES.indexOf(rule.category) < 0) {
+        if (allowedCategories.indexOf(rule.category) < 0) {
           issues.push("学习规则 #" + index + " 分类非法，已丢弃");
           return list;
         }
@@ -394,6 +429,7 @@
       finance: {
         monthKey: asString(rawFinance.monthKey, fallback.finance.monthKey),
         monthlyBudgetCents: budget,
+        customCategories: customCategories,
         ledger: ledger,
         pending: pending,
         learnedRules: learnedRules

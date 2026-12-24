@@ -1,23 +1,74 @@
-# 当前交接：S7.2 长列表闭环 / 订阅任务录入 / 本月统计修复已完成，等待复验提交
+# 当前交接：S7.3 补记日期 / 自定义分类与心情 / 任务折叠 / 规则边界修正已完成，等待复验提交
 
 > 每个新 TRAE 对话开始时，先完整阅读 `PROGRESS.md`、本文件和 `campusmate/README.md`。
 
 ## 一句话状态
 
-S1–S7.2 已完成；S6.4 `1f0b46a`、S6.5 `822437f`、S6.6 + S6.6.1 `bdb26d4`、S6.6.3 `4f53ee3`、S7.1 `1a3c581` 已提交；S7.2 基于 `fc24b7c` 改在工作区未提交。S7.2 复跑核心 **276/276**、后端 **245/245**、浏览器自检 **42/42**（390×844 与 1440×900，无横向溢出）。2026-12-24 13:17 手动飞书测试/简报成功，13:20:26 本机定时发送成功。
+S1–S7.3 已完成；S6.4 `1f0b46a`、S6.5 `822437f`、S6.6 + S6.6.1 `bdb26d4`、S6.6.3 `4f53ee3`、S7.1 `1a3c581` 已提交；S7.2 / S7.2.1 与 S7.3 均基于 `1d3673b` 改在工作区未提交。S7.3 复跑核心 **303/303**、后端 **252/252**、浏览器自检 **43/43**（390×844 与 1440×900，无横向溢出，console error 0）。2026-12-24 13:17 手动飞书测试/简报成功，13:20:26 本机定时发送成功。
 
 ## 当前基线
 
-- Git 父提交：`fc24b7c`（S7.1 文档）；S7.2 改动位于工作区，未 `git add` / `commit`；`scripts/qq-listen-openid.cjs` 与各阶段截图仍为未跟踪文件。
-- 存档：单 Key `campusmate_trae_v1_state`，`schemaVersion=6`（S7.2 未改业务 schema，仅规范化订阅 `cycle` 并新增操作函数）。
-- 并发控制：服务端单调 `revision`（SQLite `state_meta` 表 / JSON 外层），`PUT /api/state` 走 `baseRevision` 乐观锁，旧 revision 返回 **409**；S7.2 未触碰。
+- Git 父提交：`1d3673b`（S7.2 / S7.2.1）；S7.3 改动位于工作区，未 `git add` / `commit`；`scripts/qq-listen-openid.cjs` 与各阶段截图仍为未跟踪文件。
+- 存档：单 Key `campusmate_trae_v1_state`，`schemaVersion=6`（S7.3 只新增可选字段 `finance.customCategories`，缺失时规范化为 `[]`，不改 schema 版本）。
+- 并发控制：服务端单调 `revision`（SQLite `state_meta` 表 / JSON 外层），`PUT /api/state` 走 `baseRevision` 乐观锁，旧 revision 返回 **409**；S7.3 未触碰。
 - 真实推送渠道：**飞书 / QQ**；S7.1 的飞书本机定时调度逻辑未改动，QQ 仍手动。
-- 微信：真实双向能力只通过传令鸟页「微信双向网关（实验）」卡片，默认关闭；S7.2 未改网关、`context_token`、草稿状态机与错误分类。
+- 微信：真实双向能力只通过传令鸟页「微信双向网关（实验）」卡片，默认关闭；S7.3 只改了只读查询的「本月支出 / 笔数」口径，未改网关、`context_token`、草稿状态机与错误分类。
 - 自动化基线：
-  - `node campusmate/scripts/verify-core.cjs` → **276/276 PASS**
-  - `node campusmate/scripts/verify-server.cjs` → **245/245 PASS**
-  - 浏览器 `CM.debug.selfCheck()` → **42/42 PASS**（390×844：scrollWidth=clientWidth=390；1440×900：1425=1425，无横向溢出，console error 0）
-- 更新后端代码后必须重启 `node server/index.js`（`server/push-scheduler.js` 只在进程启动时加载；不重启则 `/api/notify/schedule` 404 或被旧进程处理）。
+  - `node campusmate/scripts/verify-core.cjs` → **303/303 PASS**
+  - `node campusmate/scripts/verify-server.cjs` → **252/252 PASS**
+  - 浏览器 `CM.debug.selfCheck()` → **43/43 PASS**（390×844：scrollWidth=375、innerWidth=390；1440×900：1425=1425，无横向溢出，console error 0）
+- 更新后端代码后必须重启 `node server/index.js`（`server/push-scheduler.js` 只在进程启动时加载；不重启则 `/api/notify/schedule` 404 或被旧进程处理，且 `server/ai.js` 的动态分类提示与 `server/wechat-commands.js` 的本月口径仍是旧逻辑）。
+
+## S7.3 已实现内容（待提交）
+
+1. **NOW 星标**：新增 `nowCardHead()`，状态页「本周主线纸条 · NOW.md」与冒险日记页「本周主线 · NOW 纸条」标题前渲染 `<span class="now-star">★</span>`（暖金 `#C48A16`，`.now-title` 略增字号）；保存、字数、撤销与双向跳转逻辑未改，390px 不破版。
+2. **自定义分类**：`finance.customCategories: string[]` 为可选字段（旧存档缺失安全补 `[]`）。新增模型函数 `listCategories(state)`（内置 5 类 + 自定义）、`addCustomCategory(state, name)`（trim、非空、≤8 字、拒绝与内置或已有自定义重名）、`removeCustomCategory(state, name)`（仅当账本与 `finance.learnedRules` 均未引用；被引用返回明确错误）、`restoreCustomCategory(state, name, index)`；撤销 op 为 `custom-category-remove` / `custom-category-restore`。
+3. **normalize 顺序**：`storage.normalize` 先规范化 `customCategories`（丢弃空值 / 超长 / 与内置重名 / 重复 / 非字符串并写 issues），再用「内置 + 自定义」校验账本与学习规则分类；合法自定义分类不再被回退成「订阅其他」，非法账目分类仍回退。
+4. **分类入口统一**：手动记账下拉、小票模拟 / OCR 确认卡、自然语言记账确认卡全部使用「内置 + 自定义」；账本卡片新增 `<details>` 分类管理（`#catForm` + `#catName` + `data-del-cat`），未占用删除走 `askConfirm({mandatory:true})` 并可撤销。
+5. **统计覆盖**：`render.derive` 的 `categories`、今日主类目、环形图、图例覆盖自定义分类，超出内置 5 色时按 `CHART_HEX[index % 5]` 循环取色；`derive` 额外返回 `categoryNames` / `customCategories`。
+6. **parser**：`detectCategory(text, learnedRules, categories)` / `parseNl` / `parseReceipt` / `parseOcrResult` 支持可选 `categories`，学习规则命中自定义分类也生效；旧调用不传时仍只认内置 `CATEGORY_SET`。
+7. **补记日期**：手动记账新增 `#manualDate`（`type=date`、默认今天、`max` 今天），`onManualSubmit` 经 `pickLedgerDate()` 传给 `CM.model.addLedger`（非法 / 未来日期回退今天，模型层仍严格校验）。
+8. **月份浏览**：账本新增月份条 `data-ledger-month`（上一月 / 当前 `YYYY-MM` / 下一月 / 非本月时「回到本月」），禁止未来月份；历史月份列表只显示该月账目，汇总行显示「YYYY-MM 支出 · 共 N 笔」并注明不改变当前预算；空态「该月还没有账目」。切换只改账本列表与该月小计，不改变 `derive` 的真实本月口径。
+9. **新增后定位**：手动 / OCR / 自然语言 / 快捷键记账成功后自动切到该账目月份，并用 `data-ledger-row` + `revealSelector` 精准定位新行；历史月份删除后小计与列表立即刷新，撤销仍回原位置。
+10. **任务折叠**：有子步骤的任务渲染 `data-task-collapse="<taskId>"` + `aria-expanded` 按钮（「收起 ▲」/「展开 N 步 ▼」），收起时 `.substep-list` 与 `.step-add-form` 加 `hidden`；无子步骤不渲染按钮；状态存于 `app.js` 的 `collapsedTasks`（前端会话内存，不写存档，刷新默认展开）；拆解或新增步骤自动展开并定位；XP、删除恢复与重复领取防护未改。
+11. **日记心情与日期**：心情改为 `input + datalist`（候选 = 内置心情 + 历史日记心情，去重），模型允许 1–4 字（空值回退「记」，超长明确报错），旧日记任意心情文本保留；新增 `#diaryDate`（默认今天、`max` 今天），`onDiarySubmit` 使用所选日期，确认卡在非今天时显示实际日期；仍 `unshift` 置顶。
+12. **传令鸟诚实化**：标题改「规矩备注与静默时段」、计数改「N 条备注」；新增说明只保存文本与手动启用标记、不解析成自动条件、不自动定时执行或推送，并指出真正定时的是 S7.1 飞书每日简报、分类自动学习规则在「存档设置」；新增 `data-goto-tab="save"`「去存档设置看分类规则」（传令鸟面板补了全局跳转委托）；静默说明改为只影响本地「生成今日早报」的落库 / 静默标记，S7.1 定时简报不读取 `messenger.dnd`。规矩数据能力未改。
+13. **服务端口径与动态分类**：`server/wechat-commands.js` 的「本月支出 / 本月笔数」改为当前 `YYYY-MM`，今日查询不变，`buildModelSummary.ledgerCount` 改为 `derived.monthCount`；`server/ai.js` 新增 `allowedCategories(body)`（读 `body.categories` 或 `body.state.finance.customCategories`，≤8 字去重），聊天 / 微信 / OCR 提示改为函数并追加允许分类，`validateSuggestion` 与 `parseOcrResult` 用同一白名单；未传时仍只用内置分类，模型不能创建分类。`js/sync.js` 的 `chat` / `receiptOcr` 新增可选 `categories` 参数。
+14. **自检**：新增 `S7.3 自定义分类与补记日期`（只追加不替换，42 → 43 项），用状态副本探测分类新增 / 重名 / 超长 / 占用拦截、心情长度、补记日期与月份条、折叠按钮、NOW 星标与传令鸟诚实文案；账目分类校验改用「内置 + 自定义」。
+
+## S7.3 修改文件清单
+
+- 修改：`campusmate/js/seed.js`（`CUSTOM_CATEGORY_MAX` / `MOOD_MAX` / 默认 `customCategories: []`）、`campusmate/js/model.js`、`campusmate/js/storage.js`、`campusmate/js/parser.js`、`campusmate/js/render.js`、`campusmate/js/app.js`、`campusmate/js/sync.js`、`campusmate/css/styles.css`、`campusmate/server/ai.js`、`campusmate/server/wechat-commands.js`、`campusmate/scripts/verify-core.cjs`、`campusmate/scripts/verify-server.cjs`、`campusmate/README.md`、`PROGRESS.md`、`HANDOFF.md`
+- 新增字段 / 函数：`finance.customCategories`；`CM.model.listCategories / addCustomCategory / removeCustomCategory / restoreCustomCategory`；撤销 op `custom-category-remove` / `custom-category-restore`；`render.nowCardHead / safeLedgerMonth / shiftMonthKey`；`ai.allowedCategories / chatSystemPrompt / wechatSystemPrompt / ocrSystemPrompt`；`app.onLedgerMonth / onCatAdd / onCatDelete / onTaskCollapse / focusLedgerEntry / pickLedgerDate`。
+- 未改：`.env`、`server/data/`、SQLite 表结构、`SCHEMA_VERSION`（仍 6）、金额整数分与 `YYYY-MM-DD` 日期、微信 / QQ / 飞书协议、S7.1 调度器、S6.5 乐观锁与撤销框架、`screenshots/`、`scripts/qq-listen-openid.cjs`
+
+## S7.3 测试结果
+
+- 核心 **303/303**：新增 27 项（自定义分类规范化 / 新增 / 重名 / 长度 / 占用拦截 / 删除与撤销、自定义分类进入 derive 统计与下拉、学习规则命中自定义分类、补记历史日期不影响本月 `spent` / `monthCount`、历史月份列表与小计、未来月份禁止、历史空月份文案、折叠按钮与 `aria-expanded` / `hidden`、日记自定义心情与超长拦截 / 历史日期展示、NOW 星标、传令鸟诚实文案与存档设置入口、调色板循环取色）。
+- 后端 **252/252**：新增 7 项（微信本月支出 / 笔数排除上月与未来数据、今日口径不变、模型摘要 `ledgerCount` 同口径、AI 携带 `categories` / `state.finance.customCategories` 进入提示与归一化、未携带时只用内置分类、结果与请求体不泄漏密钥或模型地址）。
+- 浏览器 **43/43**：无头 Chrome + CDP 在 390×844 与 1440×900 下 `selfCheck()` 全通过，`scrollWidth 375/390`、`1425/1440` 无横向溢出，console error 0、未捕获异常 0。
+- 390px 真实交互：新增自定义分类「宠物」→ 分类下拉同步且出现删除入口 → 补记 40 天前账目后自动切到 `2026-11 历史` 并定位新行 → 回到本月 → 任务收起（`aria-expanded=false`、子步骤与添加表单隐藏）再展开 → 新增步骤后自动展开（2→3 步）→ 自定义心情「乐」+ 补记日期写日记（确认卡弹出）→ 传令鸟「去存档设置看分类规则」跳转成功。截图：`campusmate/screenshots/s7.3-quests-390.png`、`s7.3-diary-390.png`、`s7.3-messenger-390.png`、`s7.3-status-1440.png`（未跟踪、不提交）。
+
+## S7.3 手动验收步骤
+
+1. `cd campusmate && node server/index.js`（服务端代码已变更，**必须重启**），浏览器打开 `http://127.0.0.1:4180/`。
+2. 状态页确认「本周主线纸条 · NOW.md」标题前有 ★，冒险日记页「本周主线 · NOW 纸条」同样有 ★。
+3. 道具账本 → 展开「管理自定义分类」→ 输入「宠物」→ 添加分类 → 手动记账分类下拉出现「宠物」。
+4. 手动记账把日期改成 3 天前 / 40 天前 → 记一笔 → 账本自动切到该日期所在月份并高亮新行；用月份条切上一月 / 下一月，「回到本月」可回；尝试切未来月份应被禁用。
+5. 在历史月份删除一笔 → 小计与列表立即更新 → 点撤销恢复原位。
+6. 任务卡有子步骤时点「收起 ▲」→ 子步骤与添加步骤表单隐藏；点「展开 N 步 ▼」恢复；点「拆解」或新增步骤应自动展开并定位。
+7. 冒险日记：心情输入「乐」（或从候选挑），日期改 3 天前，写文字 → 确认卡显示实际日期 → 写入后置顶展示所选日期；心情输入超过 4 字应报错。
+8. 传令鸟页确认标题为「规矩备注与静默时段」、计数为「N 条备注」、说明「不会被解析成自动条件」与「当前不读取 messenger.dnd」；点「去存档设置看分类规则」应跳到存档设置页。
+9. 微信只读查询发送「本月支出」：本月笔数只统计当前 `YYYY-MM`，发送「今日支出」口径不变。
+
+## S7.3 仍存在的限制
+
+1. 自定义分类只有名称，没有颜色 / 图标 / 排序设置，环形图颜色按顺序循环复用内置 5 色。
+2. 月份浏览只作用于账本列表与该月小计，不提供按月图表、导出过滤或日记月份筛选。
+3. 心情只做长度校验（1–4 字），不做敏感词或枚举限制；候选仅来自内置 + 历史日记。
+4. 任务折叠状态不持久化，刷新后全部展开。
+5. 传令鸟「规矩备注」仍是纯文本记录，**没有通用规则引擎**：不解析条件、不做阈值预警、不执行定时任务；真正的定时只有 S7.1 飞书每日简报；QQ / 微信均无定时主动推送，多租户与日记历史版本也未实现。
+6. 微信只读查询按服务端 `seed.todayISO(0)` 判定「本月 / 今日」，依赖服务器本机时区。
 
 ## S7.2 已实现内容（待提交）
 
@@ -48,7 +99,7 @@ S1–S7.2 已完成；S6.4 `1f0b46a`、S6.5 `822437f`、S6.6 + S6.6.1 `bdb26d4`�
 
 1. 长列表用 CSS `max-height` 限高，未做虚拟滚动，单列表上千条时首屏 DOM 仍较大。
 2. pending 阻塞删除时只给文案提示，未做「跳到该待确认行」的联动。
-3. 历史月份账目只能通过存档 / JSON / Markdown 导出查看，前端不做按月切换视图。
+3. 历史月份账目可在账本月份条查看与删除，但图表 / 导出仍只按当前月口径。
 4. 任务 XP 表单未开放自定义输入（统一 20XP），模型层已支持 1–100 校验留作后续入口。
 
 ## S7.1 已实现内容（已提交 `1a3c581`，真机已验证）
@@ -288,10 +339,10 @@ S1–S7.2 已完成；S6.4 `1f0b46a`、S6.5 `822437f`、S6.6 + S6.6.1 `bdb26d4`�
 ## 常用命令
 
 ```powershell
-# 前端核心逻辑（232 项）
+# 前端核心逻辑（303 项）
 node campusmate/scripts/verify-core.cjs
 
-# 后端接口（204 项，mock fetch + 假时钟）
+# 后端接口（252 项，mock fetch + 假时钟）
 node campusmate/scripts/verify-server.cjs
 
 # 启动完整本地服务（SQLite 同步 + AI/OCR/飞书/QQ + 微信网关开关）
@@ -318,6 +369,6 @@ node server/index.js
 
 ## 已知延后项
 
-撤销栈刷新失效；订阅确认后不顺延扣费日；静默时段不能 UI 编辑；任务无 `doneAt`；390px 触控热区偏小；toast 可能短暂遮挡；NOW/日记重渲染会丢失未保存草稿；状态同步为整体覆盖而非字段合并（S6.5 只保证不静默覆盖，不做字段级合并）；学习规则只做关键词包含匹配；QQ 仅单向出站且主动消息受频控/额度限制；微信网关仅 mock 闭环、未真机验证；revision 仅在单机单进程内可靠，旧客户端兼容写入仍可能覆盖新状态。
+撤销栈刷新失效；静默时段不能 UI 编辑；任务无 `doneAt`；390px 触控热区偏小；toast 可能短暂遮挡；NOW/日记重渲染会丢失未保存草稿；状态同步为整体覆盖而非字段合并（S6.5 只保证不静默覆盖，不做字段级合并）；学习规则只做关键词包含匹配；QQ 仅单向出站且主动消息受频控/额度限制；微信网关仅 mock 闭环、未真机验证；revision 仅在单机单进程内可靠，旧客户端兼容写入仍可能覆盖新状态；自定义分类无颜色/排序设置；任务折叠状态刷新后重置。
 
 

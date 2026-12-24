@@ -5,7 +5,10 @@
 
   var SCHEMA_VERSION = 6;
   var CATEGORIES = ["餐饮", "饮品零食", "学习书本", "交通社交", "订阅其他"];
+  // S7.3：自定义分类只保存名称（最多 8 字），与账本 / 学习规则分类共用同一校验。
+  var CUSTOM_CATEGORY_MAX = 8;
   var MOODS = ["稳", "燃", "急", "爽", "记"];
+  var MOOD_MAX = 4;
   var NOW_NOTE_MAX = 200;
   var DIARY_TEXT_MAX = 120;
   var RULE_TEXT_MAX = 60;
@@ -240,6 +243,7 @@
       finance: {
         monthKey: monthKey(),
         monthlyBudgetCents: preset.budget,
+        customCategories: [],
         ledger: preset.ledger.map(function (item) {
           return {
             id: item.id,
@@ -318,7 +322,9 @@
   CM.seed = {
     SCHEMA_VERSION: SCHEMA_VERSION,
     CATEGORIES: CATEGORIES,
+    CUSTOM_CATEGORY_MAX: CUSTOM_CATEGORY_MAX,
     MOODS: MOODS,
+    MOOD_MAX: MOOD_MAX,
     NOW_NOTE_MAX: NOW_NOTE_MAX,
     DIARY_TEXT_MAX: DIARY_TEXT_MAX,
     RULE_TEXT_MAX: RULE_TEXT_MAX,

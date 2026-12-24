@@ -106,6 +106,77 @@
     return null;
   }
 
+  /* ---------- S7.3: 账本自定义分类（可选字段，旧存档缺失时视为空数组） ---------- */
+
+  function customCategories(state) {
+    return state && state.finance && Array.isArray(state.finance.customCategories)
+      ? state.finance.customCategories
+      : [];
+  }
+
+  // 内置分类 + 自定义分类（去重，内置优先）。
+  function listCategories(state) {
+    var out = seed.CATEGORIES.slice();
+    customCategories(state).forEach(function (name) {
+      var value = typeof name === "string" ? name.trim() : "";
+      if (value && out.indexOf(value) < 0) out.push(value);
+    });
+    return out;
+  }
+
+  function isKnownCategory(state, name) {
+    return listCategories(state).indexOf(name) >= 0;
+  }
+
+  function addCustomCategory(state, name) {
+    if (!state || !state.finance) return fail("财务数据不可用");
+    var value = typeof name === "string" ? name.trim() : "";
+    if (!value) return fail("分类名不能为空");
+    if (value.length > seed.CUSTOM_CATEGORY_MAX) {
+      return fail("分类名最多 " + seed.CUSTOM_CATEGORY_MAX + " 个字");
+    }
+    if (seed.CATEGORIES.indexOf(value) >= 0) return fail("「" + value + "」是内置分类，无需重复添加");
+    if (!Array.isArray(state.finance.customCategories)) state.finance.customCategories = [];
+    var list = state.finance.customCategories;
+    if (list.indexOf(value) >= 0) return fail("已有同名自定义分类");
+    list.push(value);
+    return { ok: true, name: value, index: list.length - 1 };
+  }
+
+  // 只允许删除未被账本与学习规则引用的自定义分类，避免产生悬空分类。
+  function removeCustomCategory(state, name) {
+    if (!state || !state.finance) return fail("财务数据不可用");
+    var list = Array.isArray(state.finance.customCategories) ? state.finance.customCategories : [];
+    var value = typeof name === "string" ? name.trim() : "";
+    var at = list.indexOf(value);
+    if (at < 0) return fail("未找到该自定义分类");
+
+    var ledger = Array.isArray(state.finance.ledger) ? state.finance.ledger : [];
+    for (var i = 0; i < ledger.length; i++) {
+      if (ledger[i].category === value) return fail("该分类仍被账目使用，请先修改或删除相关账目");
+    }
+    var rules = Array.isArray(state.finance.learnedRules) ? state.finance.learnedRules : [];
+    for (var j = 0; j < rules.length; j++) {
+      if (rules[j].category === value) return fail("该分类仍被学习规则使用，请先删除对应学习规则");
+    }
+
+    list.splice(at, 1);
+    return { ok: true, name: value, index: at };
+  }
+
+  function restoreCustomCategory(state, name, index) {
+    if (!state || !state.finance) return fail("财务数据不可用");
+    if (!Array.isArray(state.finance.customCategories)) state.finance.customCategories = [];
+    var value = typeof name === "string" ? name.trim() : "";
+    if (!value) return fail("没有可恢复的分类名");
+    if (seed.CATEGORIES.indexOf(value) >= 0) return fail("内置分类无需恢复");
+    var list = state.finance.customCategories;
+    if (list.indexOf(value) >= 0) return { ok: true, unchanged: true };
+    var at = Number.isInteger(index) ? Math.max(0, Math.min(index, list.length)) : list.length;
+    list.splice(at, 0, value);
+    return { ok: true, name: value, index: at };
+  }
+
   function addLedger(state, draft) {
     if (!state || !state.finance || !Array.isArray(state.finance.ledger)) return fail("账本不可用");
     var input = draft || {};
@@ -118,7 +189,7 @@
     if (amount <= 0) return fail("金额必须大于 0");
     if (amount > MAX_AMOUNT_CENTS) return fail("金额超过上限 ¥1,000,000");
 
-    var category = seed.CATEGORIES.indexOf(input.category) >= 0 ? input.category : "订阅其他";
+    var category = isKnownCategory(state, input.category) ? input.category : "订阅其他";
     var date = isIsoDate(input.date) ? input.date : seed.todayISO(0);
     var source = seed.SOURCES[input.source] ? input.source : "manual";
 
@@ -402,8 +473,10 @@
     if (!text) return fail("日记内容不能为空");
     if (text.length > seed.DIARY_TEXT_MAX) return fail("日记最多 " + seed.DIARY_TEXT_MAX + " 字");
 
+    // S7.3：心情支持 1–4 字自定义文本；空值回退「记」，超长明确报错。
     var mood = typeof input.mood === "string" ? input.mood.trim() : "";
-    if (seed.MOODS.indexOf(mood) < 0) mood = "记";
+    if (!mood) mood = "记";
+    if (mood.length > seed.MOOD_MAX) return fail("心情最多 " + seed.MOOD_MAX + " 个字");
 
     var entry = {
       id: input.id || makeId("d"),
@@ -547,17 +620,19 @@
   }
 
   // 只有「用户改了分类或改了商户/事由」且关键词合法时才给出学习草稿；取消确认不会走到这里。
+  // S7.3：可选 src.categories 传入「内置 + 自定义」分类，未传时沿用内置分类（旧调用兼容）。
   function buildLearnedRule(input) {
     var src = input || {};
+    var allowed = Array.isArray(src.categories) && src.categories.length ? src.categories : seed.CATEGORIES;
     var originalNote = typeof src.originalNote === "string" ? src.originalNote : "";
     var finalNote = typeof src.finalNote === "string" ? src.finalNote : originalNote;
     var originalCategory = src.originalCategory;
     var finalCategory = src.finalCategory;
 
-    if (seed.CATEGORIES.indexOf(finalCategory) < 0) {
+    if (allowed.indexOf(finalCategory) < 0) {
       return { ok: false, error: "目标分类非法，不生成学习规则" };
     }
-    var categoryChanged = seed.CATEGORIES.indexOf(originalCategory) >= 0 && originalCategory !== finalCategory;
+    var categoryChanged = allowed.indexOf(originalCategory) >= 0 && originalCategory !== finalCategory;
     var noteChanged = originalNote.trim() !== finalNote.trim();
     if (!categoryChanged && !noteChanged) return { ok: true, rule: null, reason: "unchanged" };
 
@@ -568,7 +643,7 @@
     if (matchText.length < seed.LEARNED_MATCH_MIN || matchText.length > seed.LEARNED_MATCH_MAX) {
       return { ok: true, rule: null, reason: "keyword-length" };
     }
-    if (seed.CATEGORIES.indexOf(matchText) >= 0) {
+    if (allowed.indexOf(matchText) >= 0) {
       return { ok: true, rule: null, reason: "category-name" };
     }
 
@@ -596,8 +671,8 @@
     if (matchText.length > seed.LEARNED_MATCH_MAX) {
       return fail("学习关键词最多 " + seed.LEARNED_MATCH_MAX + " 个字，不学习整句");
     }
-    if (seed.CATEGORIES.indexOf(matchText) >= 0) return fail("分类名本身不生成学习规则");
-    if (seed.CATEGORIES.indexOf(input.category) < 0) return fail("学习规则分类非法");
+    if (isKnownCategory(state, matchText)) return fail("分类名本身不生成学习规则");
+    if (!isKnownCategory(state, input.category)) return fail("学习规则分类非法");
 
     var list = state.finance.learnedRules;
     var existing = null;
@@ -1081,6 +1156,10 @@
         result = removeStep(state, op.taskId, op.id);
       } else if (op.kind === "step-restore") {
         result = restoreStep(state, op.taskId, op.step, op.index);
+      } else if (op.kind === "custom-category-remove") {
+        result = removeCustomCategory(state, op.name);
+      } else if (op.kind === "custom-category-restore") {
+        result = restoreCustomCategory(state, op.name, op.index);
       } else {
         result = fail("未知撤销类型 " + op.kind);
       }
@@ -1143,6 +1222,10 @@
     addStep: addStep,
     removeStep: removeStep,
     restoreStep: restoreStep,
+    listCategories: listCategories,
+    addCustomCategory: addCustomCategory,
+    removeCustomCategory: removeCustomCategory,
+    restoreCustomCategory: restoreCustomCategory,
     SUB_NAME_MAX: SUB_NAME_MAX,
     TASK_TITLE_MAX: TASK_TITLE_MAX,
     STEP_TEXT_MAX: STEP_TEXT_MAX,

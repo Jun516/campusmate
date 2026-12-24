@@ -1671,6 +1671,238 @@ assert(
     'S7.2 订阅 / 任务 / 子步骤行带稳定 data 定位属性（S7.2.1 精准滚动）'
   );
 
+  /* ---------- S7.3 自定义分类 / 补记日期与月份浏览 / 任务折叠 / 日记心情 / 展示诚实化 ---------- */
+
+  const catState = freshState();
+  assert(
+    Array.isArray(catState.finance.customCategories) && catState.finance.customCategories.length === 0,
+    'S7.3 新存档默认带有空的 customCategories 数组'
+  );
+  const customAdd = CM.model.addCustomCategory(catState, '  宠物  ');
+  assert(
+    customAdd.ok && customAdd.name === '宠物' && catState.finance.customCategories[0] === '宠物' &&
+      CM.model.listCategories(catState).indexOf('宠物') >= 0,
+    'S7.3 新增自定义分类 trim 后写入并进入「内置 + 自定义」列表'
+  );
+  assert(
+    CM.model.addCustomCategory(catState, '餐饮').ok === false &&
+      CM.model.addCustomCategory(catState, '宠物').ok === false,
+    'S7.3 与内置分类或已有自定义分类重名被拒绝'
+  );
+  assert(
+    CM.model.addCustomCategory(catState, '一二三四五六七八九').ok === false &&
+      CM.model.addCustomCategory(catState, '   ').ok === false,
+    'S7.3 自定义分类为空或超过 8 字被拒绝'
+  );
+
+  const customLedger = CM.model.addLedger(catState, {
+    note: 'S7.3 宠物用品', amountCents: 3200, category: '宠物', date: CM.seed.todayISO(0), source: 'manual'
+  });
+  assert(
+    customLedger.ok && customLedger.entry.category === '宠物' &&
+      customLedger.entry.date === CM.seed.todayISO(0),
+    'S7.3 自定义分类可直接用于记账，补记日期原样写入'
+  );
+  const blockedCat = CM.model.removeCustomCategory(catState, '宠物');
+  assert(
+    blockedCat.ok === false && blockedCat.error.indexOf('账目') >= 0,
+    'S7.3 被账目引用的自定义分类禁止删除并返回明确错误'
+  );
+
+  CM.model.removeLedger(catState, customLedger.entry.id);
+  const catRule = CM.model.addLearnedRule(catState, { matchText: '宠物店', category: '宠物' });
+  assert(catRule.ok && catRule.rule.category === '宠物', 'S7.3 学习规则可使用自定义分类');
+  const customNl = CM.parser.parseNl('宠物店买猫粮 66', {
+    learnedRules: catState.finance.learnedRules,
+    categories: CM.model.listCategories(catState)
+  });
+  assert(
+    customNl.kind === 'expense' && customNl.draft.category === '宠物',
+    'S7.3 学习规则命中自定义分类（不再只认内置 CATEGORY_SET）'
+  );
+  assert(
+    CM.parser.parseNl('食堂晚饭 18').draft.category === '餐饮',
+    'S7.3 parseNl 旧调用方式仍按内置分类解析'
+  );
+  assert(
+    CM.model.removeCustomCategory(catState, '宠物').ok === false,
+    'S7.3 被学习规则引用的自定义分类禁止删除'
+  );
+  CM.model.removeLearnedRule(catState, catRule.rule.id);
+  const removedCat = CM.model.removeCustomCategory(catState, '宠物');
+  assert(
+    removedCat.ok && catState.finance.customCategories.length === 0,
+    'S7.3 未被占用时可删除自定义分类'
+  );
+  const undoCatRemove = CM.model.undo(catState, {
+    ops: [{ kind: 'custom-category-restore', name: removedCat.name, index: removedCat.index }]
+  });
+  assert(
+    undoCatRemove.ok && catState.finance.customCategories[0] === '宠物',
+    'S7.3 撤销删除后自定义分类恢复到原位置'
+  );
+  const undoCatAdd = CM.model.undo(catState, { ops: [{ kind: 'custom-category-remove', name: '宠物' }] });
+  assert(
+    undoCatAdd.ok && catState.finance.customCategories.length === 0,
+    'S7.3 撤销新增自定义分类'
+  );
+
+  const normState73 = freshState();
+  normState73.finance.customCategories = ['宠物', '  ', '餐饮', '宠物', '一二三四五六七八九', 42];
+  normState73.finance.ledger.push({
+    id: 'l_s73_custom', note: 'S7.3 自定义分类账目', amountCents: 500, category: '宠物',
+    date: CM.seed.todayISO(0), source: 'manual'
+  });
+  normState73.finance.ledger.push({
+    id: 'l_s73_badcat', note: 'S7.3 非法分类账目', amountCents: 600, category: '不存在的分类',
+    date: CM.seed.todayISO(0), source: 'manual'
+  });
+  normState73.finance.learnedRules.push({
+    id: 'lr_s73', matchText: '宠物店', matchType: 'merchant', category: '宠物', merchant: '',
+    source: 'learned', enabled: true, createdAt: '', usageCount: 0
+  });
+  const norm73 = CM.storage.normalize(normState73);
+  const norm73Ledger = norm73.state.finance.ledger.find((item) => item.id === 'l_s73_custom');
+  const norm73Bad = norm73.state.finance.ledger.find((item) => item.id === 'l_s73_badcat');
+  const norm73Rule = norm73.state.finance.learnedRules.find((rule) => rule.id === 'lr_s73');
+  assert(
+    norm73.state.finance.customCategories.length === 1 && norm73.state.finance.customCategories[0] === '宠物' &&
+      norm73.issues.filter((issue) => issue.indexOf('自定义分类') >= 0).length >= 4,
+    'S7.3 normalize 丢弃非法 / 重复 / 重名自定义分类并记录 issues'
+  );
+  assert(
+    norm73Ledger && norm73Ledger.category === '宠物' && norm73Rule && norm73Rule.category === '宠物' &&
+      norm73Bad && norm73Bad.category === '订阅其他',
+    'S7.3 合法自定义分类不再被回退，非法分类仍回退「订阅其他」'
+  );
+
+  const s73Render = freshState();
+  CM.model.addCustomCategory(s73Render, '宠物');
+  const petEntry = CM.model.addLedger(s73Render, {
+    note: 'S7.3 宠物粮', amountCents: 2500, category: '宠物', date: CM.seed.todayISO(0), source: 'manual'
+  });
+  const historyEntry = {
+    id: 'l_s73_history', note: 'S7.3 历史账目', amountCents: 9900, category: '宠物',
+    date: CM.seed.todayISO(-40), source: 'manual'
+  };
+  s73Render.finance.ledger.push(historyEntry);
+  const historyMonth = historyEntry.date.slice(0, 7);
+  const d73 = CM.render.derive(s73Render);
+  const petCat = d73.categories.find((cat) => cat.name === '宠物');
+  const monthSum73 = s73Render.finance.ledger
+    .filter((item) => item.date.slice(0, 7) === d73.monthKey)
+    .reduce((sum, item) => sum + item.amountCents, 0);
+  assert(
+    petCat && petCat.cents === 2500 && d73.categories.length === CM.seed.CATEGORIES.length + 1 &&
+      d73.spent === monthSum73 && d73.monthCount === s73Render.finance.ledger.length - 1,
+    'S7.3 自定义分类进入本月分类统计，历史月份不改变本月 spent / monthCount'
+  );
+
+  CM.render.renderAll(s73Render, { ledgerMonth: historyMonth });
+  const historyHtml = fakePanels['panel-quests'].innerHTML;
+  assert(
+    historyHtml.includes(historyMonth + ' 支出') && historyHtml.includes('S7.3 历史账目') &&
+      historyHtml.indexOf('S7.3 宠物粮') < 0 && historyHtml.includes('¥99.00') &&
+      historyHtml.includes('不改变状态页、预算和环形图的当前月口径'),
+    'S7.3 历史月份列表只统计该月账目并说明不影响当前预算'
+  );
+
+  const futureMonth = (function () {
+    const parts = d73.monthKey.split('-');
+    const probe = new Date(Number(parts[0]), Number(parts[1]) + 2, 1);
+    return probe.getFullYear() + '-' + String(probe.getMonth() + 1).padStart(2, '0');
+  })();
+  CM.render.renderAll(s73Render, { ledgerMonth: futureMonth });
+  const futureHtml = fakePanels['panel-quests'].innerHTML;
+  assert(
+    futureHtml.indexOf(futureMonth + ' 支出') < 0 && futureHtml.includes(d73.monthKey) &&
+      futureHtml.includes('id="manualDate"') && futureHtml.includes('max="' + CM.seed.todayISO(0) + '"') &&
+      futureHtml.includes('data-ledger-month=') && futureHtml.includes('data-del-cat="宠物"') &&
+      futureHtml.includes('<option value="宠物">宠物</option>'),
+    'S7.3 月份切换不能进入未来月，账本含补记日期 / 月份条 / 自定义分类入口'
+  );
+
+  const emptyHistoryMonth = (function () {
+    const parts = d73.monthKey.split('-');
+    const probe = new Date(Number(parts[0]), Number(parts[1]) - 3, 1);
+    return probe.getFullYear() + '-' + String(probe.getMonth() + 1).padStart(2, '0');
+  })();
+  CM.render.renderAll(s73Render, { ledgerMonth: emptyHistoryMonth });
+  assert(
+    fakePanels['panel-quests'].innerHTML.includes('该月还没有账目'),
+    'S7.3 历史空月份显示「该月还没有账目」'
+  );
+
+  CM.render.renderAll(s73Render, {});
+  const taskHtml73 = fakePanels['panel-quests'].innerHTML;
+  const taskWithSteps = s73Render.tasks.find((task) => task.substeps.length > 0);
+  const taskWithoutSteps = s73Render.tasks.find((task) => task.substeps.length === 0);
+  const collapseCount = (taskHtml73.match(/data-task-collapse="/g) || []).length;
+  assert(
+    taskHtml73.includes('data-task-collapse="' + taskWithSteps.id + '" aria-expanded="true"') &&
+      taskHtml73.includes('收起 ▲') && collapseCount === s73Render.tasks.filter((task) => task.substeps.length > 0).length &&
+      (taskWithoutSteps ? taskHtml73.indexOf('data-task-collapse="' + taskWithoutSteps.id + '"') < 0 : true),
+    'S7.3 有子步骤的任务渲染折叠按钮，无子步骤任务不渲染'
+  );
+  const collapsedMap = {};
+  collapsedMap[taskWithSteps.id] = true;
+  CM.render.renderAll(s73Render, { collapsedTasks: collapsedMap });
+  const collapsedHtml = fakePanels['panel-quests'].innerHTML;
+  assert(
+    collapsedHtml.includes('data-task-collapse="' + taskWithSteps.id + '" aria-expanded="false"') &&
+      collapsedHtml.includes('展开 ' + taskWithSteps.substeps.length + ' 步 ▼') &&
+      collapsedHtml.includes('class="substep-list" hidden') &&
+      collapsedHtml.includes('class="step-add-form"') && collapsedHtml.includes(' hidden>'),
+    'S7.3 收起后隐藏子步骤列表与添加步骤表单并更新 aria-expanded'
+  );
+
+  CM.model.addDiaryEntry(s73Render, { text: 'S7.3 补记日记', mood: '乐', date: CM.seed.todayISO(-3) });
+  CM.render.renderAll(s73Render, {});
+  const diaryHtml73 = fakePanels['panel-diary'].innerHTML;
+  const statusHtml73 = fakePanels['panel-status'].innerHTML;
+  const messengerHtml73 = fakePanels['panel-messenger'].innerHTML;
+  assert(
+    diaryHtml73.includes('list="moodOptions"') && diaryHtml73.includes('<datalist id="moodOptions">') &&
+      diaryHtml73.includes('id="diaryDate"') &&
+      diaryHtml73.includes('<span class="entry-date">' + CM.seed.todayISO(-3) + '</span>') &&
+      diaryHtml73.includes('>乐</span>'),
+    'S7.3 日记表单为心情 input+datalist 并展示补记日期与自定义心情'
+  );
+  assert(
+    statusHtml73.includes('class="now-star"') && diaryHtml73.includes('class="now-star"'),
+    'S7.3 状态页与冒险日记页 NOW 标题前都有星标'
+  );
+  assert(
+    messengerHtml73.includes('规矩备注与静默时段') && messengerHtml73.includes(d73.ruleTotal + ' 条备注') &&
+      messengerHtml73.includes('不会被解析成自动条件') && messengerHtml73.includes('data-goto-tab="save"') &&
+      messengerHtml73.includes('当前不读取 messenger.dnd'),
+    'S7.3 传令鸟规矩区改为备注口径、说明不自动执行且不拦截定时推送，并提供存档设置入口'
+  );
+
+  const moodState = freshState();
+  const moodAdd = CM.model.addDiaryEntry(moodState, {
+    text: 'S7.3 自定义心情', mood: '乐', date: CM.seed.todayISO(-3)
+  });
+  assert(
+    moodAdd.ok && moodAdd.entry.mood === '乐' && moodAdd.entry.date === CM.seed.todayISO(-3) &&
+      moodState.diary.entries[0].id === moodAdd.entry.id,
+    'S7.3 日记支持 1–4 字自定义心情与历史日期，仍置顶显示'
+  );
+  assert(
+    CM.model.addDiaryEntry(moodState, { text: '超长心情', mood: '超长心情文本' }).ok === false &&
+      CM.model.addDiaryEntry(moodState, { text: '空心情', mood: '  ' }).entry.mood === '记',
+    'S7.3 心情超过 4 字被拒绝，空值回退为「记」'
+  );
+
+  CM.model.addCustomCategory(s73Render, 'A1');
+  CM.model.addCustomCategory(s73Render, 'A2');
+  const d73Colors = CM.render.derive(s73Render);
+  assert(
+    d73Colors.categories.length > CM.seed.CATEGORIES.length + 1 &&
+      d73Colors.categories[5].color === d73Colors.categories[0].color,
+    'S7.3 分类数量超出内置调色板时循环取色'
+  );
+
   console.log(`\n${passed} assertions passed`);
 })().catch((err) => {
   console.error('FAILED', err && err.stack ? err.stack : err);

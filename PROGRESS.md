@@ -967,3 +967,42 @@
 - `restoreListScroll(revealKey, revealSelector)` + `revealScrollTarget(selector)`：先用 `getBoundingClientRect` 判断目标行是否落在最近 `data-scroll-key` 容器的可视区内，只在不可见时调整该容器的 `scrollTop`（保留 10px 间距），不改外层页面滚动；不使用 `scrollIntoView`。
 - 新增订阅 / 任务 / 子步骤改为精准定位新行（订阅按到期日排序、子步骤位于任务内部时也能正确定位）；账目/小票/快捷记账仍到底部，日记到顶部，规矩与待确认账单到底部；勾选、删除、撤销、切换状态仍保持原滚动位置。
 - 测试：`verify-core.cjs` 新增 1 项 data 锚点断言（276/276）；`verify-server.cjs` 不受影响（245/245）。390×844 实测：新增订阅（排序不在底部）后新行可见且 `window.scrollY` 保持 0；12 条订阅溢出时容器 `scrollTop 512 < 最大 573`（未跳到底部）且新行可见；新增任务/子步骤同样只滚动容器。
+
+---
+
+## S7.3 补记日期、自定义分类 / 心情、任务折叠与规则边界修正
+
+- 日期：2026-12-24；基线 `1d3673b`（工作区仅未跟踪 `screenshots/*.png` 与 `scripts/qq-listen-openid.cjs`）
+- 目标：账本支持补记历史日期与月份浏览；分类支持用户自建并在所有选择处生效；日记心情可自定义并补记日期；任务子步骤可收起/展开；NOW 标题视觉强化；传令鸟规矩区文案诚实化；修正微信只读「本月支出/笔数」口径。**未升级 SCHEMA_VERSION（仍 v6），未新增 SQLite 表，未引入依赖或 CDN，未改 .env / server/data / 微信·QQ·飞书协议 / S7.1 调度器 / S6.5 乐观锁与撤销框架。**
+
+### 已实现
+
+- **NOW 星标**：新增 `nowCardHead()`，状态页与冒险日记页 NOW 标题前渲染 `<span class="now-star">★</span>`（暖金 `#C48A16`，`.now-title` 略增字号），保存 / 字数 / 撤销 / 双向跳转逻辑未改，390px 布局正常。
+- **自定义分类**：`finance.customCategories: string[]`（可选字段，旧存档安全补 `[]`）。模型新增 `listCategories / addCustomCategory / removeCustomCategory / restoreCustomCategory`（trim、非空、≤8 字、拒绝与内置或已有自定义重名；被账本或 `finance.learnedRules` 引用时拒绝删除并返回明确错误）；撤销新增 `custom-category-remove` / `custom-category-restore`。`storage.normalize` 先规范化 `customCategories`（丢弃空值 / 超长 / 重名 / 重复 / 非字符串并写 issues），再用「内置 + 自定义」校验账本与学习规则分类，合法自定义分类不再被回退成「订阅其他」。手动记账、小票模拟 / OCR 确认卡、自然语言记账确认卡都使用「内置 + 自定义」；账本卡片新增 `<details>` 分类管理与 `data-del-cat` 删除入口（未占用删除需 `mandatory` 确认 + 撤销）。`render.derive` 的分类统计、今日主类目、环形图、图例覆盖自定义分类，超出内置色板时循环取色。`parser.detectCategory / parseNl / parseReceipt / parseOcrResult` 新增可选 `categories`，学习规则命中自定义分类也生效，旧调用仍只认内置分类。
+- **补记日期与月份浏览**：手动记账新增 `#manualDate`（`type=date`，默认今天、`max` 今天），`onManualSubmit` 经 `pickLedgerDate()` 传给 `addLedger`（模型层仍严格校验，非法日期回退今天）。账本新增月份条（`data-ledger-month` 上一月 / 当前 `YYYY-MM` / 下一月 / 非本月时「回到本月」），禁止未来月份；查看历史月份时列表只显示该月账目，汇总行显示「YYYY-MM 支出 · 共 N 笔」并注明不改变当前预算；空态「该月还没有账目」。新增手动 / OCR / 自然语言 / 快捷键记账后自动切到该账目月份并用 `data-ledger-row` 精准定位新行；删除后小计与列表实时刷新，撤销仍回原位置。月份只存前端内存，不写存档、不改 `derive` 的真实本月口径。
+- **微信本月口径**：`server/wechat-commands.js` 的「本月支出 / 本月笔数」改为只统计当前 `YYYY-MM`，今日查询不变；`buildModelSummary` 的 `ledgerCount` 改为 `derived.monthCount`，与本月支出同口径。
+- **任务折叠**：有子步骤的任务渲染 `data-task-collapse` + `aria-expanded` 按钮（「收起 ▲」/「展开 N 步 ▼」），收起时给 `.substep-list` 与 `.step-add-form` 加 `hidden`；无子步骤不渲染按钮。折叠状态保存在 `app.js` 的 `collapsedTasks`（前端会话内存，不写存档，刷新默认展开）；勾选 / 删除 / 撤销 / 切页签保持各自状态；预设拆解或新增步骤自动展开并定位。XP、删除恢复与重复领取防护未改。
+- **日记自定义心情与补记日期**：心情改为 `input + datalist`（候选 = 内置心情 + 历史日记心情，去重），模型允许 1–4 字（空值回退「记」，超长返回明确错误），旧日记任意心情文本继续保留；新增 `#diaryDate`（默认今天、`max` 今天），`onDiarySubmit` 使用所选日期，确认卡在非今天时显示实际日期；仍 `unshift` 置顶、条目展示所选日期。
+- **传令鸟诚实化**：标题改「规矩备注与静默时段」，计数改「N 条备注」；新增说明「只保存个人规矩文本与手动启用标记，不会被解析成自动条件、不会自动定时执行或推送」「真正的定时推送是 S7.1 飞书每日简报」「分类自动学习规则在存档设置」，并提供 `data-goto-tab="save"`「去存档设置看分类规则」（传令鸟面板补了全局跳转委托）。静默说明改为只作用于本地「生成今日早报」的落库 / 静默标记，S7.1 定时简报不读取 `messenger.dnd`。规矩新增 / 启停 / 删除 / 撤销数据能力未改。
+- **服务端 AI/OCR 动态分类**：`server/ai.js` 新增 `allowedCategories(body)`（读取 `body.categories` 或 `body.state.finance.customCategories`，≤8 字、去重），聊天 / 微信 / OCR 提示词改为函数并追加允许分类，`validateSuggestion`、`parseOcrResult` 用同一白名单归一化；未传时仍只用内置分类，模型不能创建分类。`js/sync.js` 的 `chat` / `receiptOcr` 支持可选 `categories` 参数，前端传入 `CM.model.listCategories(state)`。
+- **自检**：新增 `S7.3 自定义分类与补记日期`（只追加不替换，42 → 43 项），用副本探测分类新增/重名/超长/占用拦截、心情长度、补记日期与月份条、折叠按钮、NOW 星标与传令鸟诚实文案；账目分类校验改用「内置 + 自定义」。
+
+### 测试
+
+- `node campusmate/scripts/verify-core.cjs` → **303/303 PASS**（新增 27 项：自定义分类规范化 / 新增 / 重名 / 长度 / 占用拦截 / 删除与撤销、自定义分类进入 derive 与下拉、学习规则命中自定义分类、补记历史日期不影响本月 spent/monthCount、历史月份列表与小计、未来月份禁止、历史空月份文案、折叠按钮与 aria-expanded / hidden、日记自定义心情与超长拦截 / 历史日期展示、NOW 星标、传令鸟诚实文案与存档设置入口、调色板循环取色）。
+- `node campusmate/scripts/verify-server.cjs` → **252/252 PASS**（新增 7 项：微信本月支出 / 笔数排除上月与未来数据、今日口径不变、模型摘要 `ledgerCount` 同口径、AI 请求携带 `categories` / `state.finance.customCategories` 进入提示与归一化、未携带时只用内置分类、结果与请求体不泄漏密钥或模型地址）。
+- 浏览器（无头 Chrome + CDP，390×844 与 1440×900）：`CM.debug.selfCheck()` → **43/43 PASS**；`scrollWidth 375 / innerWidth 390`、`1425 / 1440`，无横向溢出；console error 0、未捕获异常 0。390px 真实交互：新增自定义分类「宠物」→ 分类下拉同步且出现删除入口 → 补记 40 天前账目后自动切到 `2026-11 历史` 并定位新行 → 回到本月 → 任务收起（`aria-expanded=false`、子步骤与添加表单隐藏）再展开 → 新增步骤后自动展开（步骤 2→3）→ 自定义心情「乐」+ 补记日期写日记（确认卡弹出）→ 传令鸟「去存档设置看分类规则」跳转成功。截图：`screenshots/s7.3-quests-390.png`、`s7.3-diary-390.png`、`s7.3-messenger-390.png`、`s7.3-status-1440.png`（未跟踪、不提交）。
+
+### 修改文件（S7.3）
+
+- 修改：`campusmate/js/seed.js`、`js/model.js`、`js/storage.js`、`js/parser.js`、`js/render.js`、`js/app.js`、`js/sync.js`、`css/styles.css`、`server/ai.js`、`server/wechat-commands.js`、`scripts/verify-core.cjs`、`scripts/verify-server.cjs`、`campusmate/README.md`、`PROGRESS.md`、`HANDOFF.md`
+- 未改：`.env`、`server/data/`、SQLite 表结构、微信 / QQ / 飞书协议、S7.1 调度器、S6.5 乐观锁、撤销框架、`scripts/qq-listen-openid.cjs`、`screenshots/`（保持未跟踪）
+
+### 仍存在的限制
+
+1. 自定义分类只有名称，没有颜色 / 图标 / 排序设置；色板按顺序循环复用。
+2. 月份浏览只作用于账本列表与小计，不提供按月的图表、导出过滤或日记月份筛选。
+3. 心情只做长度校验（1–4 字），不做敏感词或枚举限制；候选仅来自内置 + 历史日记。
+4. 任务折叠状态不持久化，刷新后全部展开。
+5. 传令鸟「规矩备注」仍是纯文本记录，**没有**通用规则引擎：不解析条件、不做阈值预警、不执行定时任务；真正的定时只有 S7.1 飞书每日简报。
+6. 微信只读查询按服务端 `seed.todayISO(0)` 判定「本月 / 今日」，依赖服务器本机时区。

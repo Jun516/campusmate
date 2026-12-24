@@ -17,6 +17,12 @@
   var CATEGORY_SET = Object.create(null);
   seed.CATEGORIES.forEach(function (name) { CATEGORY_SET[name] = true; });
 
+  // S7.3：可选 categories 传入「内置 + 自定义」分类；未传时只认内置分类（旧调用兼容）。
+  function isKnownCategory(name, categories) {
+    if (CATEGORY_SET[name]) return true;
+    return Array.isArray(categories) && categories.indexOf(name) >= 0;
+  }
+
   function amountToCents(rawText) {
     var text = String(rawText == null ? "" : rawText).trim();
     if (!text) return { ok: false, error: "先输入金额，例如 18 或 18.50" };
@@ -52,9 +58,9 @@
     return best;
   }
 
-  function detectCategory(text, learnedRules) {
+  function detectCategory(text, learnedRules, categories) {
     var matched = matchLearnedRule(text, learnedRules);
-    if (matched && CATEGORY_SET[matched.category]) return matched.category;
+    if (matched && isKnownCategory(matched.category, categories)) return matched.category;
 
     var value = String(text || "");
     for (var i = 0; i < CATEGORY_KEYWORDS.length; i++) {
@@ -69,6 +75,7 @@
   function parseNl(rawText, options) {
     var text = String(rawText == null ? "" : rawText).trim();
     var learnedRules = options && Array.isArray(options.learnedRules) ? options.learnedRules : [];
+    var categories = options && Array.isArray(options.categories) ? options.categories : null;
     if (!text) {
       return { kind: "unknown", reason: "empty", message: "先输入一句指令，例如「食堂晚饭 18」或「学习 1.5h」。" };
     }
@@ -114,13 +121,14 @@
     if (!note) note = "随手记账";
 
     var matchedRule = matchLearnedRule(text, learnedRules);
+    if (matchedRule && !isKnownCategory(matchedRule.category, categories)) matchedRule = null;
     return {
       kind: "expense",
       source: "nl",
       draft: {
         note: note,
         amountCents: amount.cents,
-        category: matchedRule ? matchedRule.category : detectCategory(text),
+        category: matchedRule ? matchedRule.category : detectCategory(text, learnedRules, categories),
         date: seed.todayISO(0),
         learnedRuleId: matchedRule ? matchedRule.id : ""
       }
@@ -129,6 +137,7 @@
 
   function parseReceipt(rawText, options) {
     var learnedRules = options && Array.isArray(options.learnedRules) ? options.learnedRules : [];
+    var categories = options && Array.isArray(options.categories) ? options.categories : null;
     var lines = String(rawText == null ? "" : rawText)
       .split(/\r?\n/)
       .map(function (line) { return line.trim(); })
@@ -160,10 +169,11 @@
       }
       var note = line.split(token).join(" ").replace(/[¥￥]/g, " ").replace(/[元块钱:：xX*·]/g, " ").replace(/\s+/g, " ").trim();
       var lineRule = matchLearnedRule(line, learnedRules);
+      if (lineRule && !isKnownCategory(lineRule.category, categories)) lineRule = null;
       items.push({
         note: note || "小票项目",
         amountCents: amount.cents,
-        category: lineRule ? lineRule.category : detectCategory(line),
+        category: lineRule ? lineRule.category : detectCategory(line, learnedRules, categories),
         learnedRuleId: lineRule ? lineRule.id : ""
       });
     });
@@ -177,7 +187,9 @@
   }
 
   // S6：把视觉模型返回的 OCR JSON 校验成「整数分 + 合法分类 + ISO 日期」的待确认草稿。
-  function parseOcrResult(payload) {
+  // S7.3：options.categories 可传「内置 + 自定义」分类，未传时只认内置分类。
+  function parseOcrResult(payload, options) {
+    var categories = options && Array.isArray(options.categories) ? options.categories : null;
     if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
       return { ok: false, error: "OCR 结果不是 JSON 对象" };
     }
@@ -205,7 +217,7 @@
       items.push({
         note: name.slice(0, 40),
         amountCents: amount.cents,
-        category: CATEGORY_SET[raw.category] ? raw.category : detectCategory(name)
+        category: isKnownCategory(raw.category, categories) ? raw.category : detectCategory(name, null, categories)
       });
     });
 

@@ -17,6 +17,9 @@ const briefing = require('../server/briefing.js');
 const { createWechatGateway } = require('../server/wechat-gateway.js');
 const { createPushScheduler } = require('../server/push-scheduler.js');
 const SERVER_SCHEMA_VERSION = require('../server/shared.js').load().schemaVersion;
+const SHARED_LIB = require('../server/shared.js').load();
+const wechatCommands = require('../server/wechat-commands.js');
+const ai = require('../server/ai.js');
 
 const APP_ROOT = path.join(__dirname, '..');
 let passed = 0;
@@ -2196,6 +2199,95 @@ async function main() {
         healthText.indexOf('test-app-secret') < 0 && healthText.indexOf('qq-test-token') < 0 &&
         healthText.indexOf('group-openid-1') < 0 && healthText.indexOf(dataDirC) < 0,
       'S6.3 健康检查不泄漏密钥、Webhook、QQ 凭证、Authorization 与绝对路径'
+    );
+
+    // ---------- S7.3：微信本月口径与 AI 动态分类提示 ----------
+    const today73 = SHARED_LIB.seed.todayISO(0);
+    const prevMonthDate73 = (function () {
+      const parts = today73.split('-');
+      const probe = new Date(Number(parts[0]), Number(parts[1]) - 2, 15);
+      return probe.getFullYear() + '-' + String(probe.getMonth() + 1).padStart(2, '0') + '-15';
+    })();
+    const nextMonthDate73 = (function () {
+      const parts = today73.split('-');
+      const probe = new Date(Number(parts[0]), Number(parts[1]), 15);
+      return probe.getFullYear() + '-' + String(probe.getMonth() + 1).padStart(2, '0') + '-15';
+    })();
+    const monthState73 = buildState();
+    monthState73.finance.ledger = [
+      { id: 'l73_now_1', note: 'S7.3 本月餐饮', amountCents: 1200, category: '餐饮', date: today73, source: 'manual' },
+      { id: 'l73_now_2', note: 'S7.3 本月饮品', amountCents: 800, category: '饮品零食', date: today73, source: 'manual' },
+      { id: 'l73_prev', note: 'S7.3 上月聚餐', amountCents: 5000, category: '交通社交', date: prevMonthDate73, source: 'manual' },
+      { id: 'l73_next', note: 'S7.3 下月预留', amountCents: 9900, category: '学习书本', date: nextMonthDate73, source: 'manual' }
+    ];
+    const monthReply73 = wechatCommands.answerQuery(monthState73, '本月支出');
+    ok(
+      monthReply73.ok && monthReply73.reply.indexOf('本月支出 ¥20.00') >= 0 &&
+        monthReply73.reply.indexOf('共 2 笔') >= 0 &&
+        monthReply73.reply.indexOf('¥169.00') < 0 && monthReply73.reply.indexOf('¥119.00') < 0,
+      'S7.3 微信本月支出与笔数只统计当前月，排除上月与未来数据'
+    );
+    const todayReply73 = wechatCommands.answerQuery(monthState73, '今日支出');
+    ok(
+      todayReply73.ok && todayReply73.reply.indexOf('今日支出 ¥20.00') >= 0 &&
+        todayReply73.reply.indexOf('共 2 笔') >= 0,
+      'S7.3 微信今日支出口径保持不变'
+    );
+    const summary73 = wechatCommands.buildModelSummary(monthState73, { drafts: 0 });
+    ok(
+      summary73.ledgerCount === 2 && summary73.spentCents === 2000,
+      'S7.3 微信模型摘要 ledgerCount 与本月支出同口径'
+    );
+
+    const captured73 = [];
+    const cfg73 = {
+      llm: { configured: true, apiKey: 'test-key-s73', baseUrl: 'https://llm.invalid/v1', model: 'test-model' },
+      aiTimeoutMs: 3000,
+      fetchImpl: (url, options) => {
+        captured73.push(JSON.parse(options.body));
+        return Promise.resolve({
+          ok: true,
+          status: 200,
+          text: () => Promise.resolve(JSON.stringify({
+            choices: [{
+              message: {
+                content: JSON.stringify({
+                  reply: '已识别到一笔宠物支出',
+                  suggestion: { note: '宠物粮', amountYuan: '66.00', category: '宠物', date: today73 }
+                })
+              }
+            }]
+          }))
+        });
+      }
+    };
+    const chatRes73 = await ai.chat(cfg73, { message: '宠物粮 66', categories: ['宠物'] });
+    const prompt73 = captured73[0].messages[0].content;
+    ok(
+      chatRes73.status === 200 && chatRes73.data.fallback === false &&
+        chatRes73.data.suggestion && chatRes73.data.suggestion.category === '宠物' &&
+        prompt73.indexOf('宠物') >= 0 && prompt73.indexOf('不能新建分类') >= 0,
+      'S7.3 AI 请求携带自定义分类时进入允许分类提示与归一化白名单'
+    );
+    const chatRes73b = await ai.chat(cfg73, { message: '宠物粮 66' });
+    ok(
+      captured73[1].messages[0].content.indexOf('宠物') < 0 &&
+        SHARED_LIB.categories.indexOf(chatRes73b.data.suggestion.category) >= 0,
+      'S7.3 未传自定义分类时模型只能使用内置分类'
+    );
+    const chatRes73c = await ai.chat(cfg73, {
+      message: '宠物粮 66', state: { finance: { customCategories: ['宠物'] } }
+    });
+    ok(
+      captured73[2].messages[0].content.indexOf('宠物') >= 0 &&
+        chatRes73c.data.suggestion.category === '宠物',
+      'S7.3 请求携带 state.finance.customCategories 时同样追加自定义分类'
+    );
+    ok(
+      JSON.stringify(chatRes73.data).indexOf('test-key-s73') < 0 &&
+        JSON.stringify(captured73).indexOf('test-key-s73') < 0 &&
+        JSON.stringify(chatRes73.data).indexOf('llm.invalid') < 0,
+      'S7.3 AI 动态分类提示与结果不泄漏密钥或模型地址'
     );
   } finally {
     await serverA.close();

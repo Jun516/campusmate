@@ -13,36 +13,60 @@
 
 const shared = require("./shared.js");
 
-const CHAT_SYSTEM_PROMPT = [
-  "你是 CampusMate 校园记账与学习管家。",
-  "只输出一个 JSON 对象，不要 Markdown 代码块、不要额外解释。",
-  '格式：{"reply":"不超过 120 字的回答","suggestion":null}',
-  '或：{"reply":"回答","suggestion":{"note":"事由","amountYuan":"18.50","category":"餐饮","date":"YYYY-MM-DD"}}',
-  "分类只能是：餐饮、饮品零食、学习书本、交通社交、订阅其他。",
-  "只有用户明确表达一笔支出时才给 suggestion；金额是元的字符串，最多两位小数；不确定就用 null。",
-  "不要输出密钥、银行卡号、完整链接或与校园记账/学习无关的隐私信息。"
-].join("\n");
+// S7.3：允许分类 = 内置分类 + 请求携带的自定义分类（只做白名单，模型不能创建新分类）。
+function allowedCategories(body) {
+  const base = shared.load().categories.slice();
+  const custom = [];
+  if (body && Array.isArray(body.categories)) custom.push.apply(custom, body.categories);
+  if (body && body.state && body.state.finance && Array.isArray(body.state.finance.customCategories)) {
+    custom.push.apply(custom, body.state.finance.customCategories);
+  }
+  custom.forEach((name) => {
+    if (typeof name !== "string") return;
+    const value = name.trim();
+    if (!value || value.length > 8) return;
+    if (base.indexOf(value) < 0) base.push(value);
+  });
+  return base;
+}
+
+function chatSystemPrompt(categories) {
+  return [
+    "你是 CampusMate 校园记账与学习管家。",
+    "只输出一个 JSON 对象，不要 Markdown 代码块、不要额外解释。",
+    '格式：{"reply":"不超过 120 字的回答","suggestion":null}',
+    '或：{"reply":"回答","suggestion":{"note":"事由","amountYuan":"18.50","category":"餐饮","date":"YYYY-MM-DD"}}',
+    "分类只能从以下已有分类中选择，不能新建分类：" + categories.join("、") + "。",
+    "只有用户明确表达一笔支出时才给 suggestion；金额是元的字符串，最多两位小数；不确定就用 null。",
+    "不要输出密钥、银行卡号、完整链接或与校园记账/学习无关的隐私信息。"
+  ].join("\n");
+}
 
 // S6.6 微信受限问答：只做只读回答 + 记账建议，明确禁止执行任何写操作。
-const WECHAT_SYSTEM_PROMPT = [
-  "你是 CampusMate 微信助手，只服务校园记账与学习相关的只读问答。",
-  "你不能执行任何写操作：记账、删除、任务勾选、导入、恢复、修改设置都不行，也不能声称已经写入账本。",
-  "如果用户要求任务、日记、规矩、删除、导入、恢复等写操作，必须回答“目前微信只支持查询和记账草稿确认”。",
-  "只输出一个 JSON 对象，不要 Markdown 代码块、不要额外解释：",
-  '{"reply":"不超过 100 字的回答","suggestion":null}',
-  '或 {"reply":"回答","suggestion":{"note":"事由","amountYuan":"18.50","category":"餐饮","date":"YYYY-MM-DD"}}',
-  "分类只能是：餐饮、饮品零食、学习书本、交通社交、订阅其他。",
-  "只有用户明确表达一笔支出时才给 suggestion；金额是元的字符串，最多两位小数；不确定就用 null。",
-  "suggestion 只是待用户确认的草稿，必须提醒用户在微信里发送「确认 编号」才会入账。",
-  "不要输出密钥、token、用户 ID、context_token、银行卡号、完整链接或与校园记账/学习无关的隐私信息。"
-].join("\n");
+function wechatSystemPrompt(categories) {
+  return [
+    "你是 CampusMate 微信助手，只服务校园记账与学习相关的只读问答。",
+    "你不能执行任何写操作：记账、删除、任务勾选、导入、恢复、修改设置都不行，也不能声称已经写入账本。",
+    "如果用户要求任务、日记、规矩、删除、导入、恢复等写操作，必须回答“目前微信只支持查询和记账草稿确认”。",
+    "只输出一个 JSON 对象，不要 Markdown 代码块、不要额外解释：",
+    '{"reply":"不超过 100 字的回答","suggestion":null}',
+    '或 {"reply":"回答","suggestion":{"note":"事由","amountYuan":"18.50","category":"餐饮","date":"YYYY-MM-DD"}}',
+    "分类只能从以下已有分类中选择，不能新建分类：" + categories.join("、") + "。",
+    "只有用户明确表达一笔支出时才给 suggestion；金额是元的字符串，最多两位小数；不确定就用 null。",
+    "suggestion 只是待用户确认的草稿，必须提醒用户在微信里发送「确认 编号」才会入账。",
+    "不要输出密钥、token、用户 ID、context_token、银行卡号、完整链接或与校园记账/学习无关的隐私信息。"
+  ].join("\n");
+}
 
-const OCR_SYSTEM_PROMPT = [  "你是小票 OCR 结构化助手。只输出一个 JSON 对象，不要 Markdown 代码块。",
-  '格式：{"merchant":"商户名或 null","date":"YYYY-MM-DD 或 null","totalYuan":"28.50 或 null",',
-  '"items":[{"name":"商品名","amountYuan":"9.90","category":"餐饮"}],"confidence":0.0到1.0,"warnings":[]}',
-  "金额一律用元的字符串，最多两位小数；看不清就不要编造，无法识别时输出 {\"items\":[]}。",
-  "分类只能是：餐饮、饮品零食、学习书本、交通社交、订阅其他。"
-].join("\n");
+function ocrSystemPrompt(categories) {
+  return [
+    "你是小票 OCR 结构化助手。只输出一个 JSON 对象，不要 Markdown 代码块。",
+    '格式：{"merchant":"商户名或 null","date":"YYYY-MM-DD 或 null","totalYuan":"28.50 或 null",',
+    '"items":[{"name":"商品名","amountYuan":"9.90","category":"餐饮"}],"confidence":0.0到1.0,"warnings":[]}',
+    "金额一律用元的字符串，最多两位小数；看不清就不要编造，无法识别时输出 {\"items\":[]}。",
+    "分类只能从以下已有分类中选择，不能新建分类：" + categories.join("、") + "。"
+  ].join("\n");
+}
 
 const SUMMARY_KEYS = [
   "today",
@@ -161,7 +185,7 @@ function extractJson(text) {
   }
 }
 
-function validateSuggestion(raw) {
+function validateSuggestion(raw, categories) {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
   const note = String(raw.note || raw.merchant || "").trim().slice(0, 40);
   if (!note) return null;
@@ -171,7 +195,10 @@ function validateSuggestion(raw) {
   if (!amount.ok) return null;
 
   const lib = shared.load();
-  const category = lib.categories.indexOf(raw.category) >= 0 ? raw.category : lib.parser.detectCategory(note);
+  const allowed = Array.isArray(categories) && categories.length ? categories : lib.categories;
+  const category = allowed.indexOf(raw.category) >= 0
+    ? raw.category
+    : lib.parser.detectCategory(note, null, allowed);
   const date = /^\d{4}-\d{2}-\d{2}$/.test(String(raw.date || "")) ? raw.date : lib.seed.todayISO(0);
 
   return {
@@ -205,12 +232,14 @@ async function chat(cfg, body) {
   if (!message) return { status: 400, data: { ok: false, error: "message 不能为空" } };
   if (message.length > 200) return { status: 400, data: { ok: false, error: "单条消息最多 200 字" } };
 
+  // S7.3：带 state / categories 时把自定义分类追加到提示与归一化白名单。
+  const categories = allowedCategories(body);
   const payload = {
     model: cfg.llm.model,
     temperature: 0.3,
     max_tokens: 400,
     messages: [
-      { role: "system", content: CHAT_SYSTEM_PROMPT },
+      { role: "system", content: chatSystemPrompt(categories) },
       {
         role: "user",
         content: JSON.stringify({ question: message, context: pickSummary(body && body.summary) })
@@ -258,7 +287,7 @@ async function chat(cfg, body) {
 
   if (modelJson && typeof modelJson === "object") {
     reply = String(modelJson.reply || "").trim();
-    suggestion = validateSuggestion(modelJson.suggestion || modelJson.expense || null);
+    suggestion = validateSuggestion(modelJson.suggestion || modelJson.expense || null, categories);
   }
   if (!reply) reply = rawContent.trim();
   if (!reply) {
@@ -294,7 +323,8 @@ async function wechatReply(cfg, options) {
   if (!question) return { ok: false, fallback: true, reason: "empty", error: "消息为空，已回退本地帮助。" };
   const trimmed = question.length > 200 ? question.slice(0, 200) : question;
 
-  const messages = [{ role: "system", content: WECHAT_SYSTEM_PROMPT }];
+  const categories = allowedCategories(opts);
+  const messages = [{ role: "system", content: wechatSystemPrompt(categories) }];
   const history = Array.isArray(opts.history) ? opts.history.slice(-12) : [];
   history.forEach((item) => {
     const role = item && item.role === "assistant" ? "assistant" : "user";
@@ -360,7 +390,7 @@ async function wechatReply(cfg, options) {
   }
 
   // 模型只能给出建议，真正入账仍由网关走草稿 + 确认 + revision 条件写入。
-  const suggestion = validateSuggestion(modelJson.suggestion || null);
+  const suggestion = validateSuggestion(modelJson.suggestion || null, categories);
   return { ok: true, fallback: false, reply: reply, suggestion: suggestion };
 }
 
@@ -415,12 +445,13 @@ async function receiptOcr(cfg, body) {
   const image = parseImage(cfg, body);
   if (!image.ok) return { status: image.status, data: { ok: false, error: image.error } };
 
+  const categories = allowedCategories(body);
   const payload = {
     model: cfg.llm.visionModel,
     temperature: 0,
     max_tokens: 900,
     messages: [
-      { role: "system", content: OCR_SYSTEM_PROMPT },
+      { role: "system", content: ocrSystemPrompt(categories) },
       {
         role: "user",
         content: [
@@ -462,7 +493,7 @@ async function receiptOcr(cfg, body) {
     return { status: 422, data: { ok: false, error: "视觉模型返回的不是合法 JSON，未生成任何账目" } };
   }
 
-  const receipt = shared.load().parser.parseOcrResult(modelJson);
+  const receipt = shared.load().parser.parseOcrResult(modelJson, { categories: categories });
   if (!receipt.ok) {
     return { status: 422, data: { ok: false, error: "OCR 结果校验失败：" + receipt.error } };
   }
@@ -492,6 +523,7 @@ module.exports = {
   receiptOcr: receiptOcr,
   sanitize: sanitize,
   validateSuggestion: validateSuggestion,
+  allowedCategories: allowedCategories,
   pickSummary: pickSummary,
   extractJson: extractJson
 };

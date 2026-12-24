@@ -132,7 +132,6 @@ function derivedText(daysLeft) {
  */
 function buildModelSummary(state, extra) {
   const derived = shared.load().render.derive(state);
-  const ledger = state && state.finance && Array.isArray(state.finance.ledger) ? state.finance.ledger : [];
   const categories = derived.categories.slice().sort(function (a, b) { return b.cents - a.cents; });
   const top = categories[0];
   const draftCount = extra && Number.isFinite(Number(extra.drafts)) ? Number(extra.drafts) : 0;
@@ -143,7 +142,8 @@ function buildModelSummary(state, extra) {
     budgetCents: derived.budget,
     spentCents: derived.spent,
     remainingCents: derived.remaining,
-    ledgerCount: ledger.length,
+    // S7.3：ledgerCount 语义为本月笔数，与 spentCents（本月支出）保持同一口径。
+    ledgerCount: derived.monthCount,
     topCategory: top && top.cents > 0
       ? top.name + " " + (Math.round(top.pct * 10) / 10) + "%"
       : "暂无",
@@ -174,10 +174,15 @@ function answerQuery(state, text) {
   }
 
   if (/本月|这个月/.test(raw) && /支出|花销|花了/.test(raw)) {
-    const total = ledger.reduce(function (sum, item) { return sum + item.amountCents; }, 0);
+    // S7.3：本月口径只看当前 YYYY-MM，不再汇总全部历史账目。
+    const monthKey = seed.todayISO(0).slice(0, 7);
+    const monthLedger = ledger.filter(function (item) {
+      return String(item.date || "").slice(0, 7) === monthKey;
+    });
+    const total = monthLedger.reduce(function (sum, item) { return sum + item.amountCents; }, 0);
     return {
       ok: true,
-      reply: trimReply("本月支出 " + money(total) + "，共 " + ledger.length + " 笔（只读查询，未写入账本）。")
+      reply: trimReply("本月支出 " + money(total) + "，共 " + monthLedger.length + " 笔（只读查询，未写入账本）。")
     };
   }
 

@@ -114,13 +114,21 @@
 
     var urgent = subs.filter(function (sub) { return sub.daysLeft <= 3; }).length;
 
-    var categories = seed.CATEGORIES.map(function (name, index) {
+    // S7.3：分类统计覆盖「内置 + 自定义」，超出内置调色板时循环取色。
+    var customCategories = Array.isArray(state.finance.customCategories) ? state.finance.customCategories : [];
+    var categoryNames = seed.CATEGORIES.slice();
+    customCategories.forEach(function (name) {
+      var value = typeof name === "string" ? name.trim() : "";
+      if (value && categoryNames.indexOf(value) < 0) categoryNames.push(value);
+    });
+
+    var categories = categoryNames.map(function (name, index) {
       var cents = monthLedger.reduce(function (sum, item) {
         return item.category === name ? sum + item.amountCents : sum;
       }, 0);
       return {
         name: name,
-        color: CHART_HEX[index],
+        color: CHART_HEX[index % CHART_HEX.length],
         cents: cents,
         pct: spent > 0 ? (cents / spent) * 100 : 0
       };
@@ -130,7 +138,7 @@
     var todaySpend = todayItems.reduce(function (sum, item) { return sum + item.amountCents; }, 0);
     var todayTop = "暂无";
     var todayTopCents = 0;
-    seed.CATEGORIES.forEach(function (name) {
+    categoryNames.forEach(function (name) {
       var cents = todayItems.reduce(function (sum, item) {
         return item.category === name ? sum + item.amountCents : sum;
       }, 0);
@@ -175,6 +183,8 @@
       subscriptions: subs,
       urgentCount: urgent,
       categories: categories,
+      categoryNames: categoryNames,
+      customCategories: customCategories,
       summary: summary,
       diaryCount: state.diary.entries.length,
       ruleTotal: state.messenger.rules.length,
@@ -312,6 +322,12 @@
 
   function cardHead(title, badgeHtml) {
     return '<div class="card-head"><h2 class="card-title">' + esc(title) + "</h2>" + (badgeHtml || "") + "</div>";
+  }
+
+  // S7.3：NOW 纸条标题前加暖金星标，比普通卡片标题更醒目（不改保存 / 字数 / 撤销逻辑）。
+  function nowCardHead(title, badgeHtml) {
+    return '<div class="card-head"><h2 class="card-title now-title">' +
+      '<span class="now-star" aria-hidden="true">★</span>' + esc(title) + "</h2>" + (badgeHtml || "") + "</div>";
   }
 
   function renderStatus(state, d) {
@@ -452,7 +468,7 @@
       "</article>" +
 
       '<article class="px-card span-all">' +
-        cardHead("本周主线纸条 · NOW.md", badge("只读预览 · 冒险日记可编辑", "muted")) +
+        nowCardHead("本周主线纸条 · NOW.md", badge("只读预览 · 冒险日记可编辑", "muted")) +
         '<textarea class="now-textarea" readonly aria-readonly="true" aria-label="本周主线纸条，只读预览">' + esc(state.diary.nowNote) + "</textarea>" +
         '<div class="now-foot">' +
           '<span class="now-stamp">最近更新：' + esc(d.summary.nowUpdatedAt ? formatStamp(d.summary.nowUpdatedAt) : "尚未在本次存档中编辑") + "</span>" +
@@ -463,16 +479,50 @@
     "</div>";
   }
 
-  function renderQuests(state, d) {
+  function pad2(n) {
+    return String(n).padStart(2, "0");
+  }
+
+  // S7.3：账本月份切换（YYYY-MM）。禁止未来月份，默认跟随真实当前月。
+  function safeLedgerMonth(ctx, currentMonth) {
+    var view = ctx && typeof ctx.ledgerMonth === "string" ? ctx.ledgerMonth : "";
+    if (!/^\d{4}-\d{2}$/.test(view) || view > currentMonth) return currentMonth;
+    return view;
+  }
+
+  function shiftMonthKey(key, delta) {
+    var parts = String(key || "").split("-");
+    var probe = new Date(Number(parts[0]), Number(parts[1]) - 1 + delta, 1);
+    if (Number.isNaN(probe.getTime())) return key;
+    return probe.getFullYear() + "-" + pad2(probe.getMonth() + 1);
+  }
+
+  function renderQuests(state, d, ctx) {
     var syncInfo = CM.sync && CM.sync.getInfo ? CM.sync.getInfo() : null;
     var ocrReady = Boolean(syncInfo && syncInfo.available && syncInfo.capabilities && syncInfo.capabilities.ocr);
-    // S7.2：账目列表只展示本月账目，历史月份仍保留在存档与 JSON 导出中。
+    // S7.3：月份切换只影响账本列表与该月小计，不改变状态页 / 预算 / 环形图使用的真实本月口径。
+    var currentMonth = d.monthKey;
+    var viewMonth = safeLedgerMonth(ctx, currentMonth);
+    var isHistoryMonth = viewMonth !== currentMonth;
     var monthItems = state.finance.ledger.filter(function (item) {
-      return String(item.date || "").slice(0, 7) === d.monthKey;
+      return String(item.date || "").slice(0, 7) === viewMonth;
     });
+    var viewSpent = monthItems.reduce(function (sum, item) { return sum + item.amountCents; }, 0);
+    var prevMonth = shiftMonthKey(viewMonth, -1);
+    var nextMonth = shiftMonthKey(viewMonth, 1);
+    var canNext = nextMonth <= currentMonth;
+    var monthBar = '<div class="month-bar" aria-label="账本月份切换">' +
+        '<button type="button" class="mini-btn" data-ledger-month="' + esc(prevMonth) + '" aria-label="查看上一月账目">‹ 上一月</button>' +
+        '<span class="month-label">' + esc(viewMonth) + (isHistoryMonth ? ' <span class="month-tag">历史</span>' : "") + "</span>" +
+        '<button type="button" class="mini-btn" data-ledger-month="' + esc(nextMonth) + '"' +
+          (canNext ? "" : " disabled") + ' aria-label="查看下一月账目">下一月 ›</button>' +
+        (isHistoryMonth
+          ? '<button type="button" class="mini-btn" data-ledger-month="' + esc(currentMonth) + '">回到本月</button>'
+          : "") +
+      "</div>";
     var ledgerRows = monthItems.map(function (item) {
       var source = seed.SOURCES[item.source] || "示例";
-      return '<li class="ledger-row">' +
+      return '<li class="ledger-row" data-ledger-row="' + esc(item.id) + '">' +
         '<span class="ledger-cat">' + esc(item.category) + "</span>" +
         '<span class="ledger-main"><span class="ledger-note">' + esc(item.note) + "</span>" +
         '<span class="ledger-date">' + esc(item.date) + " · " + esc(source) + "</span></span>" +
@@ -481,11 +531,16 @@
       "</li>";
     }).join("");
 
-    var categoryOptions = seed.CATEGORIES.map(function (name) {
+    // S7.3：分类下拉统一使用「内置 + 自定义」。
+    var categoryOptions = d.categoryNames.map(function (name) {
       return '<option value="' + esc(name) + '">' + esc(name) + "</option>";
     }).join("");
 
+    // S7.3：任务折叠状态只存在于前端会话内存（ctx.collapsedTasks），刷新后默认展开。
+    var collapsedMap = ctx && ctx.collapsedTasks ? ctx.collapsedTasks : {};
     var taskRows = state.tasks.map(function (task) {
+      var hasSteps = task.substeps.length > 0;
+      var collapsed = hasSteps && Boolean(collapsedMap[task.id]);
       var steps = task.substeps.map(function (step) {
         return '<div class="substep-row" data-step-row="' + esc(step.id) + '" data-step-task="' + esc(task.id) + '">' +
           '<input type="checkbox" data-step-toggle="' + esc(step.id) + '" data-step-task="' + esc(task.id) + '"' +
@@ -505,12 +560,18 @@
           "</label>" +
           '<span class="task-side">' +
             badge(task.xpGranted ? "已领XP" : "+" + task.xp + "XP", task.xpGranted ? "ok" : "") +
+            (hasSteps
+              ? '<button type="button" class="mini-btn task-collapse" data-task-collapse="' + esc(task.id) +
+                '" aria-expanded="' + (collapsed ? "false" : "true") + '" aria-label="' +
+                (collapsed ? "展开任务子步骤：" : "收起任务子步骤：") + esc(task.title) + '">' +
+                (collapsed ? "展开 " + task.substeps.length + " 步 ▼" : "收起 ▲") + "</button>"
+              : "") +
             '<button type="button" class="mini-btn" data-split-task="' + esc(task.id) + '" aria-label="按本地预设拆解任务：' + esc(task.title) + '">拆解</button>' +
             '<button type="button" class="row-x" data-del-task="' + esc(task.id) + '" aria-label="删除任务：' + esc(task.title) + '">×</button>' +
           "</span>" +
         "</div>" +
-        (steps ? '<div class="substep-list">' + steps + "</div>" : "") +
-        '<form class="step-add-form" data-step-task="' + esc(task.id) + '" autocomplete="off">' +
+        (steps ? '<div class="substep-list"' + (collapsed ? " hidden" : "") + ">" + steps + "</div>" : "") +
+        '<form class="step-add-form" data-step-task="' + esc(task.id) + '" autocomplete="off"' + (collapsed ? " hidden" : "") + ">" +
           '<input type="text" class="px-input" maxlength="' + CM.model.STEP_TEXT_MAX +
             '" placeholder="添加自定义步骤" aria-label="为任务添加自定义步骤">' +
           '<button type="submit" class="mini-btn">添加步骤</button>' +
@@ -521,9 +582,32 @@
     var studyXp = Math.max(0, Number(state.study.xpToday) || 0);
     var studyBadge = badge("今日学习 XP " + studyXp + "/" + seed.STUDY_XP_DAILY_CAP, studyXp >= seed.STUDY_XP_DAILY_CAP ? "warn" : "ok");
 
+    // S7.3：自定义分类管理入口（删除被占用分类时由模型层拒绝）。
+    var customCatRows = d.customCategories.map(function (name) {
+      return '<li class="cat-row"><span class="cat-name">' + esc(name) + "</span>" +
+        '<button type="button" class="row-x" data-del-cat="' + esc(name) + '" aria-label="删除自定义分类：' + esc(name) + '">×</button></li>';
+    }).join("");
+    var catBox = '<details class="cat-box">' +
+        "<summary>管理自定义分类 " + badge(d.customCategories.length + " 个", d.customCategories.length ? "ok" : "muted") + "</summary>" +
+        '<form class="cat-add-form" id="catForm" autocomplete="off">' +
+          '<input type="text" class="px-input" id="catName" maxlength="' + seed.CUSTOM_CATEGORY_MAX +
+            '" placeholder="新分类名，最多 ' + seed.CUSTOM_CATEGORY_MAX + ' 字" aria-label="新增自定义分类">' +
+          '<button type="submit" class="mini-btn">添加分类</button>' +
+        "</form>" +
+        '<ul class="cat-list">' + (customCatRows || '<li class="empty-note">还没有自定义分类</li>') + "</ul>" +
+        '<p class="disabled-hint">自定义分类只保存名称；仍被账目或学习规则引用时不能删除。</p>' +
+      "</details>";
+
+    var ledgerSummary = isHistoryMonth
+      ? '<div class="summary-line"><span>' + esc(viewMonth) + " 支出 <b>" + esc(money(viewSpent)) + "</b></span>" +
+        "<span>共 " + monthItems.length + " 笔</span></div>" +
+        '<p class="disabled-hint">历史月份只影响账本列表与该月小计，不改变状态页、预算和环形图的当前月口径。</p>'
+      : '<div class="summary-line"><span>本月已花 <b>' + esc(money(d.spent)) + "</b></span>" +
+        "<span>共 " + d.monthCount + " 笔 · 预算 " + esc(money(d.budget)) + "</span></div>";
+
     return '<div class="split-grid">' +
       '<article class="px-card">' +
-        cardHead("道具账本", badge("已花 " + money(d.spent), "ok")) +
+        cardHead("道具账本", badge((isHistoryMonth ? "当前月已花 " : "已花 ") + money(d.spent), "ok")) +
         '<form class="manual-form" id="manualForm" autocomplete="off">' +
           '<div class="form-field is-note">' +
             '<label class="form-label" for="manualNote">事由</label>' +
@@ -537,8 +621,14 @@
             '<label class="form-label" for="manualCategory">分类</label>' +
             '<select class="px-select" id="manualCategory">' + categoryOptions + "</select>" +
           "</div>" +
+          '<div class="form-field is-date">' +
+            '<label class="form-label" for="manualDate">日期</label>' +
+            '<input type="date" class="px-input" id="manualDate" value="' + esc(seed.todayISO(0)) +
+              '" max="' + esc(seed.todayISO(0)) + '">' +
+          "</div>" +
           '<button type="submit" class="px-btn primary" id="manualSubmit">记一笔</button>' +
         "</form>" +
+        catBox +
         '<details class="receipt-box">' +
           "<summary>小票模拟识别 " + badge("模拟 · 非 OCR", "honest") + "</summary>" +
           '<textarea id="receiptInput" class="receipt-input" rows="3" aria-label="小票文本，一行一笔" placeholder="一行一笔，例如：&#10;美式咖啡 9.9&#10;打印真题 24.5"></textarea>' +
@@ -558,10 +648,13 @@
             "</span>" +
           "</div>" +
         "</details>" +
-        '<div class="summary-line"><span>本月已花 <b>' + esc(money(d.spent)) + "</b></span>" +
-        "<span>共 " + d.monthCount + " 笔 · 预算 " + esc(money(d.budget)) + "</span></div>" +
-        '<ul class="ledger-list" data-scroll-key="ledger">' + (ledgerRows || '<li class="empty-note">本月还没有账目</li>') + "</ul>" +
-        '<p class="disabled-hint">仅展示本月账目，历史数据仍保留在存档和 JSON 导出中。</p>' +
+        monthBar +
+        ledgerSummary +
+        '<ul class="ledger-list" data-scroll-key="ledger">' +
+          (ledgerRows || '<li class="empty-note">' + (isHistoryMonth ? "该月还没有账目" : "本月还没有账目") + "</li>") +
+        "</ul>" +
+        '<p class="disabled-hint">' + (isHistoryMonth ? "仅展示 " + esc(viewMonth) + " 账目" : "仅展示本月账目") +
+          "，历史数据仍保留在存档和 JSON 导出中。</p>" +
       "</article>" +
 
       '<article class="px-card">' +
@@ -594,7 +687,13 @@
 
     var nowStamp = summary.nowUpdatedAt ? formatStamp(summary.nowUpdatedAt) : "尚未在本次存档中编辑";
 
-    var moodOptions = seed.MOODS.map(function (mood) {
+    // S7.3：心情候选 = 内置心情 + 历史日记里出现过的心情（去重），用户也可输入 1–4 字新心情。
+    var moodCandidates = seed.MOODS.slice();
+    state.diary.entries.forEach(function (entry) {
+      var value = typeof entry.mood === "string" ? entry.mood.trim() : "";
+      if (value && moodCandidates.indexOf(value) < 0) moodCandidates.push(value);
+    });
+    var moodOptions = moodCandidates.map(function (mood) {
       return '<option value="' + esc(mood) + '">' + esc(mood) + "</option>";
     }).join("");
 
@@ -628,7 +727,7 @@
       "</article>" +
 
       '<article class="px-card">' +
-        cardHead("本周主线 · NOW 纸条", badge("可编辑 · 落库", "ok")) +
+        nowCardHead("本周主线 · NOW 纸条", badge("可编辑 · 落库", "ok")) +
         '<label class="now-label" for="nowNoteInput">本周主线（最多 ' + seed.NOW_NOTE_MAX + ' 字）</label>' +
         '<textarea id="nowNoteInput" class="now-textarea now-editor" maxlength="' + seed.NOW_NOTE_MAX +
           '" aria-label="本周主线 NOW 纸条，可编辑">' + esc(state.diary.nowNote) + "</textarea>" +
@@ -645,7 +744,14 @@
         '<form class="diary-form" id="diaryForm" autocomplete="off">' +
           '<div class="form-field is-mood">' +
             '<label class="form-label" for="diaryMood">心情</label>' +
-            '<select class="px-select" id="diaryMood">' + moodOptions + "</select>" +
+            '<input type="text" class="px-input" id="diaryMood" list="moodOptions" maxlength="' + seed.MOOD_MAX +
+              '" value="记" aria-label="心情，可输入 1–' + seed.MOOD_MAX + ' 个字符">' +
+            '<datalist id="moodOptions">' + moodOptions + "</datalist>" +
+          "</div>" +
+          '<div class="form-field is-date">' +
+            '<label class="form-label" for="diaryDate">日期</label>' +
+            '<input type="date" class="px-input" id="diaryDate" value="' + esc(seed.todayISO(0)) +
+              '" max="' + esc(seed.todayISO(0)) + '">' +
           "</div>" +
           '<div class="form-field is-text">' +
             '<label class="form-label" for="diaryText">日记内容</label>' +
@@ -876,24 +982,23 @@
       "</article>" +
 
       '<article class="px-card">' +
-        cardHead("长期规矩与静默时段", badge("启用 " + d.ruleEnabled + "/" + d.ruleTotal, d.ruleEnabled ? "ok" : "muted")) +
-        '<p class="card-note rule-disclaimer">这里保存的是提醒规则文本，不会自动定时执行；当前群推送需手动点击按钮。</p>' +
+        cardHead("规矩备注与静默时段", badge(d.ruleTotal + " 条备注", d.ruleTotal ? "ok" : "muted")) +
+        '<p class="card-note rule-disclaimer">这里保存的是个人规矩文本和手动启用标记：不会被解析成自动条件，也不会自动定时执行或推送。</p>' +
+        '<p class="card-note rule-disclaimer">真正的定时推送是 S7.1「飞书每日简报」（由本机 Node 后端按设定时间发送）；分类自动学习规则位于「存档设置」。</p>' +
+        '<div class="io-actions rule-goto"><button type="button" class="px-btn" data-goto-tab="save">去存档设置看分类规则</button></div>' +
         '<div class="dnd-summary">' +
           '<span class="dnd-block"><span class="dnd-label">静默时段判定</span>' +
             '<span class="dnd-time">' + esc(state.messenger.dnd.start) + " — " + esc(state.messenger.dnd.end) + "</span></span>" +
-          '<span class="dnd-state">' + badge("当前 " + clock + " · " + (silentNow ? "静默中" : "可推送"), silentNow ? "warn" : "ok") + "</span>" +
+          '<span class="dnd-state">' + badge("当前 " + clock + " · " + (silentNow ? "静默中（仅落库）" : "非静默时段"), silentNow ? "warn" : "ok") + "</span>" +
         "</div>" +
-        '<p class="card-note">' + (silentNow
-          ? "当前处于静默时段：早报与提醒只落库到对话，不发送推送。"
-          : "当前不在静默时段：早报落库后标注为「允许推送」（仍为本地模拟）。") +
-          "跨零点的时段同样判定为静默。</p>" +
+        '<p class="card-note">当前静默判定只作用于本地「生成今日早报」的落库与静默标记；S7.1 已开启的飞书定时简报按服务端设定时间发送，当前不读取 messenger.dnd，不会拦截真实定时推送。跨零点的时段同样判定为静默。</p>' +
         '<form class="rule-add-form" id="ruleForm" autocomplete="off">' +
           '<input type="text" class="px-input" id="ruleText" maxlength="' + seed.RULE_TEXT_MAX +
             '" placeholder="新增长期规矩，例：每周日复盘本周支出（仅记录规则，不代表已创建定时任务）" aria-label="新增长期规矩">' +
           '<button type="submit" class="px-btn" id="ruleAddBtn">添加</button>' +
         "</form>" +
         '<ul class="rule-list" data-scroll-key="rules">' + (rules || '<li class="empty-note">暂无提醒规矩</li>') + "</ul>" +
-        '<p class="disabled-hint">这里只记录提醒规则文本，不会创建定时任务或自动推送；新增、启用/停用与删除均可撤销，删除二次确认。</p>' +
+        '<p class="disabled-hint">这里只记录规矩备注文本与手动启用标记，不会创建定时任务或自动推送；新增、启用/停用与删除均可撤销，删除二次确认。</p>' +
       "</article>" +
 
       '<article class="px-card">' +
@@ -1360,7 +1465,7 @@
     };
     var html = {
       status: renderStatus(state, d),
-      quests: renderQuests(state, d),
+      quests: renderQuests(state, d, ctx),
       diary: renderDiary(state, d),
       messenger: renderMessenger(state, d),
       save: renderSave(state, ctx)

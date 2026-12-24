@@ -1012,9 +1012,12 @@
     });
   }
 
-  function chat(message, summary) {
+  // S7.3：可选 categories 把「内置 + 自定义」分类带给服务端做提示与归一化白名单。
+  function chat(message, summary, categories) {
     if (!info.available) return Promise.resolve({ ok: false, available: false, error: info.lastError || "本地后端不可用" });
-    return request("POST", "/api/ai/chat", { message: message, summary: summary }, TIMEOUT_CHAT)
+    var body = { message: message, summary: summary };
+    if (Array.isArray(categories) && categories.length) body.categories = categories;
+    return request("POST", "/api/ai/chat", body, TIMEOUT_CHAT)
       .then(function (data) { return { ok: true, available: true, data: data }; })
       .catch(function (err) {
         info.lastError = describeError(err);
@@ -1022,9 +1025,11 @@
       });
   }
 
-  function receiptOcr(imageDataUrl) {
+  function receiptOcr(imageDataUrl, categories) {
     if (!info.available) return Promise.resolve({ ok: false, available: false, error: info.lastError || "本地后端不可用" });
-    return request("POST", "/api/ai/receipt-ocr", { image: imageDataUrl }, TIMEOUT_OCR)
+    var body = { image: imageDataUrl };
+    if (Array.isArray(categories) && categories.length) body.categories = categories;
+    return request("POST", "/api/ai/receipt-ocr", body, TIMEOUT_OCR)
       .then(function (data) { return { ok: true, available: true, data: data }; })
       .catch(function (err) {
         info.lastError = describeError(err);

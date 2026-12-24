@@ -9,8 +9,13 @@
     meta: null,
     selfCheckResult: null,
     undo: null,
-    syncConflict: null
+    syncConflict: null,
+    // S7.3：账本月份浏览（null 表示跟随真实当前月），只存在前端会话内存。
+    ledgerMonth: null
   };
+
+  // S7.3：任务折叠状态只保存在前端会话内存，不写入存档，刷新后默认展开。
+  var collapsedTasks = Object.create(null);
 
   var toastTimer = null;
   var confirmState = null;
@@ -287,7 +292,12 @@
     chatFollow = false;
     captureChatScroll();
     captureListScroll();
-    CM.render.renderAll(app.state, { selfCheck: app.selfCheckResult, syncConflict: app.syncConflict });
+    CM.render.renderAll(app.state, {
+      selfCheck: app.selfCheckResult,
+      syncConflict: app.syncConflict,
+      ledgerMonth: app.ledgerMonth,
+      collapsedTasks: collapsedTasks
+    });
     syncChrome();
     syncUndoBar();
     restoreChatScroll(follow);
@@ -428,6 +438,23 @@
     if (cfg.toast) toast(cfg.toast);
   }
 
+  // S7.3：账本日期只能是合法且不晚于今天的 YYYY-MM-DD，其余回退今天。
+  function pickLedgerDate(value) {
+    var today = todayIso();
+    if (!isIsoDate(value)) return today;
+    return value > today ? today : value;
+  }
+
+  // S7.3：新增账目后自动切到该账目所在月份，并精准定位到新行。
+  function focusLedgerEntry(entry) {
+    if (!entry) {
+      render({ revealInList: "ledger" });
+      return;
+    }
+    app.ledgerMonth = String(entry.date || "").slice(0, 7) || null;
+    render({ revealSelector: '[data-ledger-row="' + entry.id + '"]' });
+  }
+
   /* ---------- shell actions ---------- */
 
   function applySkin(skin) {
@@ -485,11 +512,16 @@
 
   /* ---------- S2: ledger writes ---------- */
 
-  function expenseFieldsHtml(draft, hintText) {
-    var options = seed.CATEGORIES.map(function (name) {
-      return '<option value="' + CM.render.esc(name) + '"' + (name === draft.category ? " selected" : "") + ">" +
+  // S7.3：所有用户可选分类的位置统一使用「内置 + 自定义」。
+  function categoryOptionList(selected) {
+    return CM.model.listCategories(app.state).map(function (name) {
+      return '<option value="' + CM.render.esc(name) + '"' + (name === selected ? " selected" : "") + ">" +
         CM.render.esc(name) + "</option>";
     }).join("");
+  }
+
+  function expenseFieldsHtml(draft, hintText) {
+    var options = categoryOptionList(draft.category);
 
     return '<div class="confirm-field"><label for="cfNote">事由</label>' +
         '<input type="text" class="px-input" id="cfNote" maxlength="40" value="' + CM.render.esc(draft.note) + '"></div>' +
@@ -581,7 +613,8 @@
 
   function handleNlSubmit(text) {
     var learnedRules = app.state.finance.learnedRules;
-    var parsed = CM.parser.parseNl(text, { learnedRules: learnedRules });
+    var categories = CM.model.listCategories(app.state);
+    var parsed = CM.parser.parseNl(text, { learnedRules: learnedRules, categories: categories });
 
     if (parsed.kind === "unknown") {
       showNlNote("未写入：" + parsed.message);
@@ -622,7 +655,8 @@
         originalNote: parsed.draft.note,
         finalNote: value.note,
         originalCategory: parsed.draft.category,
-        finalCategory: value.category
+        finalCategory: value.category,
+        categories: categories
       });
       var result = CM.model.addLedger(app.state, {
         note: value.note,
@@ -644,7 +678,7 @@
 
       setUndo("自然语言 · " + result.entry.note + " " + money(result.entry.amountCents), ops);
       saveState();
-      render();
+      focusLedgerEntry(result.entry);
       var input = qs("nlInput");
       if (input) input.value = "";
       showNlNote("已写入账本：" + result.entry.note + " " + money(result.entry.amountCents) +
@@ -658,6 +692,7 @@
     var noteEl = qs("manualNote");
     var amountEl = qs("manualAmount");
     var catEl = qs("manualCategory");
+    var dateEl = qs("manualDate");
 
     var note = noteEl ? noteEl.value.trim() : "";
     if (!note) {
@@ -676,19 +711,21 @@
     }
 
     var category = catEl ? catEl.value : "";
-    var detected = CM.parser.detectCategory(note, app.state.finance.learnedRules);
+    var categories = CM.model.listCategories(app.state);
+    var detected = CM.parser.detectCategory(note, app.state.finance.learnedRules, categories);
     var builtRule = CM.model.buildLearnedRule({
       originalNote: note,
       finalNote: note,
       originalCategory: detected,
-      finalCategory: category
+      finalCategory: category,
+      categories: categories
     });
 
     var result = CM.model.addLedger(app.state, {
       note: note,
       amountCents: amount.cents,
       category: category,
-      date: todayIso(),
+      date: pickLedgerDate(dateEl ? dateEl.value : ""),
       source: "manual"
     });
     if (!result.ok) {
@@ -700,7 +737,7 @@
     var learned = applyLearnedRule(builtRule, ops);
     setUndo("手动 · " + result.entry.note + " " + money(result.entry.amountCents), ops);
     saveState();
-    render({ revealInList: "ledger" });
+    focusLedgerEntry(result.entry);
     showNlNote("手动记账：" + result.entry.note + " " + money(result.entry.amountCents) + " 已写入道具账本" + learned + "。");
     toast("已记一笔 " + money(result.entry.amountCents) + (learned ? " · 已学习规则" : "（可撤销）"));
   }
@@ -737,10 +774,7 @@
 
   function receiptFieldsHtml(items, metaText) {
     var rows = items.map(function (item, index) {
-      var options = seed.CATEGORIES.map(function (name) {
-        return '<option value="' + CM.render.esc(name) + '"' + (name === item.category ? " selected" : "") + ">" +
-          CM.render.esc(name) + "</option>";
-      }).join("");
+      var options = categoryOptionList(item.category);
       return '<div class="confirm-item" data-item-row="' + index + '" data-orig-note="' + CM.render.esc(item.note) +
           '" data-orig-cat="' + CM.render.esc(item.category) + '">' +
         '<label class="confirm-item-check"><input type="checkbox" class="cf-keep" checked aria-label="写入第 ' + (index + 1) + ' 条"></label>' +
@@ -800,12 +834,14 @@
 
       var written = [];
       var builtRules = [];
+      var categories = CM.model.listCategories(app.state);
       value.items.forEach(function (item) {
         var built = CM.model.buildLearnedRule({
           originalNote: item.originalNote,
           finalNote: item.note,
           originalCategory: item.originalCategory,
-          finalCategory: item.category
+          finalCategory: item.category,
+          categories: categories
         });
         var result = CM.model.addLedger(app.state, {
           note: item.note,
@@ -838,7 +874,7 @@
       var totalWritten = written.reduce(function (sum, entry) { return sum + entry.amountCents; }, 0);
       setUndo("小票 · " + written.length + " 笔 " + money(totalWritten), ops);
       saveState();
-      render({ revealInList: "ledger" });
+      focusLedgerEntry(written[0]);
       var box = qs("receiptInput");
       if (box) box.value = "";
       var ocrFile = qs("ocrFile");
@@ -938,7 +974,7 @@
     toast("正在识别小票…");
 
     compressReceiptImage(file).then(function (dataUrl) {
-      return CM.sync.receiptOcr(dataUrl);
+      return CM.sync.receiptOcr(dataUrl, CM.model.listCategories(app.state));
     }).then(function (res) {
       if (!res.ok || !res.data || !res.data.ok) {
         var reason = (res.data && res.data.error) || res.error || "OCR 失败";
@@ -992,7 +1028,7 @@
       { kind: "ledger-remove", id: result.entry.id }
     ]);
     saveState();
-    render({ revealInList: "ledger" });
+    focusLedgerEntry(result.entry);
     showNlNote(key + " 键已记一笔：" + result.entry.note + " " + money(result.entry.amountCents) + "。可在下方撤销。");
     toast(key + " 键：已记录 " + money(result.entry.amountCents) + "（可撤销）");
   }
@@ -1045,8 +1081,18 @@
       return;
     }
     saveState();
-    render();
+    // S7.3：新增步骤后自动展开该任务并定位到任务行。
+    delete collapsedTasks[taskId];
+    render({ revealSelector: '[data-task-row="' + taskId + '"]' });
     toast("已拆解 " + result.added + " 个子任务（每个 +" + seed.SUBSTEP_XP + "XP）");
+  }
+
+  // S7.3：任务折叠只在前端内存切换，不写存档、不触发撤销。
+  function onTaskCollapse(taskId) {
+    if (!taskId) return;
+    if (collapsedTasks[taskId]) delete collapsedTasks[taskId];
+    else collapsedTasks[taskId] = true;
+    render();
   }
 
   /* ---------- S7.2: 任务 / 自定义子步骤录入与删除 ---------- */
@@ -1136,6 +1182,8 @@
       return;
     }
 
+    // S7.3：新增步骤后自动展开该任务，并精准定位到新步骤行。
+    delete collapsedTasks[taskId];
     commitWrite({
       undo: {
         label: "子步骤 · " + result.step.text,
@@ -1175,6 +1223,69 @@
         },
         note: "已删除子步骤「" + result.step.text + "」，可在下方撤销恢复。",
         toast: "已删除子步骤（可撤销）"
+      });
+    });
+  }
+
+  /* ---------- S7.3: 账本月份浏览与自定义分类 ---------- */
+
+  // 月份切换只影响账本列表与该月小计；不允许切到未来月份。
+  function onLedgerMonth(targetMonth) {
+    var currentMonth = todayIso().slice(0, 7);
+    var next = typeof targetMonth === "string" ? targetMonth : currentMonth;
+    if (!/^\d{4}-\d{2}$/.test(next) || next > currentMonth) next = currentMonth;
+    app.ledgerMonth = next === currentMonth ? null : next;
+    render();
+  }
+
+  function onCatAdd(event) {
+    if (event) event.preventDefault();
+    var input = qs("catName");
+    var name = input ? input.value : "";
+
+    var probe = cloneState(app.state);
+    var check = CM.model.addCustomCategory(probe, name);
+    if (!check.ok) {
+      toast(check.error);
+      showNlNote("新增分类未写入：" + check.error);
+      if (input) input.focus();
+      return;
+    }
+
+    var result = CM.model.addCustomCategory(app.state, name);
+    if (!result.ok) {
+      toast("新增分类失败：" + result.error);
+      return;
+    }
+
+    commitWrite({
+      undo: { label: "分类 · " + result.name, ops: [{ kind: "custom-category-remove", name: result.name }] },
+      note: "已新增自定义分类「" + result.name + "」，记账分类下拉已同步，可在下方撤销。",
+      toast: "已新增分类（可撤销）"
+    });
+  }
+
+  function onCatDelete(name) {
+    askConfirm({
+      mandatory: true,
+      title: "删除自定义分类",
+      body: "「" + name + "」将从自定义分类列表移除；若仍被账目或学习规则引用，模型会拒绝删除。删除后可单步撤销。",
+      okText: "确认删除"
+    }).then(function (ok) {
+      if (!ok) return;
+      var result = CM.model.removeCustomCategory(app.state, name);
+      if (!result.ok) {
+        toast(result.error);
+        showNlNote("删除分类失败：" + result.error);
+        return;
+      }
+      commitWrite({
+        undo: {
+          label: "删除分类 · " + result.name,
+          ops: [{ kind: "custom-category-restore", name: result.name, index: result.index }]
+        },
+        note: "已删除自定义分类「" + result.name + "」，可在下方撤销恢复。",
+        toast: "已删除分类（可撤销）"
       });
     });
   }
@@ -1234,11 +1345,13 @@
     if (event) event.preventDefault();
     var textEl = qs("diaryText");
     var moodEl = qs("diaryMood");
+    var dateEl = qs("diaryDate");
     var text = textEl ? textEl.value : "";
     var mood = moodEl ? moodEl.value : "记";
+    var date = pickLedgerDate(dateEl ? dateEl.value : "");
 
     var probe = cloneState(app.state);
-    var check = CM.model.addDiaryEntry(probe, { text: text, mood: mood, date: todayIso() });
+    var check = CM.model.addDiaryEntry(probe, { text: text, mood: mood, date: date });
     if (!check.ok) {
       toast(check.error);
       showNlNote("手动日记未写入：" + check.error);
@@ -1246,16 +1359,18 @@
       return;
     }
 
+    var dateNote = check.entry.date === todayIso() ? "" : "日期 " + check.entry.date + " · ";
     askConfirm({
       title: "写入手动日记",
-      body: "心情「" + check.entry.mood + "」：" + check.entry.text + "（" + check.entry.text.length + " 字，仅存手动日记，不复制账目明细）",
+      body: dateNote + "心情「" + check.entry.mood + "」：" + check.entry.text + "（" + check.entry.text.length +
+        " 字，仅存手动日记，不复制账目明细）",
       okText: "写入日记"
     }).then(function (ok) {
       if (!ok) {
         showNlNote("已取消：手动日记没有写入。");
         return;
       }
-      var result = CM.model.addDiaryEntry(app.state, { text: text, mood: mood, date: todayIso() });
+      var result = CM.model.addDiaryEntry(app.state, { text: text, mood: mood, date: date });
       if (!result.ok) {
         toast("日记写入失败：" + result.error);
         return;
@@ -1706,7 +1821,7 @@
     var info = CM.sync && CM.sync.getInfo ? CM.sync.getInfo() : null;
     if (info && info.available && info.capabilities.ai) {
       showNlNote("正在请求大模型（本地服务代理）…");
-      CM.sync.chat(value, chatSummary()).then(function (res) {
+      CM.sync.chat(value, chatSummary(), CM.model.listCategories(app.state)).then(function (res) {
         if (res.ok && res.data && res.data.ok && !res.data.fallback) {
           handleAiReply(value, res.data);
           return;
@@ -2581,8 +2696,9 @@
     if (!seed.SCENARIOS[state.settings.scenario]) refIssues.push("档位非法：" + state.settings.scenario);
     if (!seed.CHANNELS[state.messenger.channel]) refIssues.push("消息渠道非法：" + state.messenger.channel);
     if (!isClock(state.messenger.dnd.start) || !isClock(state.messenger.dnd.end)) refIssues.push("静默时段格式非法");
+    var allowedCategoryNames = CM.model.listCategories(state);
     state.finance.ledger.forEach(function (item) {
-      if (seed.CATEGORIES.indexOf(item.category) < 0) refIssues.push("账目分类非法：" + item.id);
+      if (allowedCategoryNames.indexOf(item.category) < 0) refIssues.push("账目分类非法：" + item.id);
       if (!isIsoDate(item.date)) refIssues.push("账目日期非法：" + item.id);
       if (!seed.SOURCES[item.source]) refIssues.push("账目来源非法：" + item.id);
     });
@@ -3646,6 +3762,48 @@
     }
     push("S7.2 长列表与订阅任务录入", listOk, listDetail);
 
+    // S7.3：自定义分类 / 补记日期与月份浏览 / 任务折叠 / 日记自定义心情 / NOW 星标与传令鸟诚实文案
+    var s73Ok = false;
+    var s73Detail = "S7.3 能力不可用";
+    try {
+      var probe73 = clone();
+      // 自检用副本：挑一个当前不存在的分类名，避免真实存档已有同名分类时误判失败。
+      var probeName73 = "自检分类";
+      for (var p73 = 1; p73 <= 9 && CM.model.listCategories(probe73).indexOf(probeName73) >= 0; p73++) {
+        probeName73 = "自检分类" + p73;
+      }
+      var catAdd73 = CM.model.addCustomCategory(probe73, probeName73);
+      var catDup73 = CM.model.addCustomCategory(probe73, "餐饮");
+      var catLong73 = CM.model.addCustomCategory(probe73, "一二三四五六七八九");
+      var catLedger73 = CM.model.addLedger(probe73, {
+        note: "S7.3 自检", amountCents: 100, category: probeName73, date: seed.todayISO(-2)
+      });
+      var catBlocked73 = CM.model.removeCustomCategory(probe73, probeName73);
+      var moodBad73 = CM.model.addDiaryEntry(probe73, { text: "S7.3 自检", mood: "超长心情文本" });
+      var moodNew73 = CM.model.addDiaryEntry(probe73, { text: "S7.3 自检", mood: "乐", date: seed.todayISO(-2) });
+      var model73Ok = catAdd73.ok && !catDup73.ok && !catLong73.ok && catLedger73.ok &&
+        !catBlocked73.ok && !moodBad73.ok && moodNew73.ok &&
+        CM.model.listCategories(probe73).indexOf(probeName73) >= 0;
+      var ui73Ok = Boolean(document.querySelector("#manualDate")) &&
+        Boolean(document.querySelector("#diaryDate")) &&
+        Boolean(document.querySelector("datalist#moodOptions")) &&
+        document.querySelectorAll("[data-ledger-month]").length >= 2 &&
+        Boolean(document.querySelector("[data-task-collapse]")) &&
+        Boolean(document.querySelector(".now-star")) &&
+        Boolean(document.querySelector('[data-goto-tab="save"]'));
+      var messengerNode = qs("panel-messenger");
+      var messengerText = messengerNode ? String(messengerNode.textContent || "") : "";
+      var copy73Ok = messengerText.indexOf("规矩备注与静默时段") >= 0 &&
+        messengerText.indexOf("不会被解析成自动条件") >= 0 &&
+        messengerText.indexOf("当前不读取 messenger.dnd") >= 0;
+      s73Ok = model73Ok && ui73Ok && copy73Ok;
+      s73Detail = "自定义分类=" + model73Ok + " / 补记日期与月份条=" + ui73Ok +
+        " / 传令鸟诚实文案=" + copy73Ok + " / NOW 星标=" + Boolean(document.querySelector(".now-star"));
+    } catch (err) {
+      s73Detail = "S7.3 自检异常：" + err.message;
+    }
+    push("S7.3 自定义分类与补记日期", s73Ok, s73Detail);
+
     var ok = checks.every(function (check) { return check.pass; });
     var result = { ok: ok, checks: checks, checkedAt: nowIso() };
 
@@ -3784,6 +3942,10 @@
           onTaskAdd(event);
           return;
         }
+        if (form.id === "catForm") {
+          onCatAdd(event);
+          return;
+        }
         if (form.classList && form.classList.contains("step-add-form")) {
           onStepAdd(event);
         }
@@ -3806,6 +3968,27 @@
       questsPanel.addEventListener("click", function (event) {
         var target = event.target;
         if (!target || !target.closest) return;
+
+        var monthBtn = target.closest("[data-ledger-month]");
+        if (monthBtn) {
+          event.preventDefault();
+          onLedgerMonth(monthBtn.getAttribute("data-ledger-month"));
+          return;
+        }
+
+        var collapseBtn = target.closest("[data-task-collapse]");
+        if (collapseBtn) {
+          event.preventDefault();
+          onTaskCollapse(collapseBtn.getAttribute("data-task-collapse"));
+          return;
+        }
+
+        var delCatBtn = target.closest("[data-del-cat]");
+        if (delCatBtn) {
+          event.preventDefault();
+          onCatDelete(delCatBtn.getAttribute("data-del-cat"));
+          return;
+        }
 
         var delBtn = target.closest("[data-del-ledger]");
         if (delBtn) {
@@ -3927,6 +4110,14 @@
       messengerPanel.addEventListener("click", function (event) {
         var target = event.target;
         if (!target || !target.closest) return;
+
+        // S7.3：传令鸟面板补上 data-goto-tab 页签跳转（去存档设置看分类规则）。
+        var gotoBtn = target.closest("[data-goto-tab]");
+        if (gotoBtn) {
+          event.preventDefault();
+          setTab(gotoBtn.getAttribute("data-goto-tab"));
+          return;
+        }
 
         var channelBtn = target.closest("[data-channel]");
         if (channelBtn) {
