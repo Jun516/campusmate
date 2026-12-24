@@ -1,13 +1,200 @@
-# CampusMate S7.1 · 本地完整集成说明
+# CampusMate · 本地优先的校园管家（S8.2）
 
 CampusMate 是 TRAE 创造力大赛的像素掌机风校园记账 / 学习 / 待办 Demo。
-前端仍是零依赖原生 HTML/CSS/JS：双击 `index.html` 或 `python -m http.server` 即可运行；
-S6 增加一个**可选的**本地 Node 后端，用来提供 SQLite 状态同步、大模型代理、小票 OCR 与飞书 / QQ 单向手动推送；
-S7.1 在此基础上增加**飞书每日定时简报**（由本机 Node 进程调度，不是云端定时任务）。
+前端是零构建的原生 HTML/CSS/JS：双击 `index.html` 或用静态服务器即可运行；
+可选的本机 Node 后端提供 SQLite 状态同步、大模型代理、飞书 / QQ 推送、微信实验网关与定时巡检。
 
-- 纯静态（`file://`）模式功能不受影响，继续使用浏览器 localStorage。
-- 未配置 AI / OCR / Webhook 时全部自动降级，不会白屏、不会发请求、不会报错。
-- 大模型与 OCR 只能生成「待确认草稿」，任何账务写入仍必须经过统一确认卡。
+- 纯静态（`file://`）模式可直接体验界面和浏览器本地记账，数据保存在当前浏览器 localStorage。
+- 未配置 AI / Webhook / QQ / 微信时全部自动降级，不会白屏，也不会伪造发送成功。
+- 大模型和微信只能生成「待确认草稿」，账务写入仍必须经过统一确认。
+- 当前版本是**单用户、本机优先**应用，不是公网多租户 SaaS；云服务器常驻请优先使用 SSH 隧道访问。
+
+## 0. 快速开始、离线使用与云部署
+
+### 0.1 只想打开演示界面
+
+不需要安装 Node，也不需要启动后端：
+
+1. 下载或克隆仓库后进入 `campusmate/` 目录。
+2. 直接双击 `index.html`；如果浏览器限制本地脚本，可在该目录运行：
+
+```powershell
+python -m http.server 4173
+```
+
+3. 打开 <http://127.0.0.1:4173/>。
+
+此模式使用浏览器 localStorage，适合演示记账、任务、日记、预算、导出和本地规则问答。清除浏览器站点数据、更换浏览器或更换电脑后，数据不会自动同步；重要数据请在「存档设置」中导出 JSON 备份。
+
+### 0.2 完整本机模式（推荐演示真实同步与推送）
+
+需要 Node.js 22.5+（推荐 22.18+；低版本会自动使用 JSON 文件存储）。
+
+Windows PowerShell：
+
+```powershell
+cd campusmate
+npm install
+Copy-Item .env.example .env   # 不填密钥也能启动
+node server/index.js
+```
+
+macOS / Linux：
+
+```bash
+cd campusmate
+npm install
+cp .env.example .env          # 不填密钥也能启动
+node server/index.js
+```
+
+启动后打开 <http://127.0.0.1:4180/>。在「存档设置 → 集成配置」中填写模型、飞书、QQ 或微信开关，保存后按提示重启 Node 进程；也可以直接编辑 `.env` 后重启。
+
+修改 `server/` 下的代码、拉取新版本或修改 `.env` 后，必须在运行 Node 的终端按 `Ctrl+C` 停止旧进程，再重新执行 `node server/index.js`。浏览器建议用 `Ctrl+F5` 强制刷新。
+
+### 0.3 断网或离线时还能做什么
+
+| 能力 | 离线是否可用 | 说明 |
+|---|---:|---|
+| 页面、记账、任务、日记、预算、分类、导出 | 可用 | 纯前端功能不依赖 CDN；首次取得源码后即可本地运行。 |
+| 浏览器 localStorage 存档 | 可用 | 只属于当前浏览器和站点来源，清理站点数据前请导出备份。 |
+| 本机 SQLite / JSON 同步 | 可用 | Node 后端和数据文件都在本机，不要求外网。 |
+| 本地规则问答 | 可用 | 未配置或无法连接大模型时，自动回退到内置解析与本地回答。 |
+| 云端大模型、飞书、QQ、微信 iLink | 不可用 | 这些是外部服务，需要网络和有效凭证；失败不会破坏本地账本。 |
+| 本机定时简报 / 自动巡检 | 条件可用 | 由当前 Node 进程调度；电脑休眠、关机或退出进程后不会发送。 |
+| 本地模型服务 | 取决于模型地址 | 如果 Base URL 指向 `http://127.0.0.1:端口` 的本机模型，则模型能力也可离线使用。 |
+
+`npm install` 只在首次安装依赖或依赖变化时需要联网；当前唯一运行依赖是 `qrcode`，用于把微信登录内容渲染成二维码。未安装它时服务仍可启动，只会显示原始扫码内容。
+
+### 0.4 手机或同一局域网设备临时访问
+
+服务出于安全考虑只监听 `127.0.0.1`，状态和集成配置接口也会拒绝非回环请求。**不要简单把 `CAMPUSMATE_HOST` 改成 `0.0.0.0` 后直接暴露到局域网或公网。**
+
+推荐使用加密隧道：
+
+- Android 手机通过 USB 访问电脑服务时，可使用 `adb reverse tcp:4180 tcp:4180`，然后在手机浏览器打开 `http://127.0.0.1:4180/`。
+- 云服务器或开启 SSH 的电脑，可在本地执行 `ssh -N -L 4180:127.0.0.1:4180 用户@服务器地址`，再访问本机 <http://127.0.0.1:4180/>。
+- iPhone 可使用支持本地端口转发的 SSH 客户端连接同一隧道。
+
+### 0.5 部署到云服务器长期运行（高级，当前推荐 SSH 隧道）
+
+如果希望电脑关机后仍由服务器执行飞书定时简报、自动巡检或微信长轮询，可以把 Node 服务部署到长期在线的 Linux 云服务器。当前版本没有账号体系、HTTPS 域名登录和多租户隔离，因此**不建议直接开放 4180 端口或绑定 `0.0.0.0`**；下面的方式让服务继续只监听服务器回环地址，再通过 SSH 隧道访问。
+
+以下以 Ubuntu / Debian 为例。
+
+1. 安装 Node.js 22：
+
+```bash
+curl -fsSL https://deb.nodesource.com/setup_22.x | sudo -E bash -
+sudo apt-get install -y nodejs
+```
+
+2. 拉取代码并安装依赖：
+
+```bash
+sudo useradd -r -m -d /opt/campusmate -s /usr/sbin/nologin campusmate || true
+sudo mkdir -p /opt/campusmate
+sudo chown -R "$USER:$USER" /opt/campusmate
+git clone https://github.com/Jun516/campusmate.git /opt/campusmate
+cd /opt/campusmate/campusmate
+npm install --omit=dev
+cp .env.example .env
+chmod 600 .env
+```
+
+3. 编辑 `.env`，至少设置一个长随机本地令牌，并保持回环监听：
+
+```bash
+nano .env
+```
+
+关键配置：
+
+```dotenv
+CAMPUSMATE_HOST=127.0.0.1
+CAMPUSMATE_PORT=4180
+CAMPUSMATE_LOCAL_TOKEN=换成一段足够长的随机字符串
+CAMPUSMATE_DATA_DIR=server/data
+```
+
+飞书、QQ、模型和微信配置也写在同一个 `.env` 中；配置项含义见本文第 3 节和第 7 节。
+
+4. 让数据目录属于服务用户，并创建 systemd 服务：
+
+```bash
+sudo chown -R campusmate:campusmate /opt/campusmate
+sudo tee /etc/systemd/system/campusmate.service > /dev/null <<'EOF'
+[Unit]
+Description=CampusMate single-user backend
+After=network.target
+
+[Service]
+Type=simple
+User=campusmate
+WorkingDirectory=/opt/campusmate/campusmate
+ExecStart=/usr/bin/node server/index.js
+Restart=on-failure
+RestartSec=3
+Environment=NODE_ENV=production
+
+[Install]
+WantedBy=multi-user.target
+EOF
+
+sudo systemctl daemon-reload
+sudo systemctl enable --now campusmate
+sudo systemctl status campusmate --no-pager
+journalctl -u campusmate -n 80 --no-pager
+```
+
+5. 在自己的电脑上建立 SSH 隧道：
+
+```bash
+ssh -N -L 4180:127.0.0.1:4180 你的登录用户@服务器公网IP
+```
+
+保持该终端运行，然后打开 <http://127.0.0.1:4180/>。如果设置了 `CAMPUSMATE_LOCAL_TOKEN`，页面提示令牌错误时，在浏览器控制台执行一次后刷新：
+
+```js
+localStorage.setItem("campusmate_trae_v1_local_token", "与服务器 .env 中相同的令牌");
+location.reload();
+```
+
+通过 SSH 隧道访问时，集成配置接口看到的来源仍是服务器本机回环地址，因此可以在网页中保存配置；保存后执行 `sudo systemctl restart campusmate` 重启服务。
+
+6. 更新版本：
+
+```bash
+cd /opt/campusmate
+git pull
+cd campusmate
+npm install --omit=dev
+sudo systemctl restart campusmate
+```
+
+7. 备份。优先使用网页「存档设置」中的导出功能；如需备份服务端 SQLite / JSON 和运行状态，可短暂停服后打包：
+
+```bash
+sudo systemctl stop campusmate
+sudo tar -czf "campusmate-backup-$(date +%F).tar.gz" \
+  -C /opt/campusmate/campusmate server/data .env
+sudo systemctl start campusmate
+```
+
+备份包包含账本和 `.env` 密钥，应加密保存，不要提交到 Git 或公网网盘。
+
+> 暂不提供 Docker 镜像、一键云部署脚本、公网域名登录、HTTPS 反向代理配置或多用户隔离。若以后要让其他人直接通过域名访问，需要先增加正式鉴权、HTTPS、按用户隔离数据，并重新评估集成配置写 `.env` 的管理员权限；当前不要把 4180 端口加入云安全组。
+
+### 0.6 飞书、QQ、微信和模型配置入口
+
+本机或 SSH 隧道访问时，可在「存档设置 → 集成配置」中维护：
+
+- **模型 API**：Base URL、API Key、文本模型；未配置时使用本地规则问答。
+- **飞书机器人**：自定义机器人 Webhook 与可选签名密钥；关键词策略中保留 `CampusMate`。
+- **QQ 机器人**：AppID、AppSecret、目标群 OpenID；QQ 主动消息受官方频控和额度限制。
+- **微信网关**：实验开关与 iLink 服务地址；启用并重启后，在传令鸟页面扫码和配对。
+
+网页保存的是服务端 `.env`，不会写入浏览器存档或导出文件；保存后需要重启 Node。视觉模型字段已从网页配置中心移除，如使用旧的小票 OCR 兼容接口，可在 `.env` 中手动设置 `CAMPUSMATE_VISION_MODEL`。
 
 ## 1. 环境要求
 
@@ -445,7 +632,7 @@ CM.debug.selfCheck()   // 控制台执行，返回全部 44 项检查与通过�
 
 S7.1 新增的**飞书每日定时简报是本机 Node 调度，不是云端定时任务**：由 `node server/index.js` 进程每 30 秒检查本机时间，到点且当天尚未成功发送时执行一次。关闭终端、电脑休眠或退出服务后不会发送；错过当天时间不补发（可点「立即发送今日简报」）；当天成功后不重发。
 
-需要稳定、与个人电脑无关的定时，应把服务部署到长期运行的云服务器（本阶段不包含云端部署、公网回调与云端 cron）。
+需要稳定、与个人电脑无关的定时，可按第 0.5 节把单用户服务部署到长期运行的云服务器，并通过 SSH 隧道访问。当前不支持直接开放公网端口、公网回调或多用户云端 cron。
 
 **不在本阶段**：QQ 定时调度（仍只有手动测试 / 摘要推送）、微信 iLink 定时主动推送、自然语言周期规则（“每周日复盘”等仍只是规则记录）、阈值实时预警。
 
@@ -463,11 +650,11 @@ S7.1 新增的**飞书每日定时简报是本机 Node 调度，不是云端定�
 - **S6.6**：微信受限大模型问答与记账意图草稿。固定命令 / 只读查询 / parser 记账优先，其余自然语言才调用 `server/ai.js` 的受限 `wechatReply`；模型只能返回自然语言或 `suggestion`，suggestion 仍转成 pending 草稿并要求「确认 编号」；上下文仅为服务端派生摘要 + 内存中最近 6 轮；模型不可用 / 超时 / 非法 JSON 时回退本地规则或帮助；`context_token` 改为仅内存缓存。
 - **S6.6.1**：微信网关运行数据写入稳定性。唯一临时名 + 原子 rename，`EPERM` / `EBUSY` / `EACCES` 最多 5 次重试并清理临时文件；持久化错误与 iLink 协议错误分开暴露（`storageError*`），配对码等写入失败会明确提示；不改变微信记账、模型边界与同步锁。
 - **S7.1**：飞书每日定时主动推送（本机 Node 调度）。包含 `server/briefing.js` 简报纯函数（复用 `render.derive` / `briefLines` 口径，只读 state）、`server/push-scheduler.js`（30 秒 tick、当天去重、1/5/15/30/60 分钟退避、当天最多 5 次、认证/配置类错误当天停试、临时文件 + rename 持久化到 `server/data/push-schedule.json`）、`GET/PUT /api/notify/schedule` 与 `POST /api/notify/schedule/run-now`、前端定时卡片（时间输入、保存、立即发送、状态与脱敏错误、插电说明）；不改 QQ / 飞书手动推送协议与微信网关逻辑。
-- **不包含**：企业微信、公众号、Server酱、QQ 入站 / WebSocket / Webhook、微信群机器人、朋友圈、图片 / OCR 入站、语音消息、QQ 定时与微信定时主动推送、自然语言 cron 规则、阈值实时预警、云端部署或公网回调；不改 SQLite 业务 schema（仍 v6）、金额整数分、XP、S6.5 乐观锁、既有记账 / 推送协议；不开放模型执行删除、任务勾选、日记、导入、恢复或整份状态覆盖。
+- **不包含**：企业微信、公众号、Server酱、QQ 入站 / WebSocket / Webhook、微信群机器人、朋友圈、图片 / OCR 入站、语音消息、QQ 定时与微信定时主动推送、自然语言 cron 规则、阈值实时预警、一键公网多用户部署或公网回调；不改 SQLite 业务 schema（仍 v6）、金额整数分、XP、S6.5 乐观锁、既有记账 / 推送协议；不开放模型执行删除、任务勾选、日记、导入、恢复或整份状态覆盖。
 
 ## 15. 已知限制
 
-1. 单用户本地模式，无账号体系、无云端部署、无多端冲突合并。
+1. 单用户本地优先模式，无账号体系、无多租户隔离、无一键公网域名部署、无多端字段级冲突合并；云服务器常驻需自行按第 0.5 节通过 SSH 隧道运维。
 2. 学习规则只按关键词包含匹配，不做分词、模糊匹配或上下文推断。
 3. OCR 依赖视觉模型质量；低质图片可能只识别出部分条目，需在确认卡手动补齐。
 4. `node:sqlite` 在 Node 22 为实验特性；低版本自动退化为 JSON 文件存储。
