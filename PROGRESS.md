@@ -1257,3 +1257,39 @@
 
 - 修改：`campusmate/js/app.js`（`app.alert.input`、onAlertParse / onAlertDraftConfirm / onAlertDraftCancel / input 事件）、`campusmate/js/render.js`（输入 value 与字数来自 alertCtx.input）、`campusmate/scripts/verify-core.cjs`、`campusmate/README.md`、`PROGRESS.md`、`HANDOFF.md`
 - 未改：服务端解析协议、评估规则、数据结构、S7.1–S7.5.2、`SCHEMA_VERSION`（仍 6）、依赖与数据库
+
+---
+
+## S7.7 统一规矩录入、AI 解析标签与手动检查收口
+
+- 日期：2026-12-24；基线 S7.6 + S7.6.1（提交 `dd59756`）；改动前 core 368、server 288
+- 范围调整：取消 S7.6 的独立「智能预警规则」录入卡片，规矩只在「规矩备注与静默时段」里新增；**自动巡检、定时评估、命中推送全部顺延到 S7.8**，本轮未实现。未升级 `SCHEMA_VERSION`（仍 6），无新依赖、无数据库表，未改 S7.1 调度器 / holdDate / reset-today / QQ / 微信 / 简报拼接。
+
+### 已实现
+
+1. **规矩字段**：`rules[]` 每项增加 `parseStatus`（ready / note / failed）、`condition`、`parseMessage`、`parsedAt`；旧数据缺字段按 `note`；`note` / `failed` 的 condition 恒为 null；condition 只保留通过白名单的字段。
+2. **统一录入**：`onRuleAdd()` 在用户确认后先调 `CM.sync.parseAlertRule(text)`，期间按钮禁用并显示「识别中…」，解析完成后只执行一次 `addRule + commitWrite`。合法 draft → ready；unsupported → note；未配置 / 超时 / 5xx / 非法 → failed，原文照常保存。取消确认时不请求解析、不写入。
+3. **重新识别**：新增 `onRuleReparse(id)`，只更新解析字段、不新增规矩；失败时若原有 condition 则保留为 ready 并提示「重新识别失败，已保留原条件」，否则标记 failed；撤销文案「规矩识别结果」。
+4. **UI 收口**：删除独立预警卡片与 S7.6 草稿卡；统一列表展示原文 + 「可触发 / 仅备注 / 识别失败 / 已停用」标签 + 条件 + parseMessage + 停用 / 重新识别 / 删除；底部「手动检查可触发条件」与结果区；卡片文案说明原文先保存、可触发只支持手动检查、S7.8 才做巡检、启用原文仍进简报。
+5. **模型层**：`addRule` 支持解析字段并执行 trim / 空文本 / 超长 / 重复校验；新增 `setRuleParseResult` / `revertRuleParseResult`；`removeRule / restoreRule` 整体保存包含 condition 的 rule；`evaluateAlertRules` 改读 `rules[].condition`，只评估 enabled + ready，其余返回「已停用 / 仅备注 / 识别失败，未检查」；`alertRuleText(condition)` 入参改为 condition。
+6. **数据迁移**：normalize 读取旧 `alertRules`，文本相同的挂到原规矩（保留 id / text / 顺序 / enabled），无同文本的转成普通规矩并保留 enabled / condition / 创建时间；非法项过滤；迁移后 `alertRules` 恒为 `[]`。**取舍**：S7.6 未正式发布，只保留迁移后的 `rule.enabled` 单一开关，不做双开关兼容。
+7. **sync 修复**：`parseAlertRule` 现在判断 `data.ok === false`，unsupported 返回 `ok:false + code + 中文 error`，不再显示「未知错误」。
+
+### 测试
+
+- `node campusmate/scripts/verify-core.cjs` → **369/369 PASS**（S7.6 独立预警断言改写为统一规矩断言：normalize 迁移与 ID 去重、ready/note/failed 写入、非法 condition 降级、空/超长/重复拒绝、删除恢复不丢 condition、重新识别与撤销、enabled/ready 过滤、金额与订阅边界、统一渲染与旧表单消失、标签与条件、识别中禁用、空可触发提示、转义、简报只含原文不重复摘要）。
+- `node campusmate/scripts/verify-server.cjs` → **289/289 PASS**（新增 1 项：服务端共用 normalize 迁移旧 alertRules；S7.6 解析接口的 400/405/503/合法 draft/unsupported/422/超时/上游错误/不写 state/不发飞书断言全部保留）。
+- 浏览器（无头 Chrome + CDP，1440×900 与 390×844，stub 模拟解析，不访问真实模型）：`selfCheck 43/43`；stub 成功 → 「可触发」+「本月预算剩余 < ¥300.00」；unsupported → 「仅备注」；503 → 「识别失败」+ 重新识别按钮；手动检查显示未命中与未检查项；停用、删除、撤销、重新识别均可用；简报预览含规矩原文；390 `scrollWidth 375 / innerWidth 390` 无横向溢出；console error 0、未捕获异常 0。
+- 截图（未跟踪、不提交）：`screenshots/s7.7-unified-rules-1440.png`、`screenshots/s7.7-unified-rules-390.png`。
+
+### 修改文件（S7.7）
+
+- 修改：`campusmate/js/storage.js`、`campusmate/js/model.js`、`campusmate/js/render.js`、`campusmate/js/app.js`、`campusmate/js/sync.js`、`campusmate/css/styles.css`、`campusmate/scripts/verify-core.cjs`、`campusmate/scripts/verify-server.cjs`、`campusmate/README.md`、`PROGRESS.md`、`HANDOFF.md`
+- 未改：`server/ai.js`、`server/index.js`、`server/push-scheduler.js`、`server/briefing.js`、QQ / 微信模块、`SCHEMA_VERSION`、依赖、数据库、`.env`、`server/data/`
+
+### 已知限制
+
+1. 可触发条件只做手动检查；没有定时巡检、命中冷却、去重与飞书推送（S7.8）。
+2. 重新识别没有模型配置时会直接标 failed（若原本 ready 则保留旧条件），不会伪造结果。
+3. 简报仍是「启用规矩原文 + 最多 5 条」，不追加 condition 摘要。
+4. 迁移只按文本完全一致匹配；同文本多条旧预警只合并第一条合法 condition。

@@ -1876,10 +1876,10 @@ assert(
     'S7.3 状态页与冒险日记页 NOW 标题前都有星标'
   );
   assert(
-    messengerHtml73.includes('规矩备注与静默时段') && messengerHtml73.includes(d73.ruleTotal + ' 条备注') &&
-      messengerHtml73.includes('不会被解析成自动条件') && messengerHtml73.includes('data-goto-tab="save"') &&
+    messengerHtml73.includes('规矩备注与静默时段') && messengerHtml73.includes(d73.ruleTotal + ' 条规矩') &&
+      messengerHtml73.includes('「可触发」当前只支持手动检查') && messengerHtml73.includes('data-goto-tab="save"') &&
       messengerHtml73.includes('当前不读取 messenger.dnd'),
-    'S7.3 传令鸟规矩区改为备注口径、说明不自动执行且不拦截定时推送，并提供存档设置入口'
+    'S7.3 传令鸟规矩区明确不自动执行、不拦截定时推送，并提供存档设置入口（S7.7 更新文案）'
   );
 
   const moodState = freshState();
@@ -2185,11 +2185,11 @@ assert(
   CM.render.renderAll(freshState(), {});
   const messengerHtml75 = fakePanels['panel-messenger'].innerHTML;
   assert(
-    messengerHtml75.indexOf('启用中的规矩会作为「我的关注」附在每日飞书简报末尾') >= 0 &&
-      messengerHtml75.indexOf('它仍是备注，不会自动判断是否完成') >= 0 &&
-      messengerHtml75.indexOf('不会被解析成自动条件') >= 0 &&
+    messengerHtml75.indexOf('启用中的规矩原文仍会作为「我的关注」进入每日飞书简报') >= 0 &&
+      messengerHtml75.indexOf('「可触发」当前只支持手动检查') >= 0 &&
+      messengerHtml75.indexOf('自动巡检、命中推送顺延到 S7.8') >= 0 &&
       messengerHtml75.indexOf('当前不读取 messenger.dnd') >= 0,
-    'S7.5 传令鸟文案说明启用规矩进入每日简报，同时保留不自动解析与静默边界'
+    'S7.5 传令鸟文案说明启用规矩进入每日简报，同时保留不自动巡检与静默边界（S7.7 更新）'
   );
 
   /* ---------- S7.5.1 今日定时锁状态解释与测试解锁 ---------- */
@@ -2333,145 +2333,143 @@ assert(
     'S7.5.1 确认后以 confirm:true 调用重置接口，并应用新状态与过去时间 warning'
   );
 
-  /* ---------- S7.6 结构化预警规则 ---------- */
+  /* ---------- S7.7 统一规矩：识别结果、迁移与手动检查 ---------- */
 
-  const legacyAlertRaw = JSON.parse(JSON.stringify(freshState()));
-  delete legacyAlertRaw.messenger.alertRules;
-  const legacyAlertNorm = CM.storage.normalize(legacyAlertRaw);
-  assert(
-    Array.isArray(legacyAlertNorm.state.messenger.alertRules) &&
-      legacyAlertNorm.state.messenger.alertRules.length === 0 &&
-      legacyAlertNorm.state.messenger.rules.length === legacyAlertRaw.messenger.rules.length,
-    'S7.6 旧存档缺少 alertRules 时 normalize 补 []，文本规矩保持不变'
-  );
-
-  const mixedAlertRaw = JSON.parse(JSON.stringify(freshState()));
-  mixedAlertRaw.messenger.alertRules = [
-    { id: 'ar_ok', sourceText: '本月生活费余额低于 300 元', metric: 'budget_remaining', operator: 'lt',
-      threshold: 30000, unit: 'cent', severity: 'high', enabled: false, createdAt: '2026-01-01T00:00:00.000Z' },
-    { sourceText: '今日支出超过 50 元', metric: 'today_spent', operator: 'gt', threshold: 5000 },
-    { sourceText: '缺阈值', metric: 'budget_remaining', operator: 'lt' },
-    { sourceText: '未知指标', metric: 'bank_balance', operator: 'lt', threshold: 100 },
-    { sourceText: '错误单位', metric: 'today_spent', operator: 'lt', threshold: 100, unit: 'day' },
-    { sourceText: '负数阈值', metric: 'month_spent', operator: 'lt', threshold: -1 },
-    { sourceText: '   ', metric: 'month_spent', operator: 'lt', threshold: 100 },
-    { sourceText: 'renewal 非 lte', metric: 'renewal_due_within_days', operator: 'gt', threshold: 3, unit: 'day' },
-    'not-an-object'
+  const legacyRulesRaw = JSON.parse(JSON.stringify(freshState()));
+  delete legacyRulesRaw.messenger.alertRules;
+  legacyRulesRaw.messenger.rules = [
+    { id: 'r_old_note', text: '每周日复盘本周支出', enabled: true },
+    { id: 'r_old_ready', text: '本月生活费余额低于 300 元时高优提醒', enabled: true },
+    { id: 'r_old_off', text: '已经停用的旧规矩', enabled: false },
+    { id: 'r_dup', text: '重复 ID 一', enabled: true },
+    { id: 'r_dup', text: '重复 ID 二', enabled: true }
   ];
-  const mixedAlertNorm = CM.storage.normalize(mixedAlertRaw).state.messenger.alertRules;
+  legacyRulesRaw.messenger.alertRules = [
+    { id: 'ar_1', sourceText: '本月生活费余额低于 300 元时高优提醒', metric: 'budget_remaining',
+      operator: 'lt', threshold: 30000, unit: 'cent', severity: 'high', enabled: true,
+      createdAt: '2026-01-02T00:00:00.000Z' },
+    { id: 'ar_2', sourceText: '未来 3 天内订阅扣费', metric: 'renewal_due_within_days',
+      operator: 'lte', threshold: 3, unit: 'day', severity: 'normal', enabled: false,
+      createdAt: '2026-01-03T00:00:00.000Z' },
+    { id: 'ar_bad', sourceText: '非法条件', metric: 'bank_balance', operator: 'lt', threshold: 100 }
+  ];
+  const migratedMessenger = CM.storage.normalize(legacyRulesRaw).state.messenger;
+  const migratedRules = migratedMessenger.rules;
+  const migratedById = {};
+  migratedRules.forEach((rule) => { migratedById[rule.id] = rule; });
   assert(
-    mixedAlertNorm.length === 2 && mixedAlertNorm[0].id === 'ar_ok' && mixedAlertNorm[0].enabled === false &&
-      mixedAlertNorm[0].severity === 'high' && mixedAlertNorm[1].severity === 'normal' &&
-      mixedAlertNorm[1].enabled === true && mixedAlertNorm[1].unit === 'cent' &&
-      typeof mixedAlertNorm[1].createdAt === 'string' && mixedAlertNorm[1].createdAt.length > 0,
-    'S7.6 normalize 过滤非法 alertRules 项并为合法项补默认字段'
+    migratedMessenger.alertRules.length === 0 &&
+      migratedById.r_old_note.parseStatus === 'note' && migratedById.r_old_note.condition === null &&
+      migratedById.r_old_off.parseStatus === 'note' && migratedById.r_old_off.enabled === false,
+    'S7.7 旧规矩缺少识别字段时补 note，偏好与原文不变'
+  );
+  const migratedReady = migratedRules.find((rule) => rule.text === '本月生活费余额低于 300 元时高优提醒');
+  assert(
+    migratedReady.id === 'r_old_ready' && migratedReady.parseStatus === 'ready' &&
+      migratedReady.condition.threshold === 30000 && migratedReady.condition.severity === 'high' &&
+      migratedRules.indexOf(migratedReady) === 1,
+    'S7.7 旧 alertRules 迁移到同文本规矩并保留 id / 顺序 / enabled'
+  );
+  const migratedNew = migratedRules.find((rule) => rule.text === '未来 3 天内订阅扣费');
+  assert(
+    Boolean(migratedNew) && migratedNew.parseStatus === 'ready' && migratedNew.enabled === false &&
+      migratedNew.condition.unit === 'day' && migratedNew.condition.threshold === 3 &&
+      !migratedRules.some((rule) => rule.text === '非法条件'),
+    'S7.7 无同文本的旧预警转成普通规矩，非法预警被过滤'
+  );
+  const migratedIds = migratedRules.map((rule) => rule.id);
+  assert(
+    new Set(migratedIds).size === migratedIds.length,
+    'S7.7 迁移后规矩 ID 不重复'
   );
 
-  const yuanDraft = CM.model.validateAlertRuleDraft({
-    sourceText: '本月生活费余额低于 300 元', metric: 'budget_remaining', operator: 'lt', amountYuan: '300'
+  const unifiedState = freshState();
+  const baseRuleCount77 = unifiedState.messenger.rules.length;
+  const readyAdd = CM.model.addRule(unifiedState, {
+    text: '本月生活费余额低于 300 元时高优提醒',
+    parseStatus: 'ready',
+    condition: { metric: 'budget_remaining', operator: 'lt', threshold: 30000, unit: 'cent',
+      severity: 'high', summary: '本月预算剩余低于 ¥300.00 时高优提醒' },
+    parseMessage: '已识别为可检查条件',
+    parsedAt: '2026-01-01T00:00:00.000Z'
   });
-  const yuanDecimal = CM.model.validateAlertRuleDraft({
-    sourceText: '余额低于 300.12 元', metric: 'budget_remaining', operator: 'lt', amountYuan: '300.12'
+  const noteAdd = CM.model.addRule(unifiedState, {
+    text: '大多数的人', parseStatus: 'note', parseMessage: '暂不支持自动判断，已作为备注保存'
   });
-  const yuanThree = CM.model.validateAlertRuleDraft({
-    sourceText: '三位小数', metric: 'budget_remaining', operator: 'lt', amountYuan: '300.123'
-  });
-  const yuanNaN = CM.model.validateAlertRuleDraft({
-    sourceText: 'NaN', metric: 'budget_remaining', operator: 'lt', amountYuan: 'abc'
-  });
-  const yuanNegative = CM.model.validateAlertRuleDraft({
-    sourceText: '负数', metric: 'budget_remaining', operator: 'lt', amountYuan: '-1'
+  const failedAdd = CM.model.addRule(unifiedState, {
+    text: '每天提醒我喝水', parseStatus: 'failed', parseMessage: '识别失败，已先保存为备注'
   });
   assert(
-    yuanDraft.ok && yuanDraft.rule.threshold === 30000 && yuanDraft.rule.unit === 'cent' &&
-      yuanDecimal.rule.threshold === 30012 && yuanThree.ok === false &&
-      yuanNaN.ok === false && yuanNegative.ok === false,
-    'S7.6 金额元转整数分：300 元为 30000 分，三位小数 / NaN / 负数被拒绝'
+    readyAdd.ok && readyAdd.rule.parseStatus === 'ready' && readyAdd.rule.condition.threshold === 30000 &&
+      readyAdd.rule.condition.unit === 'cent' && readyAdd.rule.parseMessage === '已识别为可检查条件' &&
+      readyAdd.rule.id.indexOf('r_') === 0,
+    'S7.7 可触发规矩保存原文与合法 condition'
+  );
+  assert(
+    noteAdd.ok && noteAdd.rule.parseStatus === 'note' && noteAdd.rule.condition === null &&
+      failedAdd.ok && failedAdd.rule.parseStatus === 'failed' && failedAdd.rule.condition === null &&
+      unifiedState.messenger.rules.length === baseRuleCount77 + 3,
+    'S7.7 仅备注与识别失败都写入同一条 rules 且 condition 为 null'
   );
 
-  const metricBad = CM.model.validateAlertRuleDraft({
-    sourceText: '天气', metric: 'weather', operator: 'lt', threshold: 1
-  });
-  const operatorBad = CM.model.validateAlertRuleDraft({
-    sourceText: '等于', metric: 'today_spent', operator: 'eq', threshold: 100
-  });
-  const renewalGt = CM.model.validateAlertRuleDraft({
-    sourceText: '订阅', metric: 'renewal_due_within_days', operator: 'gt', threshold: 3, unit: 'day'
-  });
-  const renewalLte = CM.model.validateAlertRuleDraft({
-    sourceText: '未来 3 天内订阅扣费', metric: 'renewal_due_within_days', operator: 'lte', threshold: 3, unit: 'day'
-  });
-  const severityBad = CM.model.validateAlertRuleDraft({
-    sourceText: '级别错误', metric: 'today_spent', operator: 'gt', threshold: 100, severity: 'urgent'
-  });
-  const textTooLong = CM.model.validateAlertRuleDraft({
-    sourceText: '超'.repeat(81), metric: 'today_spent', operator: 'gt', threshold: 100
-  });
-  const daysBad = CM.model.validateAlertRuleDraft({
-    sourceText: '天数错误', metric: 'renewal_due_within_days', operator: 'lte', threshold: 366, unit: 'day'
+  const badConditionAdd = CM.model.addRule(unifiedState, {
+    text: '条件非法但保留原文', parseStatus: 'ready',
+    condition: { metric: 'bank_balance', operator: 'lt', threshold: 100 }
   });
   assert(
-    metricBad.ok === false && operatorBad.ok === false && renewalGt.ok === false &&
-      renewalLte.ok === true && renewalLte.rule.threshold === 3 && severityBad.ok === false &&
-      textTooLong.ok === false && daysBad.ok === false,
-    'S7.6 指标 / 运算符 / 级别 / 天数白名单生效，renewal 只允许 lte'
+    badConditionAdd.ok && badConditionAdd.rule.parseStatus === 'note' &&
+      badConditionAdd.rule.condition === null && badConditionAdd.rule.text === '条件非法但保留原文',
+    'S7.7 非法 condition 降级为仅备注，原文仍保留'
   );
 
-  const alertAddState = freshState();
-  const alertDraftA = {
-    sourceText: '本月生活费余额低于 300 元时高优提醒', metric: 'budget_remaining',
-    operator: 'lt', threshold: 30000, severity: 'high'
-  };
-  const alertAdded = CM.model.addAlertRule(alertAddState, alertDraftA);
-  const alertDup = CM.model.addAlertRule(alertAddState, alertDraftA);
-  const alertBadAdd = CM.model.addAlertRule(alertAddState, {
-    sourceText: '非法条件', metric: 'today_spent', operator: 'eq', threshold: 100
+  const rulesBeforeReject = unifiedState.messenger.rules.length;
+  const emptyRule = CM.model.addRule(unifiedState, { text: '   ', parseStatus: 'ready' });
+  const longRule = CM.model.addRule(unifiedState, { text: '长'.repeat(61), parseStatus: 'note' });
+  const dupRule = CM.model.addRule(unifiedState, {
+    text: '大多数的人', parseStatus: 'ready',
+    condition: { metric: 'today_spent', operator: 'gt', threshold: 5000, unit: 'cent', severity: 'normal' }
   });
   assert(
-    alertAdded.ok === true && alertAdded.rule.id.indexOf('ar_') === 0 && alertAdded.rule.enabled === true &&
-      alertAdded.rule.unit === 'cent' && alertAddState.messenger.alertRules.length === 1 &&
-      alertDup.ok === false && alertBadAdd.ok === false && alertAddState.messenger.alertRules.length === 1,
-    'S7.6 addAlertRule 成功创建、重复规则与非法 draft 不写入'
+    emptyRule.ok === false && longRule.ok === false && dupRule.ok === false &&
+      unifiedState.messenger.rules.length === rulesBeforeReject,
+    'S7.7 空文本 / 超长 / 重复规矩仍被拒绝且不写入'
   );
 
-  const alertToggled = CM.model.setAlertRuleEnabled(alertAddState, alertAdded.rule.id, false);
-  const alertToggledSame = CM.model.setAlertRuleEnabled(alertAddState, alertAdded.rule.id, false);
-  const alertRemoved = CM.model.removeAlertRule(alertAddState, alertAdded.rule.id);
-  const alertRestored = CM.model.restoreAlertRule(alertAddState, alertRemoved.rule, 0);
+  const removedReady = CM.model.removeRule(unifiedState, readyAdd.rule.id);
+  const restoreReady = CM.model.restoreRule(unifiedState, removedReady.rule, removedReady.index);
+  const restoredRule = unifiedState.messenger.rules[removedReady.index];
   assert(
-    alertToggled.ok === true && alertToggled.prev === true && alertToggledSame.unchanged === true &&
-      alertRemoved.ok === true && alertRemoved.index === 0 && alertRestored.ok === true &&
-      alertAddState.messenger.alertRules[0].id === alertAdded.rule.id,
-    'S7.6 预警规则启停 / 删除 / 原位恢复可用'
+    removedReady.ok && removedReady.rule.condition.threshold === 30000 && restoreReady.ok &&
+      restoredRule.parseStatus === 'ready' && restoredRule.condition.threshold === 30000 &&
+      restoredRule.parseMessage === '已识别为可检查条件',
+    'S7.7 删除与撤销恢复后 condition / parseStatus / parseMessage 不丢失'
   );
 
-  const alertUndoState = freshState();
-  const undoNew = CM.model.addAlertRule(alertUndoState, alertDraftA);
-  const undoNewResult = CM.model.undo(alertUndoState, { ops: [{ kind: 'alert-rule-remove', id: undoNew.rule.id }] });
-  const alertUndoDraft = {
-    sourceText: '今日支出超过 50 元', metric: 'today_spent', operator: 'gt', threshold: 5000
-  };
-  const undoSecond = CM.model.addAlertRule(alertUndoState, alertUndoDraft);
-  CM.model.setAlertRuleEnabled(alertUndoState, undoSecond.rule.id, false);
-  const undoToggleResult = CM.model.undo(alertUndoState, {
-    ops: [{ kind: 'alert-rule-toggle', id: undoSecond.rule.id, prev: true }]
+  const reparseResult = CM.model.setRuleParseResult(unifiedState, noteAdd.rule.id, {
+    parseStatus: 'ready',
+    condition: { metric: 'today_spent', operator: 'gt', threshold: 5000, unit: 'cent', severity: 'normal' },
+    parseMessage: '已识别为可检查条件',
+    parsedAt: '2026-01-04T00:00:00.000Z'
   });
-  const toggledBack = alertUndoState.messenger.alertRules[0].enabled === true;
-  const undoRemoved = CM.model.removeAlertRule(alertUndoState, undoSecond.rule.id);
-  const undoRestoreResult = CM.model.undo(alertUndoState, {
-    ops: [{ kind: 'alert-rule-restore', rule: undoRemoved.rule, index: undoRemoved.index }]
-  });
+  const noteAfterReparse = unifiedState.messenger.rules.find((rule) => rule.id === noteAdd.rule.id);
   assert(
-    undoNewResult.ok === true && alertUndoState.messenger.alertRules.length === 1 &&
-      undoToggleResult.ok === true && toggledBack && undoRestoreResult.ok === true &&
-      alertUndoState.messenger.alertRules[0].id === undoSecond.rule.id,
-    'S7.6 三类撤销 op（新增 / 启停 / 删除）都能恢复存档'
+    reparseResult.ok && reparseResult.prev.parseStatus === 'note' && noteAfterReparse.parseStatus === 'ready' &&
+      noteAfterReparse.condition.metric === 'today_spent' && unifiedState.messenger.rules.length === rulesBeforeReject,
+    'S7.7 重新识别成功只更新解析字段，不新增规矩'
+  );
+  const undoReparse = CM.model.undo(unifiedState, {
+    ops: [{ kind: 'rule-parse', id: noteAdd.rule.id, prev: reparseResult.prev }]
+  });
+  const noteAfterUndo = unifiedState.messenger.rules.find((rule) => rule.id === noteAdd.rule.id);
+  assert(
+    undoReparse.ok && noteAfterUndo.parseStatus === 'note' && noteAfterUndo.condition === null,
+    'S7.7 重新识别失败 / 撤销后恢复旧解析状态'
   );
 
   const alertEvalState = freshState();
   alertEvalState.finance.monthlyBudgetCents = 100000;
   alertEvalState.finance.ledger = [{
-    id: 'l_alert_1', note: 'S7.6 测试账目', amountCents: 70000, category: '餐饮',
+    id: 'l_alert_1', note: 'S7.7 测试账目', amountCents: 70000, category: '餐饮',
     date: CM.seed.todayISO(0), source: 'manual'
   }];
   alertEvalState.subscriptions = [
@@ -2480,216 +2478,164 @@ assert(
     { id: 'sub_3', name: '三天后扣费', costCents: 600, nextChargeDate: CM.seed.todayISO(3), cycle: 'month' },
     { id: 'sub_10', name: '十天后扣费', costCents: 600, nextChargeDate: CM.seed.todayISO(10), cycle: 'month' }
   ];
-  alertEvalState.messenger.alertRules = [
-    { id: 'ar_lt', sourceText: 'lt', metric: 'budget_remaining', operator: 'lt', threshold: 30000, unit: 'cent', severity: 'high', enabled: true, createdAt: '2026-01-01T00:00:00.000Z' },
-    { id: 'ar_lte', sourceText: 'lte', metric: 'budget_remaining', operator: 'lte', threshold: 30000, unit: 'cent', severity: 'normal', enabled: true, createdAt: '2026-01-01T00:00:00.000Z' },
-    { id: 'ar_today', sourceText: 'today', metric: 'today_spent', operator: 'gte', threshold: 70000, unit: 'cent', severity: 'normal', enabled: true, createdAt: '2026-01-01T00:00:00.000Z' },
-    { id: 'ar_month', sourceText: 'month', metric: 'month_spent', operator: 'gt', threshold: 69999, unit: 'cent', severity: 'normal', enabled: true, createdAt: '2026-01-01T00:00:00.000Z' },
-    { id: 'ar_renew', sourceText: 'renewal', metric: 'renewal_due_within_days', operator: 'lte', threshold: 3, unit: 'day', severity: 'high', enabled: true, createdAt: '2026-01-01T00:00:00.000Z' },
-    { id: 'ar_off', sourceText: 'off', metric: 'month_spent', operator: 'gt', threshold: 1, unit: 'cent', severity: 'normal', enabled: false, createdAt: '2026-01-01T00:00:00.000Z' }
+  function readyRuleEval(id, text, condition, enabled) {
+    return {
+      id: id, text: text, enabled: enabled !== false, parseStatus: 'ready',
+      condition: condition, parseMessage: '已识别为可检查条件', parsedAt: '2026-01-01T00:00:00.000Z'
+    };
+  }
+  alertEvalState.messenger.rules = [
+    readyRuleEval('r_lt', '预算严格小于', { metric: 'budget_remaining', operator: 'lt', threshold: 30000, unit: 'cent', severity: 'high' }),
+    readyRuleEval('r_lte', '预算小于等于', { metric: 'budget_remaining', operator: 'lte', threshold: 30000, unit: 'cent', severity: 'normal' }),
+    readyRuleEval('r_today', '今日支出', { metric: 'today_spent', operator: 'gte', threshold: 70000, unit: 'cent', severity: 'normal' }),
+    readyRuleEval('r_month', '本月支出', { metric: 'month_spent', operator: 'gt', threshold: 69999, unit: 'cent', severity: 'normal' }),
+    readyRuleEval('r_renew', '订阅临期', { metric: 'renewal_due_within_days', operator: 'lte', threshold: 3, unit: 'day', severity: 'high' }),
+    readyRuleEval('r_off', '停用条件', { metric: 'month_spent', operator: 'gt', threshold: 1, unit: 'cent', severity: 'normal' }, false),
+    { id: 'r_note', text: '大多数的人', enabled: true, parseStatus: 'note', condition: null, parseMessage: '仅备注', parsedAt: '' },
+    { id: 'r_fail', text: '每天提醒我喝水', enabled: true, parseStatus: 'failed', condition: null, parseMessage: '识别失败', parsedAt: '' }
   ];
-  const alertEvalBefore = JSON.stringify(alertEvalState);
-  const alertEvalResults = CM.model.evaluateAlertRules(alertEvalState);
+  const evalBefore = JSON.stringify(alertEvalState);
+  const evalResults = CM.model.evaluateAlertRules(alertEvalState);
   const resultById = {};
-  alertEvalResults.forEach((item) => { resultById[item.ruleId] = item; });
+  evalResults.forEach((item) => { resultById[item.ruleId] = item; });
   assert(
-    alertEvalResults.length === 6 &&
-      resultById.ar_lt.matched === false && resultById.ar_lte.matched === true &&
-      resultById.ar_lt.actual === 30000 && resultById.ar_lte.actual === 30000,
-    'S7.6 预算剩余等于阈值时 lt 不命中、lte 命中（整数分比较）'
+    evalResults.length === 8 && resultById.r_lt.matched === false && resultById.r_lte.matched === true &&
+      resultById.r_lt.actual === 30000 && resultById.r_lte.actual === 30000,
+    'S7.7 预算剩余等于阈值时 lt 不命中、lte 命中（整数分）'
   );
   assert(
-    resultById.ar_today.matched === true && resultById.ar_today.actual === 70000 &&
-      resultById.ar_month.matched === true && resultById.ar_month.actual === 70000 &&
-      resultById.ar_today.actualText.indexOf('¥') >= 0,
-    'S7.6 今日支出与本月支出按现有汇总口径评估'
+    resultById.r_today.matched === true && resultById.r_today.actual === 70000 &&
+      resultById.r_month.matched === true && resultById.r_month.actual === 70000,
+    'S7.7 今日支出与本月支出按现有汇总口径评估'
   );
   assert(
-    resultById.ar_renew.matched === true && resultById.ar_renew.evidence.length === 3 &&
-      resultById.ar_renew.actual === -2 && resultById.ar_renew.evidence[0].name === '已到期会员' &&
-      resultById.ar_renew.actualText.indexOf('已到期会员 已到期') >= 0 &&
-      resultById.ar_renew.actualText.indexOf('十天后扣费') < 0,
-    'S7.6 订阅预警包含已到期与未来 N 天内订阅证据'
+    resultById.r_renew.matched === true && resultById.r_renew.evidence.length === 3 &&
+      resultById.r_renew.actual === -2 && resultById.r_renew.evidence[0].name === '已到期会员' &&
+      resultById.r_renew.actualText.indexOf('已到期会员 已到期') >= 0,
+    'S7.7 订阅预警包含已到期与未来 N 天内订阅证据'
   );
   assert(
-    resultById.ar_off.skipped === true && resultById.ar_off.matched === false &&
-      resultById.ar_off.actualText === '已停用，未检查' &&
-      JSON.stringify(alertEvalState) === alertEvalBefore,
-    'S7.6 停用规则不参与检查，评估器不写 state'
+    resultById.r_off.skipped === true && resultById.r_off.actualText === '已停用，未检查' &&
+      resultById.r_note.skipped === true && resultById.r_note.actualText === '仅备注，未检查' &&
+      resultById.r_fail.skipped === true && resultById.r_fail.actualText === '识别失败，未检查' &&
+      JSON.stringify(alertEvalState) === evalBefore,
+    'S7.7 停用 / 仅备注 / 识别失败都不参与命中，评估器不写 state'
   );
 
-  const alertNoSubState = freshState();
-  alertNoSubState.subscriptions = [];
-  alertNoSubState.messenger.alertRules = [{
-    id: 'ar_no_sub', sourceText: '未来 3 天内订阅扣费', metric: 'renewal_due_within_days',
-    operator: 'lte', threshold: 3, unit: 'day', severity: 'normal', enabled: true, createdAt: '2026-01-01T00:00:00.000Z'
-  }];
-  const noSubResult = CM.model.evaluateAlertRules(alertNoSubState)[0];
+  const noSubState = freshState();
+  noSubState.subscriptions = [];
+  noSubState.messenger.rules = [
+    readyRuleEval('r_no_sub', '未来 3 天内订阅扣费', { metric: 'renewal_due_within_days', operator: 'lte', threshold: 3, unit: 'day', severity: 'normal' })
+  ];
+  const noSubResult = CM.model.evaluateAlertRules(noSubState)[0];
   assert(
     noSubResult.matched === false && noSubResult.actual === null &&
       noSubResult.evidence.length === 0 && noSubResult.actualText === '暂无订阅',
-    'S7.6 没有订阅时订阅预警不命中且不报错'
+    'S7.7 没有订阅时订阅条件不命中且不报错'
   );
 
-  const alertNegativeState = freshState();
-  alertNegativeState.finance.monthlyBudgetCents = 1000;
-  alertNegativeState.finance.ledger = [{
-    id: 'l_alert_neg', note: 'S7.6 超支', amountCents: 60000, category: '餐饮',
+  const negativeState = freshState();
+  negativeState.finance.monthlyBudgetCents = 1000;
+  negativeState.finance.ledger = [{
+    id: 'l_alert_neg', note: 'S7.7 超支', amountCents: 60000, category: '餐饮',
     date: CM.seed.todayISO(0), source: 'manual'
   }];
-  alertNegativeState.subscriptions = [];
-  alertNegativeState.messenger.alertRules = [{
-    id: 'ar_neg', sourceText: '余额为负', metric: 'budget_remaining', operator: 'lt',
-    threshold: 100, unit: 'cent', severity: 'normal', enabled: true, createdAt: '2026-01-01T00:00:00.000Z'
-  }];
-  const negativeResult = CM.model.evaluateAlertRules(alertNegativeState)[0];
+  negativeState.subscriptions = [];
+  negativeState.messenger.rules = [
+    readyRuleEval('r_neg', '余额为负', { metric: 'budget_remaining', operator: 'lt', threshold: 100, unit: 'cent', severity: 'normal' })
+  ];
+  const negativeResult = CM.model.evaluateAlertRules(negativeState)[0];
   assert(
     negativeResult.actual === -59000 && negativeResult.matched === true,
-    'S7.6 预算剩余为负数时仍按整数分比较'
+    'S7.7 预算剩余为负数时仍按整数分比较'
   );
 
-  const alertRenderState = freshState();
-  alertRenderState.messenger.alertRules.push({
-    id: 'ar_render_1', sourceText: '本月生活费余额低于 300 元', metric: 'budget_remaining',
-    operator: 'lt', threshold: 30000, unit: 'cent', severity: 'high', enabled: true,
-    createdAt: '2026-01-01T00:00:00.000Z'
-  });
-  alertRenderState.messenger.alertRules.push({
-    id: 'ar_render_2', sourceText: '今日支出超过 50 元', metric: 'today_spent',
-    operator: 'gt', threshold: 5000, unit: 'cent', severity: 'normal', enabled: false,
-    createdAt: '2026-01-01T00:00:00.000Z'
-  });
-  CM.render.renderAll(alertRenderState, { alertUi: { draft: null, error: '', busy: false, results: null } });
-  const alertHtmlBase = fakePanels['panel-messenger'].innerHTML;
+  const unifiedRenderState = freshState();
+  unifiedRenderState.messenger.rules = [
+    readyRuleEval('r_render_1', '本月生活费余额低于 300 元时高优提醒',
+      { metric: 'budget_remaining', operator: 'lt', threshold: 30000, unit: 'cent', severity: 'high' }),
+    { id: 'r_render_2', text: '大多数的人', enabled: true, parseStatus: 'note', condition: null,
+      parseMessage: '暂不支持自动判断，已作为备注保存', parsedAt: '' },
+    { id: 'r_render_3', text: '每天提醒我喝水', enabled: true, parseStatus: 'failed', condition: null,
+      parseMessage: '识别失败，已先保存为备注', parsedAt: '' }
+  ];
+  CM.render.renderAll(unifiedRenderState, { ruleUi: { busy: false, busyId: '', results: null } });
+  const unifiedHtml = fakePanels['panel-messenger'].innerHTML;
   assert(
-    alertHtmlBase.indexOf('id="alertRuleText"') >= 0 && alertHtmlBase.indexOf('id="alertParseBtn"') >= 0 &&
-      alertHtmlBase.indexOf('id="alertCheckBtn"') >= 0 && alertHtmlBase.indexOf('data-del-alert="ar_render_1"') >= 0 &&
-      alertHtmlBase.indexOf('不会自动轮询或推送') >= 0 && alertHtmlBase.indexOf('不是真实银行卡余额') >= 0 &&
-      alertHtmlBase.indexOf('id="alertDraftCard"') < 0,
-    'S7.6 传令鸟页渲染解析输入、按钮、规则列表与诚实边界（无草稿时不显示确认卡）'
+    unifiedHtml.indexOf('id="ruleText"') >= 0 && unifiedHtml.indexOf('id="ruleAddBtn"') >= 0 &&
+      unifiedHtml.indexOf('id="alertRuleText"') < 0 && unifiedHtml.indexOf('id="alertParseForm"') < 0 &&
+      unifiedHtml.indexOf('id="alertDraftCard"') < 0,
+    'S7.7 只有统一规矩入口，旧独立预警表单不再出现'
   );
   assert(
-    alertHtmlBase.indexOf('本月预算剩余 &lt; ¥300.00') >= 0 || alertHtmlBase.indexOf('本月预算剩余 < ¥300.00') >= 0,
-    'S7.6 规则列表用中文展示指标 / 运算符 / 阈值'
-  );
-
-  CM.render.renderAll(alertRenderState, {
-    alertUi: {
-      draft: {
-        sourceText: '本月生活费余额低于 300 元时高优提醒', metric: 'budget_remaining', operator: 'lt',
-        threshold: 30000, unit: 'cent', severity: 'high', summary: '本月预算剩余低于 ¥300.00 时高优提醒'
-      },
-      error: '',
-      busy: false,
-      results: null
-    }
-  });
-  const alertHtmlDraft = fakePanels['panel-messenger'].innerHTML;
-  assert(
-    alertHtmlDraft.indexOf('id="alertDraftCard"') >= 0 && alertHtmlDraft.indexOf('id="alertDraftConfirm"') >= 0 &&
-      alertHtmlDraft.indexOf('id="alertDraftCancel"') >= 0 && alertHtmlDraft.indexOf('高优') >= 0 &&
-      alertHtmlDraft.indexOf('本月生活费余额低于 300 元时高优提醒') >= 0,
-    'S7.6 有草稿时显示确认 / 取消和高优徽标'
+    unifiedHtml.indexOf('可触发') >= 0 && unifiedHtml.indexOf('仅备注') >= 0 &&
+      unifiedHtml.indexOf('识别失败') >= 0 &&
+      unifiedHtml.indexOf('本月预算剩余 &lt; ¥300.00') >= 0 &&
+      unifiedHtml.indexOf('data-rule-reparse="r_render_3"') >= 0 &&
+      unifiedHtml.indexOf('id="alertCheckBtn"') >= 0 &&
+      unifiedHtml.indexOf('不会自动巡检或推送') >= 0,
+    'S7.7 规矩列表渲染可触发 / 仅备注 / 识别失败标签、条件与重新识别按钮'
   );
 
-  const alertCheckResults = CM.model.evaluateAlertRules(alertRenderState);
-  CM.render.renderAll(alertRenderState, {
-    alertUi: { draft: null, error: '', busy: false, results: alertCheckResults }
-  });
-  const alertHtmlResults = fakePanels['panel-messenger'].innerHTML;
+  const unifiedResults = CM.model.evaluateAlertRules(unifiedRenderState);
+  CM.render.renderAll(unifiedRenderState, { ruleUi: { busy: false, busyId: '', results: unifiedResults } });
+  const unifiedResultHtml = fakePanels['panel-messenger'].innerHTML;
   assert(
-    alertHtmlResults.indexOf('id="alertCheckResults"') >= 0 &&
-      alertHtmlResults.indexOf('当前未命中') >= 0 && alertHtmlResults.indexOf('已停用，未检查') >= 0 &&
-      alertHtmlResults.indexOf('暂无启用的预警条件') < 0,
-    'S7.6 检查结果渲染命中 / 未命中 / 停用状态'
+    unifiedResultHtml.indexOf('id="alertCheckResults"') >= 0 &&
+      unifiedResultHtml.indexOf('未检查') >= 0 && unifiedResultHtml.indexOf('当前未命中') >= 0,
+    'S7.7 手动检查结果展示命中 / 未命中 / 未检查状态'
   );
 
-  const alertOnlyOffState = freshState();
-  alertOnlyOffState.messenger.alertRules = [{
-    id: 'ar_only_off', sourceText: '已停用条件', metric: 'today_spent', operator: 'gt',
-    threshold: 100, unit: 'cent', severity: 'normal', enabled: false, createdAt: '2026-01-01T00:00:00.000Z'
+  const unifiedBusyHtmlState = freshState();
+  unifiedBusyHtmlState.messenger.rules = [];
+  CM.render.renderAll(unifiedBusyHtmlState, { ruleUi: { busy: true, busyId: '', results: null } });
+  const busyHtml = fakePanels['panel-messenger'].innerHTML;
+  assert(
+    busyHtml.indexOf('id="ruleAddBtn" disabled') >= 0 && busyHtml.indexOf('识别中…') >= 0,
+    'S7.7 识别中禁用添加按钮并显示识别中'
+  );
+  CM.render.renderAll(unifiedBusyHtmlState, {
+    ruleUi: { busy: false, busyId: '', results: CM.model.evaluateAlertRules(unifiedBusyHtmlState) }
+  });
+  assert(
+    fakePanels['panel-messenger'].innerHTML.indexOf('暂无可以自动检查的条件，普通备注仍会进入每日简报') >= 0,
+    'S7.7 没有可触发条件时检查结果给出明确提示'
+  );
+
+  const escapeRuleState = freshState();
+  escapeRuleState.messenger.rules = [{
+    id: 'r_escape', text: '余额"低于"<300>元', enabled: true, parseStatus: 'ready',
+    condition: { metric: 'budget_remaining', operator: 'lt', threshold: 30000, unit: 'cent',
+      severity: 'normal', summary: '摘要<img src=x onerror=alert(1)>' },
+    parseMessage: '备注"引号"', parsedAt: ''
   }];
-  CM.render.renderAll(alertOnlyOffState, {
-    alertUi: { draft: null, error: '', busy: false, results: CM.model.evaluateAlertRules(alertOnlyOffState) }
-  });
+  CM.render.renderAll(escapeRuleState, { ruleUi: { busy: false, busyId: '', results: null } });
+  const escapeHtml = fakePanels['panel-messenger'].innerHTML;
   assert(
-    fakePanels['panel-messenger'].innerHTML.indexOf('暂无启用的预警条件') >= 0,
-    'S7.6 没有启用规则时检查结果提示暂无启用条件'
+    escapeHtml.indexOf('余额&quot;低于&quot;&lt;300&gt;元') >= 0 &&
+      escapeHtml.indexOf('摘要&lt;img src=x onerror=alert(1)&gt;') >= 0 &&
+      escapeHtml.indexOf('<img src=x') < 0 &&
+      escapeHtml.indexOf('备注&quot;引号&quot;') >= 0,
+    'S7.7 规矩原文 / summary / parseMessage 都转义，不产生属性注入'
   );
 
-  /* ---------- S7.6.1 预警输入草稿保留 ---------- */
-
-  CM.render.renderAll(alertRenderState, {
-    alertUi: { draft: null, input: '余额低于300元', error: '', busy: false, results: null }
-  });
-  const alertHtmlInput761 = fakePanels['panel-messenger'].innerHTML;
+  const unifiedBriefState = freshState();
+  unifiedBriefState.messenger.rules = [
+    readyRuleEval('r_brief_ready', '本月生活费余额低于 300 元时高优提醒',
+      { metric: 'budget_remaining', operator: 'lt', threshold: 30000, unit: 'cent', severity: 'high' }),
+    { id: 'r_brief_note', text: '每周日复盘本周支出', enabled: true, parseStatus: 'note', condition: null, parseMessage: '', parsedAt: '' },
+    { id: 'r_brief_off', text: '停用的规矩不该出现', enabled: false, parseStatus: 'note', condition: null, parseMessage: '', parsedAt: '' }
+  ];
+  const unifiedBriefTexts = CM.render.briefLines(unifiedBriefState);
+  const unifiedBriefJoined = unifiedBriefTexts.join('\n');
+  const unifiedConditionText = CM.model.alertRuleText(unifiedBriefState.messenger.rules[0].condition);
   assert(
-    alertHtmlInput761.indexOf('id="alertRuleText"') >= 0 &&
-      alertHtmlInput761.indexOf('value="余额低于300元"') >= 0 &&
-      alertHtmlInput761.indexOf('id="alertTextCount">8/80<') >= 0,
-    'S7.6.1 输入草稿由 alertUi.input 渲染，字数统计与长度一致'
-  );
-
-  const alertQuoted761 = 'a"b<c>&d';
-  CM.render.renderAll(alertRenderState, {
-    alertUi: { draft: null, input: alertQuoted761, error: '', busy: false, results: null }
-  });
-  const alertHtmlQuoted761 = fakePanels['panel-messenger'].innerHTML;
-  assert(
-    alertHtmlQuoted761.indexOf('value="a&quot;b&lt;c&gt;&amp;d"') >= 0 &&
-      alertHtmlQuoted761.indexOf('value="a"b') < 0 &&
-      alertHtmlQuoted761.indexOf('id="alertTextCount">8/80<') >= 0,
-    'S7.6.1 输入草稿中的引号 / 尖括号被转义，不会破坏属性'
-  );
-
-  CM.render.renderAll(alertRenderState, {
-    alertUi: {
-      draft: {
-        sourceText: '本月生活费余额低于 300 元时高优提醒', metric: 'budget_remaining', operator: 'lt',
-        threshold: 30000, unit: 'cent', severity: 'high', summary: '本月预算剩余低于 ¥300.00 时高优提醒'
-      },
-      input: '',
-      error: '',
-      busy: false,
-      results: null
-    }
-  });
-  const alertHtmlDraft761 = fakePanels['panel-messenger'].innerHTML;
-  assert(
-    alertHtmlDraft761.indexOf('id="alertDraftCard"') >= 0 &&
-      alertHtmlDraft761.indexOf('value=""') >= 0 &&
-      alertHtmlDraft761.indexOf('id="alertTextCount">0/80<') >= 0 &&
-      alertHtmlDraft761.indexOf('本月生活费余额低于 300 元时高优提醒') >= 0,
-    'S7.6.1 解析成功显示草稿卡时可清空输入框'
-  );
-
-  CM.render.renderAll(alertRenderState, {
-    alertUi: {
-      draft: null,
-      input: '本月生活费余额低于 300 元时高优提醒',
-      error: '解析失败：未配置大模型，无法解析预警规则。',
-      busy: false,
-      results: null
-    }
-  });
-  const alertHtmlError761 = fakePanels['panel-messenger'].innerHTML;
-  assert(
-    alertHtmlError761.indexOf('value="本月生活费余额低于 300 元时高优提醒"') >= 0 &&
-      alertHtmlError761.indexOf('id="alertError">解析失败：未配置大模型') >= 0 &&
-      alertHtmlError761.indexOf('id="alertError" hidden') < 0 &&
-      alertHtmlError761.indexOf('id="alertDraftCard"') < 0,
-    'S7.6.1 解析失败时保留原文并显示行内错误，不出现确认卡'
-  );
-
-  CM.render.renderAll(alertRenderState, {
-    alertUi: { draft: null, input: '本月生活费余额低于 300 元时高优提醒', error: '', busy: false, results: null }
-  });
-  const alertHtmlCancel761 = fakePanels['panel-messenger'].innerHTML;
-  assert(
-    alertHtmlCancel761.indexOf('value="本月生活费余额低于 300 元时高优提醒"') >= 0 &&
-      alertHtmlCancel761.indexOf('id="alertTextCount">20/80<') >= 0 &&
-      alertHtmlCancel761.indexOf('id="alertDraftCard"') < 0,
-    'S7.6.1 取消确认后原文恢复到输入框并关闭确认卡'
+    unifiedBriefJoined.indexOf('本月生活费余额低于 300 元时高优提醒') >= 0 &&
+      unifiedBriefJoined.indexOf('每周日复盘本周支出') >= 0 &&
+      unifiedBriefJoined.indexOf('停用的规矩不该出现') < 0 &&
+      unifiedBriefJoined.indexOf(unifiedConditionText) < 0 &&
+      unifiedBriefJoined.split('本月生活费余额低于 300 元时高优提醒').length === 2,
+    'S7.7 每日简报仍只包含启用规矩原文，不追加 condition 摘要'
   );
 
   console.log(`\n${passed} assertions passed`);

@@ -331,22 +331,18 @@ S6.5 修复了一个真实数据覆盖问题：微信网关确认入账后，旧
 - **前端**：`scheduleResetPlan()` 改为以表单即将保存的开启状态为准——表单未开启时返回“请先开启每日定时推送”，只有“表单开启 + 服务端已配置飞书”才允许先保存草稿再进入二次确认；确认弹窗、取消不请求、`confirm:true` 才调用重置接口等行为不变。
 - **重启**：`server/push-scheduler.js`、`js/sync.js` 有变更，需重启 `node server/index.js` 并强制刷新页面。
 
-## 7.12 智能预警规则：解析 → 确认 → 手动检查（S7.6）
+## 7.12 统一规矩：可触发 / 仅备注 / 识别失败（S7.7）
 
-- **定位**：`messenger.rules` 仍是纯文本备注；S7.6 新增独立的结构化 `messenger.alertRules`，不迁移、不替换旧文本规矩。旧规矩仍可进入 S7.5 每日简报，结构化预警**不自动进入简报**。
-- **当前能力**：一句话 → 本地 Node 后端调用现有 OpenAI 兼容模型 → 受限 JSON 草稿 → 用户在确认卡点「确认保存」才写入存档 → 点「立即检查当前规则」由前端确定性评估器读取当前账本 / 订阅并展示命中情况。**不做定时巡检、不自动轮询、不发送飞书 / 微信 / QQ 消息**（S7.7 再考虑）。
-- **支持的四类条件**：`budget_remaining`（CampusMate 本月预算剩余，= 月预算 − 本月账目支出，不是真实银行卡余额）、`today_spent`（今日支出）、`month_spent`（本月支出）、`renewal_due_within_days`（未来 N 天内订阅扣费，含今天与已到期）。金额类支持 `lt/lte/gt/gte`，订阅类只支持 `lte`（语义为“存在任意订阅将在 N 天内扣费”）。
-- **接口**：`POST /api/ai/alert-rule/parse`，只接受 `{ "text": "..." }`（1–80 字）。未配置模型返回 503 `not-configured`；模型不支持返回 200 + `code:"unsupported"`；字段非法返回 422 `invalid-draft`；超时 504 `timeout`、网络 / 上游错误 502、非 JSON 502 `invalid-response`。服务端再次白名单校验并把元转整数分，**不写 state、不改 push-schedule.json、不发消息**。
-- **数据结构**：`state.messenger.alertRules[]`，每项 `{ id, sourceText, metric, operator, threshold, unit, severity, enabled, createdAt }`；`SCHEMA_VERSION` 仍为 6，旧存档由 `normalize` 补 `[]`，非法项直接丢弃。
-- **模型环境变量**：沿用 `CAMPUSMATE_LLM_API_KEY / CAMPUSMATE_LLM_BASE_URL / CAMPUSMATE_LLM_MODEL`（见 `.env.example`）；未配置时解析按钮会明确返回「未配置大模型」。
-- **边界**：模型输出不能直接落库；解析失败保留原文且不显示确认卡；确认前不写 state；检查结果只在本次页面内，刷新不保留；删除只删除检查条件，不删账目 / 日记 / 历史消息；启停 / 删除 / 新增都可撤销。
+- **入口收口**：不再有独立的「智能预警规则」录入卡片。所有规矩都在「规矩备注与静默时段」卡片里新增和管理，原文先保存，AI 只负责附加识别结果。
+- **三种状态**：`parseStatus` 为 `ready`（可触发，附中文条件）、`note`（仅备注）、`failed`（识别失败，可点「重新识别」）。旧数据没有该字段时按 `note` 处理。
+- **保存规则**：能转成条件 → 保存 condition 并标记「可触发」；普通备注 / 不支持 → 「仅备注」；模型未配置 / 超时 / 5xx / 非法结果 → 先保存原文并标「识别失败」。任何情况下都不会丢用户原文。
+- **支持的条件**：`budget_remaining`（CampusMate 本月预算剩余 = 月预算 − 本月账目支出，不是银行卡余额）、`today_spent`、`month_spent`、`renewal_due_within_days`（未来 N 天内订阅扣费，含今天与已到期）。金额类支持 `lt/lte/gt/gte`，订阅类只支持 `lte`。
+- **手动检查**：卡片底部「手动检查可触发条件」纯前端计算，只评估启用且 `ready` 的规矩；停用 / 仅备注 / 识别失败显示「未检查」。不写存档、不发推送、刷新不保留。
+- **简报边界**：每日飞书简报仍只拼接启用规矩的**原文**（最多 5 条 + 总数提示），不追加 condition 摘要；结构化条件当前**不会自动巡检、不会定时评估、不会命中推送**，这些顺延到 S7.8。
+- **旧数据迁移**：normalize 会把 S7.6 的 `messenger.alertRules` 收口到统一 `rules`——文本相同则把合法 condition 挂到原规矩（保留 id / 顺序 / enabled），无同文本则转成一条普通规矩；迁移后 `alertRules` 恒为空数组，前端不再读取。S7.6 尚未发布，因此不保留双开关，统一以 `rule.enabled` 为准。
+- **模型环境变量**：沿用 `CAMPUSMATE_LLM_API_KEY / CAMPUSMATE_LLM_BASE_URL / CAMPUSMATE_LLM_MODEL`；未配置时新增规矩会直接保存为「识别失败」，仍可之后手动「重新识别」。
+- **接口**：仍为 `POST /api/ai/alert-rule/parse`（只翻译，不写 state、不改调度文件、不发消息）；`js/sync.js` 现在会把 HTTP 200 + `ok:false`（如 unsupported）正确归为业务提示，不再显示「未知错误」。
 - **重启**：`server/ai.js`、`server/index.js`、`js/*` 均变更，需重启 `node server/index.js` 并 Ctrl+F5。
-
-## 7.13 预警输入草稿保留（S7.6.1）
-
-- 修复：解析中、解析失败、空文本校验触发整页重绘时，`#alertRuleText` 不再被清空。输入原文保存在内存态 `app.alert.input`，渲染时写入 `value`（经 `esc()` 转义），字数统计按实际长度显示 `n/80`。
-- 行为：解析中保留原文；失败 / 不支持 / 422 / 5xx / 后端不可用保留原文与行内错误；解析成功显示确认卡时清空输入；确认保存后清空；取消时把草稿原始说法放回输入框并聚焦，方便修改后重新解析。输入时不整页重绘，避免焦点和光标跳动。
-- 无需重启后端；前端改动刷新页面即可（服务端未变）。
 
 ## 8. 普通对话确认与滚动（S6.1）
 
@@ -371,8 +367,8 @@ S6.5 修复了一个真实数据覆盖问题：微信网关确认入账后，旧
 
 ```powershell
 # 仓库根目录
-node campusmate/scripts/verify-core.cjs      # 前端纯逻辑断言（368 项：v5→v6、学习规则、OCR 草稿、导出、S6.2 冲突策略、S6.3 渠道回退、S6.4 微信阶段/脱敏、S6.5 乐观锁/409/补存备份、S6.6 卡片边界、S7.1 简报纯函数与定时卡片文案、S7.2 本月口径与订阅/任务闭环、S7.3 自定义分类/补记日期/月份浏览/任务折叠/日记心情、S7.4 分类直接输入自动创建与心情候选修复、S7.4.1 日记心情候选管理、S7.5 启用规矩进入简报、S7.5.1 今日定时锁提示与解锁按钮、S7.5.2 表单开启状态校验、S7.6 结构化预警规则校验/评估/渲染、S7.6.1 预警输入草稿保留与转义）
-node campusmate/scripts/verify-server.cjs    # 后端接口断言（288 项：临时端口 + 临时数据库 + mock fetch + schemaVersion + QQ 出站 + 微信 iLink mock 网关 + revision 409 + 受限模型问答 + 原子写入重试 + 写意图拦截 + S7.1 定时调度/退避/去重/run-now + S7.3 微信本月口径与 AI 动态分类提示 + S7.5 服务端简报规矩 + S7.5.1 今日调度锁重置接口 + S7.5.2 holdDate 校准 + S7.6 预警解析白名单与错误码）
+node campusmate/scripts/verify-core.cjs      # 前端纯逻辑断言（369 项：v5→v6、学习规则、OCR 草稿、导出、S6.2 冲突策略、S6.3 渠道回退、S6.4 微信阶段/脱敏、S6.5 乐观锁/409/补存备份、S6.6 卡片边界、S7.1 简报纯函数与定时卡片文案、S7.2 本月口径与订阅/任务闭环、S7.3 自定义分类/补记日期/月份浏览/任务折叠/日记心情、S7.4 分类直接输入自动创建与心情候选修复、S7.4.1 日记心情候选管理、S7.5 启用规矩进入简报、S7.5.1 今日定时锁提示与解锁按钮、S7.5.2 表单开启状态校验、S7.6 预警解析白名单与评估、S7.7 统一规矩识别结果 / 迁移 / 手动检查）
+node campusmate/scripts/verify-server.cjs    # 后端接口断言（289 项：临时端口 + 临时数据库 + mock fetch + schemaVersion + QQ 出站 + 微信 iLink mock 网关 + revision 409 + 受限模型问答 + 原子写入重试 + 写意图拦截 + S7.1 定时调度/退避/去重/run-now + S7.3 微信本月口径 + S7.5 服务端简报规矩 + S7.5.1 今日调度锁重置接口 + S7.5.2 holdDate 校准 + S7.6 预警解析白名单与错误码 + S7.7 旧 alertRules 迁移）
 ```
 
 两组测试都不会访问真实模型、OCR、群机器人或微信 iLink，不消耗任何额度；`verify-server.cjs` 启动前会清空真实 LLM / Webhook / QQ / 微信环境变量。结束后自动关闭临时端口、长轮询定时器并删除临时数据目录。

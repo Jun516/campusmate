@@ -1,25 +1,64 @@
-# 当前交接：S7.6.1 预警输入草稿保留已完成，等待提交
+# 当前交接：S7.7 统一规矩录入与手动检查收口已完成，等待提交
 
 > 每个新 TRAE 对话开始时，先完整阅读 `PROGRESS.md`、本文件和 `campusmate/README.md`。
 
 ## 一句话状态
 
-S1–S7.6.1 已完成；S6.4 `1f0b46a`、S6.5 `822437f`、S6.6 + S6.6.1 `bdb26d4`、S6.6.3 `4f53ee3`、S7.1 `1a3c581`、S7.3 `67b170a`、S7.4 `0acb7e4`、S7.4.1 `bf29dd7`、S7.5 `0632a09`、S7.5.1 `b88a386`、S7.5.2 `45f449a` 已提交；S7.6 + S7.6.1 基于 `45f449a` 改在工作区未提交。复跑核心 **368/368**、后端 **288/288**、浏览器 `selfCheck` **43/43**（1440×900 与 390×844，无横向溢出，console error 0）。
+S1–S7.7 已完成；S6.4 `1f0b46a`、S6.5 `822437f`、S6.6 + S6.6.1 `bdb26d4`、S6.6.3 `4f53ee3`、S7.1 `1a3c581`、S7.3 `67b170a`、S7.4 `0acb7e4`、S7.4.1 `bf29dd7`、S7.5 `0632a09`、S7.5.1 `b88a386`、S7.5.2 `45f449a`、S7.6 + S7.6.1 `dd59756` 已提交；S7.7 基于 `dd59756` 改在工作区未提交。复跑核心 **369/369**、后端 **289/289**、浏览器 `selfCheck` **43/43**（1440×900 与 390×844，无横向溢出，console error 0）。
 
 ## 当前基线
 
-- Git 父提交：`45f449a`（S7.5.2）；S7.6 与 S7.6.1 改动位于工作区，未 `git add` / `commit`；`scripts/qq-listen-openid.cjs` 与各阶段截图仍为未跟踪文件。
-- 存档：单 Key `campusmate_trae_v1_state`，`schemaVersion=6`（S7.6 通过 `normalize` 为旧存档补 `messenger.alertRules: []`；S7.6.1 只改前端内存态，未改 schema / 数据库 / 依赖）。
-- 并发控制：服务端单调 `revision`（SQLite `state_meta` 表 / JSON 外层），`PUT /api/state` 走 `baseRevision` 乐观锁，旧 revision 返回 **409**；S7.6 / S7.6.1 未触碰。
-- 真实推送渠道：**飞书 / QQ**；S7.1 定时调度、S7.5 简报规矩、S7.5.1/S7.5.2 解锁逻辑未改动。结构化预警**不进入简报、不自动推送**。
-- 微信：真实双向能力只通过传令鸟页「微信双向网关（实验）」卡片，默认关闭；S7.6 / S7.6.1 未改微信 / QQ / 飞书协议、账本分类、日记心情。
+- Git 父提交：`dd59756`（S7.6 + S7.6.1）；S7.7 改动位于工作区，未 `git add` / `commit`；`scripts/qq-listen-openid.cjs` 与各阶段截图仍为未跟踪文件。
+- 存档：单 Key `campusmate_trae_v1_state`，`schemaVersion=6`（S7.7 只通过 `normalize` 扩展 `rules[]` 并迁移旧 `alertRules`，未升级版本、未改数据库表、未加依赖）。
+- 并发控制：服务端单调 `revision`（SQLite `state_meta` 表 / JSON 外层），`PUT /api/state` 走 `baseRevision` 乐观锁，旧 revision 返回 **409**；S7.6 / S7.7 未触碰。
+- 真实推送渠道：**飞书 / QQ**；S7.1 定时调度、S7.5 简报规矩、S7.5.1/S7.5.2 解锁逻辑未改动。结构化条件**不自动巡检、不进入简报、不自动推送**。
+- 微信：真实双向能力只通过传令鸟页「微信双向网关（实验）」卡片，默认关闭；S7.7 未改微信 / QQ / 飞书协议、账本分类、日记心情。
 - 自动化基线：
-  - `node campusmate/scripts/verify-core.cjs` → **368/368 PASS**
-  - `node campusmate/scripts/verify-server.cjs` → **288/288 PASS**
+  - `node campusmate/scripts/verify-core.cjs` → **369/369 PASS**
+  - `node campusmate/scripts/verify-server.cjs` → **289/289 PASS**
   - 浏览器 `CM.debug.selfCheck()` → **43/43 PASS**（1440×900 与 390×844：390 时 scrollWidth=375、innerWidth=390；console error 0、未捕获异常 0）
-- **`js/*`、`server/ai.js`、`server/index.js` 已变更**：必须重启 `node server/index.js`，网页端再强制刷新（Ctrl+F5）。仅 S7.6.1 的前端改动刷新页面即可。
+- **S7.7 变更集中在 `js/*`、样式、测试与文档**：刷新网页即可加载前端；若本机 Node 进程尚未为 S7.6 的 `server/ai.js`、`server/index.js` 重启过，仍需重启 `node server/index.js`，网页端再强制刷新（Ctrl+F5）。
 
-## S7.6.1 已实现内容（待提交）
+## S7.7 已实现内容（待提交）
+
+1. **统一入口**：删除 S7.6 独立的「智能预警规则」录入卡片与草稿确认卡；所有规矩只在「规矩备注与静默时段」卡片新增，原文先保存，AI 只附加识别结果。
+2. **三种状态**：`rules[].parseStatus` 为 `ready`（可触发，展示中文条件）/ `note`（仅备注）/ `failed`（识别失败，可「重新识别」）；合法 `condition` 只挂在 ready 上，`note` / `failed` 恒为 null。
+3. **新增流程**：`onRuleAdd()` 确认后调用 `CM.sync.parseAlertRule(text)`，期间按钮禁用显示「识别中…」，完成后只做一次 `addRule + commitWrite`（一条撤销记录）。合法 → ready；unsupported → note；未配置 / 超时 / 5xx / 非法 → failed，原文永不丢失；用户取消确认时不请求、不写入。
+4. **重新识别**：`onRuleReparse(id)` 只更新解析字段、不新增规矩；原本 ready 的重试失败会保留旧条件并提示「重新识别失败，已保留原条件」；撤销文案「规矩识别结果」。
+5. **UI**：统一列表展示原文 +「可触发 / 仅备注 / 识别失败 / 已停用」+ 条件 + parseMessage + 停用 / 重新识别 / 删除；底部「手动检查可触发条件」与结果区（未启用时显示「暂无可以自动检查的条件，普通备注仍会进入每日简报」）。
+6. **模型层**：`addRule` 支持解析字段并保留 trim / 空 / 超长 / 重复校验；新增 `setRuleParseResult` / `revertRuleParseResult`；`removeRule / restoreRule` 整体恢复含 condition 的 rule；`evaluateAlertRules` 只评估 enabled + ready，其余返回「已停用 / 仅备注 / 识别失败，未检查」；`alertRuleText(condition)`。
+7. **迁移与取舍**：normalize 将旧 `alertRules` 收口到 `rules`（同文本挂 condition 并保留 id / 顺序 / enabled，无同文本转普通规矩），非法项过滤，迁移后 `alertRules` 恒为 `[]`。因为 S7.6 未正式发布且只有开发测试数据，**不保留 `rule.enabled` 与 `alertRule.enabled` 双开关**，统一使用迁移后的 `rule.enabled`。
+8. **sync 修复**：`parseAlertRule` 识别 HTTP 200 + `ok:false`（unsupported），返回 `ok:false + code + 中文 error`，不再显示「未知错误」。
+9. **S7.8 未开始**：没有定时巡检、`setInterval`、服务端扫描、命中冷却 / 去重、飞书预警发送或微信 / QQ 主动推送。
+
+## S7.7 修改文件清单
+
+- 修改：`campusmate/js/storage.js`、`campusmate/js/model.js`、`campusmate/js/render.js`、`campusmate/js/app.js`、`campusmate/js/sync.js`、`campusmate/css/styles.css`、`campusmate/scripts/verify-core.cjs`、`campusmate/scripts/verify-server.cjs`、`campusmate/README.md`、`PROGRESS.md`、`HANDOFF.md`
+- 未改：`server/ai.js`、`server/index.js`、`server/push-scheduler.js`、`server/briefing.js`、QQ / 微信模块、账本分类、日记心情、`.env`、`server/data/`、SQLite、`SCHEMA_VERSION`（仍 6）、`screenshots/`、`scripts/qq-listen-openid.cjs`、`server/data/push-schedule.json`
+
+## S7.7 测试结果
+
+- 核心 **369/369**：S7.6 的独立预警断言改写为统一规矩断言（迁移 / 同文本合并 / 非法过滤 / ID 去重、ready–note–failed 写入、非法 condition 降级、空 / 超长 / 重复拒绝、删除与撤销不丢 condition、重新识别成功与撤销、enabled + ready 过滤、金额与订阅边界、统一渲染无旧表单、标签与条件、识别中禁用、空可触发提示、转义、简报只含原文）。
+- 后端 **289/289**：新增「服务端共用 normalize 迁移旧 alertRules」，S7.6 解析接口断言全部保留。
+- 浏览器 **43/43**：stub 模拟解析成功 / unsupported / 503 三种情况，分别显示「可触发 + 条件」「仅备注」「识别失败 + 重新识别」；手动检查显示未命中与未检查；停用 / 删除 / 撤销 / 重新识别可用；简报预览含原文；390 无横向溢出；console error 0。
+- 截图（未跟踪、不提交）：`screenshots/s7.7-unified-rules-1440.png`、`screenshots/s7.7-unified-rules-390.png`。
+
+## S7.7 真机验收步骤
+
+1. 若尚未加载 S7.6 后端，重启 `node server/index.js`；S7.7 前端改动在浏览器 Ctrl+F5 后生效。
+2. `CAMPUSMATE_LLM_*` 已配置时：在「规矩备注与静默时段」输入「本月生活费余额低于 300 元时高优提醒」→ 确认保存 → 应显示「可触发」与「本月预算剩余 < ¥300.00」。
+3. 输入「大多数的人」→ 应保存为「仅备注」；临时清空模型环境变量或断网 → 新增规矩应保存为「识别失败」并可点「重新识别」。
+4. 点「手动检查可触发条件」查看命中 / 未命中 / 未检查；停用、删除、撤销、重新识别均应可用。
+5. 每日简报预览与「立即发送今日简报」只应包含启用规矩原文（最多 5 条），不会追加条件摘要。
+
+## S7.7 已知限制
+
+1. 可触发条件只支持手动检查，不会自动巡检或推送（S7.8）。
+2. 重新识别在模型不可用时直接标 failed；原本 ready 的会保留旧条件，但不重算条件。
+3. 迁移只按文本完全一致合并，同文本多条旧预警只保留第一条合法 condition。
+4. 简报仍是「启用原文 + 最多 5 条」，不追加 condition 摘要。
+
+## S7.6.1 已实现内容（随 `dd59756` 提交）
 
 1. **内存草稿**：`app.alert.input`（初始 `""`）保存输入原文，只存在前端内存，不写 state / localStorage / 后端；输入事件只同步该字段与字数节点，不整页重绘（避免焦点 / 光标跳动）。
 2. **onAlertParse**：解析前先读出输入框原始 value；空文本 / 超长提示后原文保留，空文本在 `render()` 后重新 `qs("alertRuleText")` 再 focus；解析中保留原文并显示“解析中…”；失败 / unsupported / 422 / 5xx / 后端不可用均保留原文与行内错误；成功显示确认卡时清空输入与 `app.alert.input`。
@@ -536,5 +575,3 @@ node server/index.js
 ## 已知延后项
 
 撤销栈刷新失效；静默时段不能 UI 编辑；任务无 `doneAt`；390px 触控热区偏小；toast 可能短暂遮挡；NOW/日记重渲染会丢失未保存草稿；状态同步为整体覆盖而非字段合并（S6.5 只保证不静默覆盖，不做字段级合并）；学习规则只做关键词包含匹配；QQ 仅单向出站且主动消息受频控/额度限制；微信网关仅 mock 闭环、未真机验证；revision 仅在单机单进程内可靠，旧客户端兼容写入仍可能覆盖新状态；自定义分类无颜色/排序设置；任务折叠状态刷新后重置。
-
-

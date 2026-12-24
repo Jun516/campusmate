@@ -477,57 +477,102 @@
       silent: Boolean(rawBriefing.silent),
       channel: briefingChannel
     };
+    // S7.7：规矩可附带结构化识别结果；condition 只接受现有预警白名单。
+    function normalizeRuleCondition(raw) {
+      if (!isObj(raw)) return null;
+      var metric = asString(raw.metric, "");
+      if (!Object.prototype.hasOwnProperty.call(ALERT_METRICS, metric)) return null;
+      var unit = ALERT_METRICS[metric];
+      var operator = asString(raw.operator, "");
+      if (ALERT_OPERATORS.indexOf(operator) < 0) return null;
+      if (metric === "renewal_due_within_days" && operator !== "lte") return null;
+      if (raw.unit != null && asString(raw.unit, "") !== unit) return null;
+      var threshold = raw.threshold;
+      if (typeof threshold !== "number" || !Number.isInteger(threshold)) return null;
+      if (unit === "cent") {
+        if (threshold < 1 || threshold > ALERT_MAX_CENT) return null;
+      } else if (threshold < 0 || threshold > ALERT_DAYS_MAX) {
+        return null;
+      }
+      var severity = asString(raw.severity, "");
+      return {
+        metric: metric,
+        operator: operator,
+        threshold: threshold,
+        unit: unit,
+        severity: ALERT_SEVERITIES.indexOf(severity) >= 0 ? severity : "normal",
+        summary: asString(raw.summary, "").slice(0, 40)
+      };
+    }
+
+    function normalizeRuleEntry(rule, index) {
+      if (!isObj(rule)) return null;
+      var text = asString(rule.text, "").trim();
+      if (!text) return null;
+      var status = asString(rule.parseStatus, "");
+      if (status !== "ready" && status !== "note" && status !== "failed") status = "note";
+      var condition = status === "ready" ? normalizeRuleCondition(rule.condition) : null;
+      if (status === "ready" && !condition) status = "note";
+      return {
+        id: claimId(rule.id, "r", index),
+        text: text,
+        enabled: rule.enabled !== false,
+        parseStatus: status,
+        condition: condition,
+        parseMessage: asString(rule.parseMessage, "").slice(0, 60),
+        parsedAt: asString(rule.parsedAt, "").slice(0, 40)
+      };
+    }
+
     var rules = [];
     if (Array.isArray(rawMessenger.rules)) {
       rules = rawMessenger.rules.reduce(function (list, rule, index) {
-        if (!isObj(rule)) return list;
-        list.push({
-          id: claimId(rule.id, "r", index),
-          text: asString(rule.text, "未命名提醒规则"),
-          enabled: rule.enabled !== false
-        });
+        var entry = normalizeRuleEntry(rule, index);
+        if (entry) list.push(entry);
         return list;
       }, []);
     } else {
-      rules = fallback.messenger.rules;
+      rules = fallback.messenger.rules.map(function (rule, index) {
+        return normalizeRuleEntry(rule, index);
+      }).filter(Boolean);
     }
 
-    // S7.6：结构化预警规则逐项白名单校验；非法项直接丢弃，不能让整个存档 normalize 失败。
-    var alertRules = [];
+    // S7.7：把 S7.6 的独立 alertRules 收口到统一 rules；迁移后 alertRules 恒为空数组。
     if (Array.isArray(rawMessenger.alertRules)) {
-      alertRules = rawMessenger.alertRules.reduce(function (list, item, index) {
-        if (!isObj(item)) return list;
-        var metric = asString(item.metric, "");
-        if (!Object.prototype.hasOwnProperty.call(ALERT_METRICS, metric)) return list;
-        var unit = ALERT_METRICS[metric];
-        var operator = asString(item.operator, "");
-        if (ALERT_OPERATORS.indexOf(operator) < 0) return list;
-        if (metric === "renewal_due_within_days" && operator !== "lte") return list;
-        if (item.unit != null && asString(item.unit, "") !== unit) return list;
-        var threshold = item.threshold;
-        if (typeof threshold !== "number" || !Number.isInteger(threshold)) return list;
-        if (unit === "cent") {
-          if (threshold < 1 || threshold > ALERT_MAX_CENT) return list;
-        } else if (threshold < 0 || threshold > ALERT_DAYS_MAX) {
-          return list;
-        }
+      var legacyAlerts = [];
+      rawMessenger.alertRules.forEach(function (item) {
+        if (!isObj(item)) return;
         var sourceText = asString(item.sourceText, "").trim();
-        if (!sourceText || sourceText.length > seed.ALERT_TEXT_MAX) return list;
-        var severity = asString(item.severity, "");
-        var createdAt = asString(item.createdAt, "");
-        list.push({
-          id: claimId(item.id, "ar", index),
+        if (!sourceText || sourceText.length > seed.ALERT_TEXT_MAX) return;
+        var condition = normalizeRuleCondition(item);
+        if (!condition) return;
+        legacyAlerts.push({
           sourceText: sourceText,
-          metric: metric,
-          operator: operator,
-          threshold: threshold,
-          unit: unit,
-          severity: ALERT_SEVERITIES.indexOf(severity) >= 0 ? severity : "normal",
+          condition: condition,
           enabled: item.enabled !== false,
-          createdAt: createdAt || new Date().toISOString()
+          createdAt: asString(item.createdAt, "").slice(0, 40)
         });
-        return list;
-      }, []);
+      });
+      legacyAlerts.forEach(function (alert) {
+        for (var i = 0; i < rules.length; i++) {
+          if (rules[i].text !== alert.sourceText) continue;
+          if (!rules[i].condition) {
+            rules[i].condition = alert.condition;
+            rules[i].parseStatus = "ready";
+            rules[i].parsedAt = rules[i].parsedAt || alert.createdAt;
+          }
+          return;
+        }
+        rules.push({
+          id: claimId("", "r", rules.length),
+          text: alert.sourceText,
+          enabled: alert.enabled,
+          parseStatus: "ready",
+          condition: alert.condition,
+          parseMessage: "已从旧预警规则迁移",
+          parsedAt: alert.createdAt
+        });
+      });
     }
 
     var state = {
@@ -567,7 +612,8 @@
         },
         briefing: briefing,
         rules: rules,
-        alertRules: alertRules
+        // S7.7 起 alertRules 只是兼容旧字段，恒为空数组，前端不再读取。
+        alertRules: []
       }
     };
 

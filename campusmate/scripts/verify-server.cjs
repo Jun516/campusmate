@@ -2670,6 +2670,27 @@ async function main() {
       'S7.6 预警解析不写 state、不改 push-schedule.json、不发送飞书消息'
     );
 
+    // ---------- S7.7 旧 alertRules 收口到统一 rules（服务端共用同一份 normalize） ----------
+    const sharedSeed77 = SHARED_LIB.seed.buildScenario('saver');
+    sharedSeed77.messenger.rules = [{ id: 'r_srv_1', text: '本月生活费余额低于 300 元时高优提醒', enabled: true }];
+    sharedSeed77.messenger.alertRules = [
+      { sourceText: '本月生活费余额低于 300 元时高优提醒', metric: 'budget_remaining', operator: 'lt',
+        threshold: 30000, unit: 'cent', severity: 'high', enabled: true, createdAt: '2026-01-02T00:00:00.000Z' },
+      { sourceText: '未来 3 天内订阅扣费', metric: 'renewal_due_within_days', operator: 'lte',
+        threshold: 3, unit: 'day', severity: 'normal', enabled: false, createdAt: '2026-01-03T00:00:00.000Z' },
+      { sourceText: '非法预警', metric: 'bank_balance', operator: 'lt', threshold: 100 }
+    ];
+    const migrated77 = SHARED_LIB.storage.normalize(sharedSeed77).state.messenger;
+    const migratedReady77 = migrated77.rules.find((rule) => rule.text === '本月生活费余额低于 300 元时高优提醒');
+    const migratedNew77 = migrated77.rules.find((rule) => rule.text === '未来 3 天内订阅扣费');
+    ok(
+      migrated77.alertRules.length === 0 && migratedReady77.parseStatus === 'ready' &&
+        migratedReady77.condition.threshold === 30000 && migratedReady77.id === 'r_srv_1' &&
+        migratedNew77.parseStatus === 'ready' && migratedNew77.enabled === false &&
+        !migrated77.rules.some((rule) => rule.text === '非法预警'),
+      'S7.7 服务端共用 normalize 把旧 alertRules 收口到统一 rules'
+    );
+
   } finally {
     await serverA.close();
     await serverB.close();

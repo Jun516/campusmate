@@ -960,106 +960,75 @@
       return '<p class="msg-line">· ' + esc(line) + "</p>";
     }).join("");
 
-    var rules = state.messenger.rules.map(function (rule) {
-      return '<li class="rule-row' + (rule.enabled ? "" : " is-off") + '">' +
+    // S7.7：统一规矩列表——原文、识别状态、条件与操作都收在同一张卡片里。
+    var ruleUi = ctx && ctx.ruleUi ? ctx.ruleUi : {};
+    var ruleBusyId = String(ruleUi.busyId || "");
+    var ruleBusy = Boolean(ruleUi.busy);
+    var ruleResults = Array.isArray(ruleUi.results) ? ruleUi.results : null;
+    var readyCount = 0;
+
+    var ruleRows = state.messenger.rules.map(function (rule) {
+      var status = rule.parseStatus === "ready" && rule.condition ? "ready"
+        : rule.parseStatus === "failed" ? "failed" : "note";
+      if (status === "ready" && rule.enabled !== false) readyCount += 1;
+      var conditionText = status === "ready" ? CM.model.alertRuleText(rule.condition) : "";
+      var stateBadge = rule.enabled === false
+        ? badge("已停用", "muted")
+        : status === "ready" ? badge("可触发", "ok")
+          : status === "failed" ? badge("识别失败", "warn") : badge("仅备注", "muted");
+      var reparseBusy = ruleBusyId === rule.id;
+      return '<li class="rule-row rule-row-rich' + (rule.enabled === false ? " is-off" : "") + '">' +
         '<span class="rule-dot" aria-hidden="true"></span>' +
-        '<span class="rule-text">' + esc(rule.text) + "</span>" +
-        badge(rule.enabled ? "启用" : "停用", rule.enabled ? "ok" : "muted") +
-        '<button type="button" class="mini-btn" data-rule-toggle="' + esc(rule.id) + '" data-rule-next="' +
-          (rule.enabled ? "0" : "1") + '" aria-label="' + (rule.enabled ? "停用规矩：" : "启用规矩：") + esc(rule.text) + '">' +
-          (rule.enabled ? "停用" : "启用") + "</button>" +
-        '<button type="button" class="row-x" data-del-rule="' + esc(rule.id) + '" aria-label="删除规矩：' + esc(rule.text) + '">×</button>' +
-      "</li>";
-    }).join("");
-
-    // S7.6：结构化预警规则卡片（解析 → 确认 → 手动检查，不自动推送）。
-    var alertCtx = ctx && ctx.alertUi ? ctx.alertUi : {};
-    var alertRules = Array.isArray(state.messenger.alertRules) ? state.messenger.alertRules : [];
-    var alertDraft = alertCtx.draft || null;
-    var alertInput = String(alertCtx.input == null ? "" : alertCtx.input);
-    var alertBusy = Boolean(alertCtx.busy);
-    var alertError = String(alertCtx.error || "");
-    var alertResults = Array.isArray(alertCtx.results) ? alertCtx.results : null;
-    var alertEnabledCount = alertRules.filter(function (rule) { return rule.enabled; }).length;
-
-    var alertRuleRows = alertRules.map(function (rule) {
-      var condition = CM.model.alertRuleText(rule);
-      return '<li class="alert-rule-row' + (rule.enabled ? "" : " is-off") + '">' +
-        '<span class="alert-rule-text">' + esc(condition) + "</span>" +
-        badge(rule.severity === "high" ? "高优" : "普通", rule.severity === "high" ? "warn" : "muted") +
-        badge(rule.enabled ? "启用" : "停用", rule.enabled ? "ok" : "muted") +
-        '<button type="button" class="mini-btn" data-alert-toggle="' + esc(rule.id) +
-          '" data-alert-next="' + (rule.enabled ? "0" : "1") + '" aria-label="' +
-          (rule.enabled ? "停用预警规则：" : "启用预警规则：") + esc(condition) + '">' +
-          (rule.enabled ? "停用" : "启用") + "</button>" +
-        '<button type="button" class="row-x" data-del-alert="' + esc(rule.id) +
-          '" aria-label="删除预警规则：' + esc(condition) + '">×</button>' +
-      "</li>";
-    }).join("");
-
-    var alertDraftHtml = !alertDraft ? "" :
-      '<div class="alert-draft" id="alertDraftCard" role="group" aria-label="预警条件确认">' +
-        '<p class="alert-draft-title">' + badge("待确认", "warn") + " 这条条件是否保存？</p>" +
-        '<p class="alert-draft-source">原始说法：<span>' + esc(alertDraft.sourceText || "") + "</span></p>" +
-        '<p class="alert-draft-cond">解析结果：' + esc(CM.model.alertRuleText(alertDraft)) + "</p>" +
-        (alertDraft.summary ? '<p class="alert-draft-note">' + esc(alertDraft.summary) + "</p>" : "") +
-        '<div class="alert-draft-actions">' +
-          badge(alertDraft.severity === "high" ? "高优" : "普通", alertDraft.severity === "high" ? "warn" : "muted") +
-          '<button type="button" class="px-btn primary" id="alertDraftConfirm">确认保存</button>' +
-          '<button type="button" class="px-btn" id="alertDraftCancel">取消</button>' +
+        '<div class="rule-body">' +
+          '<div class="rule-main"><span class="rule-text">' + esc(rule.text) + "</span>" + stateBadge + "</div>" +
+          (conditionText
+            ? '<p class="rule-cond"' +
+              (rule.condition && rule.condition.summary ? ' title="' + esc(rule.condition.summary) + '"' : "") + ">" +
+              esc(conditionText) +
+              (rule.condition && rule.condition.severity === "high" ? " " + badge("高优", "warn") : "") + "</p>"
+            : "") +
+          (rule.parseMessage ? '<p class="rule-msg">' + esc(rule.parseMessage) + "</p>" : "") +
         "</div>" +
-      "</div>";
+        '<div class="rule-actions">' +
+          '<button type="button" class="mini-btn" data-rule-toggle="' + esc(rule.id) + '" data-rule-next="' +
+            (rule.enabled ? "0" : "1") + '" aria-label="' + (rule.enabled ? "停用规矩：" : "启用规矩：") +
+            esc(rule.text) + '">' + (rule.enabled ? "停用" : "启用") + "</button>" +
+          '<button type="button" class="mini-btn" data-rule-reparse="' + esc(rule.id) + '"' +
+            (ruleBusy || reparseBusy ? " disabled" : "") + ' aria-label="重新识别规矩：' + esc(rule.text) + '">' +
+            (reparseBusy ? "识别中…" : "重新识别") + "</button>" +
+          '<button type="button" class="row-x" data-del-rule="' + esc(rule.id) +
+            '" aria-label="删除规矩：' + esc(rule.text) + '">×</button>' +
+        "</div>" +
+      "</li>";
+    }).join("");
 
-    var alertResultHtml = "";
-    if (alertResults) {
-      var alertRuleById = {};
-      alertRules.forEach(function (rule) { alertRuleById[rule.id] = rule; });
-      var alertResultRows = alertResults.map(function (result) {
-        var rule = alertRuleById[result.ruleId];
-        var condition = rule ? CM.model.alertRuleText(rule) : "已删除的条件";
+    var ruleResultHtml = "";
+    if (ruleResults) {
+      var ruleById = {};
+      state.messenger.rules.forEach(function (rule) { ruleById[rule.id] = rule; });
+      var ruleResultRows = ruleResults.map(function (result) {
+        var rule = ruleById[result.ruleId];
+        var title = rule ? rule.text : "已删除的规矩";
         var tone = result.skipped ? "muted" : result.matched ? "warn" : "ok";
-        var label = result.skipped ? "已停用，未检查" : result.matched ? "当前命中" : "当前未命中";
+        var label = result.skipped ? "未检查" : result.matched ? "当前命中" : "当前未命中";
+        var condition = rule && rule.condition ? CM.model.alertRuleText(rule.condition) : "";
         return '<li class="alert-result' + (result.skipped ? " is-off" : result.matched ? " is-hit" : " is-ok") + '">' +
-          '<div class="alert-result-head"><span class="alert-result-cond">' + esc(condition) + "</span>" +
+          '<div class="alert-result-head"><span class="alert-result-cond">' + esc(title) + "</span>" +
             badge(label, tone) + "</div>" +
+          (condition ? '<p class="alert-result-reason">条件：' + esc(condition) + "</p>" : "") +
           '<p class="alert-result-meta">' + esc(result.actualText || "") + "</p>" +
           (result.reason ? '<p class="alert-result-reason">' + esc(result.reason) + "</p>" : "") +
         "</li>";
       }).join("");
-      alertResultHtml = '<div class="alert-results" id="alertCheckResults" role="status">' +
-        (alertEnabledCount
-          ? '<ul class="alert-result-list" data-scroll-key="alertResults">' + alertResultRows + "</ul>"
-          : '<p class="empty-note">暂无启用的预警条件</p>') +
+      ruleResultHtml = '<div class="alert-results" id="alertCheckResults" role="status">' +
+        (readyCount
+          ? '<ul class="alert-result-list" data-scroll-key="alertResults">' + ruleResultRows + "</ul>"
+          : '<p class="empty-note">暂无可以自动检查的条件，普通备注仍会进入每日简报</p>') +
         '<p class="disabled-hint">以上为本次页面内的手动计算结果，不写存档、不发推送，刷新后不保留。</p>' +
       "</div>";
     }
 
-    var alertCard = '<article class="px-card alert-card">' +
-      cardHead("智能预警规则（手动检查）", badge("手动 · 不自动推送", "honest")) +
-      '<p class="card-note">AI 只负责把你的话翻译成条件；点击确认后才会保存。当前仅支持手动检查，不会自动轮询或推送。</p>' +
-      '<p class="card-note">当前支持四类条件：本月预算剩余、今日支出、本月支出、未来 N 天内订阅扣费。' +
-        "「本月预算剩余」指 CampusMate 里设置的月度预算减去本月账目支出，不是真实银行卡余额；不会自动记账或支付。</p>" +
-      '<form class="alert-parse-form" id="alertParseForm" autocomplete="off">' +
-        '<div class="alert-input-row">' +
-          '<input type="text" class="px-input" id="alertRuleText" maxlength="' + seed.ALERT_TEXT_MAX +
-            '" value="' + esc(alertInput) +
-            '" placeholder="例：本月生活费余额低于 300 元时高优提醒" aria-label="用一句话描述预警条件">' +
-          '<span class="alert-count" id="alertTextCount">' + alertInput.length + "/" + seed.ALERT_TEXT_MAX + "</span>" +
-          '<button type="submit" class="px-btn primary" id="alertParseBtn"' + (alertBusy ? " disabled" : "") + ">" +
-            (alertBusy ? "解析中…" : "解析为条件") + "</button>" +
-        "</div>" +
-      "</form>" +
-      '<p class="alert-error" id="alertError"' + (alertError ? "" : " hidden") + ">" + esc(alertError) + "</p>" +
-      alertDraftHtml +
-      '<ul class="alert-rule-list" data-scroll-key="alertRules">' +
-        (alertRuleRows || '<li class="empty-note">暂无结构化预警条件（文本规矩不会自动变成条件）</li>') +
-      "</ul>" +
-      '<div class="alert-actions"><button type="button" class="px-btn" id="alertCheckBtn">立即检查当前规则</button>' +
-        '<span class="alert-count">已启用 ' + alertEnabledCount + " / 共 " + alertRules.length + " 条</span></div>" +
-      alertResultHtml +
-      '<p class="disabled-hint">启停与删除沿用统一确认与撤销；删除只移除这条检查条件，不会删除账目、日记或历史消息。' +
-        "S7.7 才会考虑定时巡检与飞书推送。</p>" +
-    "</article>";
+    // S7.7：S7.6 的独立「智能预警规则」录入卡片已收口到上面的统一规矩列表。
 
     var pills = Object.keys(seed.CHANNELS).map(function (key) {      var active = key === state.messenger.channel;
       return '<button type="button" class="channel-pill' + (active ? " is-active" : "") +
@@ -1127,10 +1096,11 @@
       "</article>" +
 
       '<article class="px-card">' +
-        cardHead("规矩备注与静默时段", badge(d.ruleTotal + " 条备注", d.ruleTotal ? "ok" : "muted")) +
-        '<p class="card-note rule-disclaimer">这里保存的是个人规矩文本和手动启用标记：不会被解析成自动条件，也不会自动定时执行或推送。</p>' +
-        '<p class="card-note rule-disclaimer">真正的定时推送是 S7.1「飞书每日简报」（由本机 Node 后端按设定时间发送）；分类自动学习规则位于「存档设置」。</p>' +
-        '<p class="card-note rule-disclaimer">启用中的规矩会作为「我的关注」附在每日飞书简报末尾；它仍是备注，不会自动判断是否完成。</p>' +
+        cardHead("规矩备注与静默时段", badge(d.ruleTotal + " 条规矩", d.ruleTotal ? "ok" : "muted")) +
+        '<p class="card-note rule-disclaimer">所有规矩都会先保存原文；能被程序判断的会额外标记「可触发」，其余标记「仅备注」或「识别失败」，原文不会丢。</p>' +
+        '<p class="card-note rule-disclaimer">「可触发」当前只支持手动检查，不会自动巡检或推送；自动巡检、命中推送顺延到 S7.8。' +
+          "可触发条件目前只覆盖本月预算剩余、今日支出、本月支出、未来 N 天内订阅扣费。</p>" +
+        '<p class="card-note rule-disclaimer">启用中的规矩原文仍会作为「我的关注」进入每日飞书简报；分类自动学习规则位于「存档设置」。</p>' +
         '<div class="io-actions rule-goto"><button type="button" class="px-btn" data-goto-tab="save">去存档设置看分类规则</button></div>' +
         '<div class="dnd-summary">' +
           '<span class="dnd-block"><span class="dnd-label">静默时段判定</span>' +
@@ -1140,14 +1110,16 @@
         '<p class="card-note">当前静默判定只作用于本地「生成今日早报」的落库与静默标记；S7.1 已开启的飞书定时简报按服务端设定时间发送，当前不读取 messenger.dnd，不会拦截真实定时推送。跨零点的时段同样判定为静默。</p>' +
         '<form class="rule-add-form" id="ruleForm" autocomplete="off">' +
           '<input type="text" class="px-input" id="ruleText" maxlength="' + seed.RULE_TEXT_MAX +
-            '" placeholder="新增长期规矩，例：每周日复盘本周支出（仅记录规则，不代表已创建定时任务）" aria-label="新增长期规矩">' +
-          '<button type="submit" class="px-btn" id="ruleAddBtn">添加</button>' +
+            '" placeholder="新增规矩，例：本月生活费余额低于 300 元时高优提醒" aria-label="新增规矩">' +
+          '<button type="submit" class="px-btn" id="ruleAddBtn"' + (ruleBusy ? " disabled" : "") + ">" +
+            (ruleBusy ? "识别中…" : "添加") + "</button>" +
         "</form>" +
-        '<ul class="rule-list" data-scroll-key="rules">' + (rules || '<li class="empty-note">暂无提醒规矩</li>') + "</ul>" +
-        '<p class="disabled-hint">这里只记录规矩备注文本与手动启用标记，不会创建定时任务或自动推送；新增、启用/停用与删除均可撤销，删除二次确认。</p>' +
+        '<ul class="rule-list" data-scroll-key="rules">' + (ruleRows || '<li class="empty-note">暂无规矩</li>') + "</ul>" +
+        '<div class="alert-actions"><button type="button" class="px-btn" id="alertCheckBtn">手动检查可触发条件</button>' +
+          '<span class="alert-count">可触发 ' + readyCount + " / 共 " + state.messenger.rules.length + " 条</span></div>" +
+        ruleResultHtml +
+        '<p class="disabled-hint">新增时原文先保存，AI 只附加可触发条件；识别失败也不会丢原文。新增、启停、删除、重新识别均可撤销，删除二次确认，且不会删除账目、日记或历史消息。</p>' +
       "</article>" +
-
-      alertCard +
 
       '<article class="px-card">' +
         cardHead("S6 · 群机器人手动推送", badge("单向 · 手动触发", "honest")) +

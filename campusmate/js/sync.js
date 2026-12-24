@@ -1042,9 +1042,24 @@
     }
     return request("POST", "/api/ai/alert-rule/parse", { text: String(text == null ? "" : text) }, TIMEOUT_CHAT)
       .then(function (data) {
+        // S7.7：HTTP 200 + body.ok=false（如 unsupported）也按业务失败返回，不再是「未知错误」。
+        if (data && data.ok === false) {
+          return {
+            ok: false,
+            available: true,
+            status: 200,
+            code: String(data.code || ""),
+            error: String(data.error || "暂不支持这条预警条件。"),
+            draft: null,
+            data: data
+          };
+        }
         return {
           ok: true,
           available: true,
+          status: 200,
+          code: "",
+          error: "",
           draft: data && data.draft ? data.draft : null,
           data: data
         };
