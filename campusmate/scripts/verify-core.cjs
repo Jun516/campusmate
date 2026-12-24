@@ -1275,6 +1275,84 @@ assert(
   );
   window.localStorage.removeItem(CM.sync.UNFLUSHED_KEY);
 
+  // S7.1：简报纯函数与飞书定时推送卡片文案 / 前端接口
+  const briefSample = CM.render.briefLines(freshState());
+  const briefJoined = briefSample.join('|');
+  assert(
+    Array.isArray(briefSample) && briefSample.length === 5 &&
+      briefJoined.indexOf('本月生活费剩余') >= 0 &&
+      briefJoined.indexOf('今日支出') >= 0 &&
+      briefJoined.indexOf('任务完成') >= 0 &&
+      briefJoined.indexOf('本周学习') >= 0 &&
+      /(3 天内暂无订阅扣费|临期扣费)/.test(briefJoined),
+    'S7.1 简报纯函数按预算 / 今日支出 / 临期订阅 / 任务 / 学习输出 5 行'
+  );
+  const briefState = freshState();
+  const briefSpendBefore = CM.render.derive(briefState).summary.spendCents;
+  briefState.finance.ledger.push({
+    id: 'l_s71_today', note: 'S7.1 简报测试', amountCents: 1234, category: '餐饮',
+    date: CM.seed.todayISO(0), source: 'manual'
+  });
+  const briefSummary = CM.render.derive(briefState).summary;
+  const briefAfter = CM.render.briefLines(briefState);
+  assert(
+    briefAfter[1] === '今日支出 ' + CM.render.money(briefSummary.spendCents) + ' · ' + briefSummary.count + ' 笔' &&
+      briefSummary.spendCents === briefSpendBefore + 1234,
+    'S7.1 简报今日支出与 derive 统计口径一致（整数分）'
+  );
+  const scheduleOfflineHint = CM.render.scheduleHintText({ available: false });
+  const scheduleNoFeishuHint = CM.render.scheduleHintText({ available: true, feishuConfigured: false });
+  assert(
+    scheduleOfflineHint.indexOf('node server/index.js') >= 0 &&
+      scheduleOfflineHint.indexOf('本机 Node 后端执行') >= 0 &&
+      scheduleOfflineHint.indexOf('不会发送') >= 0 &&
+      scheduleOfflineHint.indexOf('不会自动补发') >= 0 &&
+      scheduleOfflineHint.indexOf('cron') >= 0,
+    'S7.1 定时卡片说明本机调度、不补发且不等于任意 cron'
+  );
+  assert(
+    scheduleNoFeishuHint.indexOf('CAMPUSMATE_FEISHU_WEBHOOK') >= 0 &&
+      CM.render.scheduleStatusText({ available: true, loaded: true, enabled: false }) === '已关闭' &&
+      CM.render.scheduleStatusText({ available: true, loaded: true, enabled: true, feishuConfigured: false }) === '飞书未配置' &&
+      CM.render.scheduleStatusText({ available: true, loaded: true, enabled: true, feishuConfigured: true, time: '08:30' })
+        .indexOf('每天 08:30') >= 0,
+    'S7.1 定时状态文案区分关闭 / 飞书未配置 / 已开启'
+  );
+  assert(
+    typeof CM.sync.getNotifySchedule === 'function' &&
+      typeof CM.sync.saveNotifySchedule === 'function' &&
+      typeof CM.sync.runNotifySchedule === 'function' &&
+      typeof CM.sync.getNotifyScheduleUi === 'function',
+    'S7.1 同步层提供定时推送读取 / 保存 / 立即发送接口'
+  );
+  const scheduleUiShape = CM.sync.getNotifyScheduleUi();
+  assert(
+    typeof scheduleUiShape.enabled === 'boolean' && typeof scheduleUiShape.time === 'string' &&
+      typeof scheduleUiShape.feishuConfigured === 'boolean' &&
+      Object.prototype.hasOwnProperty.call(scheduleUiShape, 'nextRunAt') &&
+      !/webhook|secret|authorization|bearer/i.test(JSON.stringify(scheduleUiShape)),
+    'S7.1 定时推送前端状态只含布尔 / 时间，不含 Webhook 或密钥'
+  );
+  window.fetch = () => Promise.resolve(jsonResponse(400, {
+    ok: false,
+    enabled: false,
+    feishuConfigured: false,
+    error: '飞书未配置：请先在 campusmate/.env 填写 CAMPUSMATE_FEISHU_WEBHOOK'
+  }));
+  CM.sync._configure({ available: true, resetStatus: true });
+  const scheduleSaveFail = await CM.sync.saveNotifySchedule(true, '08:30');
+  assert(
+    scheduleSaveFail.ok === false && scheduleSaveFail.status === 400 &&
+      CM.sync.getNotifyScheduleUi().feishuConfigured === false,
+    'S7.1 飞书未配置时保存被拒绝且不进入开启态'
+  );
+  window.fetch = () => Promise.resolve(jsonResponse(503, { ok: false, error: '飞书 Webhook 未配置' }));
+  const scheduleRunFail = await CM.sync.runNotifySchedule();
+  assert(
+    scheduleRunFail.ok === false && scheduleRunFail.status === 503,
+    'S7.1 未配置飞书时立即发送返回 503 并由前端展示错误'
+  );
+
   console.log(`\n${passed} assertions passed`);
 })().catch((err) => {
   console.error('FAILED', err && err.stack ? err.stack : err);

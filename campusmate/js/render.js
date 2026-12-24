@@ -180,6 +180,31 @@
     };
   }
 
+  /*
+   * S7.1 每日简报正文（纯函数）：浏览器预览与服务端定时推送共用同一套统计口径。
+   * 所有金额 / 笔数 / 进度都来自 derive(state)，不另写金额计算规则。
+   */
+  function briefLines(state) {
+    var d = derive(state);
+    var s = d.summary;
+    var urgent = d.subscriptions.filter(function (sub) { return sub.daysLeft <= 3; });
+    var urgentLine = "3 天内暂无订阅扣费";
+    if (urgent.length === 1) {
+      urgentLine = "临期扣费：" + urgent[0].name + " " + money(urgent[0].costCents) + "，" + dueText(urgent[0].daysLeft);
+    } else if (urgent.length > 1) {
+      urgentLine = "临期扣费 " + urgent.length + " 项：" + urgent.slice(0, 3).map(function (sub) {
+        return sub.name + " " + dueText(sub.daysLeft);
+      }).join("；") + (urgent.length > 3 ? " 等" : "");
+    }
+    return [
+      "本月生活费剩余 " + money(d.remaining) + "（总预算 " + money(d.budget) + "）",
+      "今日支出 " + money(s.spendCents) + " · " + s.count + " 笔",
+      urgentLine,
+      "任务完成 " + s.tasksDone + "/" + s.tasksTotal + " 项，子步骤 " + s.stepsDone + "/" + s.stepsTotal,
+      "本周学习 " + hours(s.studyHours) + "h / " + hours(d.weeklyGoal) + "h"
+    ];
+  }
+
   function mascotSvg(skin) {
     var p = MASCOTS[skin] || MASCOTS.cat;
     var rects = [];
@@ -658,6 +683,37 @@
     return "推送为手动单向操作，标题固定包含 CampusMate，兼容群机器人关键词安全设置；不接收消息、不做定时任务。";
   }
 
+  /* ---------- S7.1 飞书每日定时主动推送（本机 Node 调度，不是云端 cron） ---------- */
+
+  function scheduleStatusText(ui) {
+    var s = ui || {};
+    if (!s.available) return "本地后端未连接";
+    if (!s.loaded) return "正在读取定时状态…";
+    if (!s.enabled) return "已关闭";
+    if (!s.feishuConfigured) return "飞书未配置";
+    return "已开启 · 每天 " + (s.time || "08:30");
+  }
+
+  function scheduleHintText(ui) {
+    var s = ui || {};
+    var parts = [];
+    if (!s.available) {
+      parts.push("本地后端未连接：先运行 node server/index.js；定时推送由本机后端执行，不是浏览器定时器。");
+    } else if (!s.feishuConfigured) {
+      parts.push("飞书未配置：在 campusmate/.env 填写 CAMPUSMATE_FEISHU_WEBHOOK（开启签名校验时再填 CAMPUSMATE_FEISHU_SECRET），保存后重启 node server/index.js 才能开启。");
+    }
+    parts.push("定时任务由本机 Node 后端执行：关闭终端、电脑休眠或退出服务后不会发送。");
+    parts.push("错过当天时间不会自动补发，可点「立即发送今日简报」手动演示。");
+    parts.push("长期规矩文本仍是规则记录，不等于任意 cron 任务。");
+    return parts.join("");
+  }
+
+  function scheduleStamp(value) {
+    if (!value) return "尚未记录";
+    return formatStamp(value);
+  }
+
+
   function renderMessenger(state, d) {
     var channel = seed.CHANNELS[state.messenger.channel] || "飞书";
     var syncInfo = CM.sync && CM.sync.getInfo ? CM.sync.getInfo() : null;
@@ -682,17 +738,11 @@
         '<button type="button" class="mini-btn" data-wechat-unpair="' + esc(session && session.id ? session.id : "") + '">解绑</button>' +
       "</li>";
     }).join("");
-    var firstUrgent = d.subscriptions.filter(function (sub) { return sub.daysLeft <= 3; })[0];
     var clock = seed.nowTime();
     var silentNow = CM.model.isSilentTime(state.messenger.dnd.start, state.messenger.dnd.end, clock);
 
-    var previewLines = [
-      "本月生活费剩余 " + money(d.remaining) + "（预算 " + money(d.budget) + "）",
-      firstUrgent
-        ? "临期扣费：" + firstUrgent.name + " " + money(firstUrgent.costCents) + "，" + dueText(firstUrgent.daysLeft)
-        : "3 天内暂无订阅扣费",
-      "本周学习 " + hours(d.studyHours) + "h / " + hours(d.weeklyGoal) + "h，累计完成 " + d.completed + " 项"
-    ];
+    // S7.1：预览与飞书定时简报共用 briefLines，避免两套统计口径。
+    var previewLines = briefLines(state);
 
     var previewRows = previewLines.map(function (line) {
       return '<p class="msg-line">· ' + esc(line) + "</p>";
@@ -717,6 +767,19 @@
         '" aria-label="切换到' + esc(seed.CHANNELS[key]) + '渠道">' +
         esc(seed.CHANNELS[key]) + "</button>";
     }).join("");
+
+    // S7.1：定时推送卡片状态只来自本地后端，前端不自行计时（不做浏览器 setInterval）。
+    var scheduleUi = CM.sync && CM.sync.getNotifyScheduleUi ? CM.sync.getNotifyScheduleUi() : {
+      available: false, loaded: false, enabled: false, time: "08:30", feishuConfigured: false,
+      nextRunAt: "", serverTime: "", lastSuccessAt: "", lastAttemptAt: "",
+      lastErrorKind: "", lastErrorMessage: "", attemptsToday: 0,
+      notice: "", noticeTone: "", busy: false, draftEnabled: false, draftTime: "08:30"
+    };
+    var scheduleReady = Boolean(scheduleUi.available);
+    var scheduleDraftEnabled = scheduleUi.loaded ? Boolean(scheduleUi.draftEnabled) : Boolean(scheduleUi.enabled);
+    var scheduleDraftTime = scheduleUi.draftTime || scheduleUi.time || "08:30";
+    var scheduleNoticeClass = "notify-result" +
+      (scheduleUi.noticeTone === "ok" ? " is-ok" : scheduleUi.noticeTone === "error" ? " is-error" : "");
 
     var briefing = d.briefing;
     var briefingToday = briefing.date === seed.todayISO(0);
@@ -786,6 +849,43 @@
         "</div>" +
         '<p class="notify-result" id="notifyResult" role="status" hidden></p>' +
         '<p class="disabled-hint" id="notifyHint">' + esc(notifyHint) + "</p>" +
+      "</article>" +
+
+      '<article class="px-card" id="notifyScheduleCard">' +
+        cardHead("S7.1 · 定时主动推送 · 飞书", badge(scheduleStatusText(scheduleUi),
+          scheduleUi.enabled && scheduleUi.feishuConfigured ? "ok" : "muted")) +
+        '<p class="card-note">只做飞书每日简报：到点由本机 Node 后端生成并发送一次。QQ 仍为手动推送，微信网关不做定时主动推送。</p>' +
+        '<div class="schedule-row">' +
+          '<label class="schedule-check" for="scheduleEnabled">' +
+            '<input type="checkbox" id="scheduleEnabled"' + (scheduleDraftEnabled ? " checked" : "") +
+              (scheduleReady && !scheduleUi.busy ? "" : " disabled") + ">" +
+            "<span>开启每日定时推送</span>" +
+          "</label>" +
+          '<label class="form-label" for="scheduleTime">推送时间</label>' +
+          '<input type="time" class="px-input px-time" id="scheduleTime" value="' + esc(scheduleDraftTime) + '"' +
+            (scheduleReady && !scheduleUi.busy ? "" : " disabled") + ">" +
+          '<button type="button" class="px-btn" id="scheduleSaveBtn"' +
+            (scheduleReady && !scheduleUi.busy ? "" : " disabled") + ">" +
+            (scheduleUi.busy ? "处理中…" : "保存设置") + "</button>" +
+          '<button type="button" class="px-btn primary" id="scheduleRunBtn"' +
+            (scheduleReady && !scheduleUi.busy && scheduleUi.feishuConfigured ? "" : " disabled") +
+            ">立即发送今日简报</button>" +
+        "</div>" +
+        '<div class="schedule-meta">' +
+          '<span class="schedule-meta-item">飞书 ' +
+            badge(scheduleUi.feishuConfigured ? "已配置" : "未配置", scheduleUi.feishuConfigured ? "ok" : "muted") + "</span>" +
+          '<span class="schedule-meta-item">下次运行 ' + esc(scheduleUi.nextRunAt ? scheduleStamp(scheduleUi.nextRunAt) : "—") + "</span>" +
+          '<span class="schedule-meta-item">最近成功 ' + esc(scheduleStamp(scheduleUi.lastSuccessAt)) + "</span>" +
+          '<span class="schedule-meta-item">最近尝试 ' + esc(scheduleStamp(scheduleUi.lastAttemptAt)) + "</span>" +
+          '<span class="schedule-meta-item">今日尝试 ' + (Number(scheduleUi.attemptsToday) || 0) + " / 5</span>" +
+        "</div>" +
+        '<p class="' + scheduleNoticeClass + '" id="scheduleResult" role="status"' +
+          (scheduleUi.notice ? "" : " hidden") + ">" + esc(scheduleUi.notice || "") + "</p>" +
+        (scheduleUi.lastErrorKind
+          ? '<p class="disabled-hint" id="scheduleError">最近错误（' + esc(scheduleUi.lastErrorKind) + "）：" +
+            esc(scheduleUi.lastErrorMessage || "已脱敏，不包含 Webhook 或密钥") + "</p>"
+          : "") +
+        '<p class="disabled-hint" id="scheduleHint">' + esc(scheduleHintText(scheduleUi)) + "</p>" +
       "</article>" +
 
       '<article class="px-card span-all" id="wechatGatewayCard">' +
@@ -1217,6 +1317,9 @@
     renderAll: renderAll,
     syncErrorView: syncErrorView,
     notifyHintText: notifyHintText,
+    scheduleHintText: scheduleHintText,
+    scheduleStatusText: scheduleStatusText,
+    briefLines: briefLines,
     WECHAT_CARD_NOTE: WECHAT_CARD_NOTE,
     wechatPhaseLabel: wechatPhaseLabel,
     wechatHintText: wechatHintText,

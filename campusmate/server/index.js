@@ -2,7 +2,7 @@
 "use strict";
 
 /*
- * CampusMate S6 本地完整集成后端（零依赖，只监听 127.0.0.1）。
+ * CampusMate S7.1 本地完整集成后端（零依赖，只监听 127.0.0.1）。
  *
  * 能力：
  * - 静态托管前端（纯静态 file:// 方式仍然可用，后端只是增强）
@@ -10,6 +10,7 @@
  * - POST /api/ai/chat：OpenAI 兼容大模型代理，失败自动标记 fallback
  * - POST /api/ai/receipt-ocr：视觉模型小票 OCR，只返回待确认草稿
  * - POST /api/notify/test、POST /api/notify/briefing：飞书 / QQ 官方机器人单向手动推送
+ * - GET/PUT /api/notify/schedule、POST /api/notify/schedule/run-now：飞书每日定时简报（本机调度）
  * - S5 保留：POST /api/export/markdown、POST /api/export/sqlite、POST /api/webhook/experimental
  *
  * 安全：Key / Webhook 只从服务端 .env 读取；健康检查只返回是否已配置。
@@ -27,6 +28,7 @@ const { createStore } = require("./store.js");
 const ai = require("./ai.js");
 const notify = require("./notify.js");
 const { createWechatGateway } = require("./wechat-gateway.js");
+const { createPushScheduler } = require("./push-scheduler.js");
 
 const MIME = {
   ".html": "text/html; charset=utf-8",
@@ -258,7 +260,7 @@ function healthPayload(cfg, store, wechat) {
   return {
     ok: true,
     service: "campusmate-local-backend",
-    version: "s6.5",
+    version: "s7.1",
     schemaVersion: SCHEMA_VERSION,
     mode: "local-only",
     experimental: true,
@@ -309,6 +311,9 @@ function healthPayload(cfg, store, wechat) {
       "POST /api/ai/receipt-ocr",
       "POST /api/notify/test",
       "POST /api/notify/briefing",
+      "GET /api/notify/schedule",
+      "PUT /api/notify/schedule",
+      "POST /api/notify/schedule/run-now",
       "GET /api/wechat/status",
       "POST /api/wechat/qr/start",
       "POST /api/wechat/qr/poll",
@@ -329,7 +334,7 @@ function channelOf(body) {
   return CHANNELS.indexOf(channel) >= 0 ? channel : "";
 }
 
-function createHandler(cfg, store, wechat) {
+function createHandler(cfg, store, wechat, scheduler) {
   return function handler(req, res) {
     let pathname = "/";
     try {
@@ -486,6 +491,43 @@ function createHandler(cfg, store, wechat) {
           .then((body) => ai.receiptOcr(cfg, body))
           .then((result) => sendJson(res, result.status, result.data))
           .catch((err) => sendJson(res, err.status || 500, { ok: false, error: err.message }));
+        return;
+      }
+
+      // ---------- S7.1 飞书每日定时主动推送（本机 Node 调度） ----------
+      if (pathname === "/api/notify/schedule") {
+        if (!scheduler) {
+          sendJson(res, 503, { ok: false, error: "定时调度器未启动（本地后端内部错误）" });
+          return;
+        }
+        if (req.method === "GET" || req.method === "HEAD") {
+          // 只返回配置与脱敏状态：不含 Webhook、secret、Authorization 或绝对路径。
+          sendJson(res, 200, scheduler.status());
+          return;
+        }
+        if (req.method !== "PUT") {
+          sendJson(res, 405, { ok: false, error: "只接受 GET / PUT" }, { Allow: "GET, PUT" });
+          return;
+        }
+        readJsonBody(req, cfg.bodyLimit).then((body) => {
+          const result = scheduler.configure(body);
+          sendJson(res, result.status, result.data);
+        }).catch((err) => sendJson(res, err.status || 500, { ok: false, error: err.message }));
+        return;
+      }
+
+      if (pathname === "/api/notify/schedule/run-now") {
+        if (req.method !== "POST") {
+          sendJson(res, 405, { ok: false, error: "只接受 POST" }, { Allow: "POST" });
+          return;
+        }
+        if (!scheduler) {
+          sendJson(res, 503, { ok: false, error: "定时调度器未启动（本地后端内部错误）" });
+          return;
+        }
+        scheduler.runNow()
+          .then((result) => sendJson(res, result.status, result.data))
+          .catch(() => sendJson(res, 500, { ok: false, error: "定时推送内部错误（本地账目未受影响）" }));
         return;
       }
 
@@ -773,7 +815,9 @@ function start(overrides) {
   const cfg = config(overrides);
   const store = createStore(cfg);
   const wechat = createWechatGateway({ cfg: cfg, store: store });
-  const server = http.createServer(createHandler(cfg, store, wechat));
+  // S7.1：HTTP 服务启动后创建并 start()；只做飞书每日简报，不含 QQ / 微信定时。
+  const scheduler = createPushScheduler({ cfg: cfg, store: store });
+  const server = http.createServer(createHandler(cfg, store, wechat, scheduler));
 
   return new Promise((resolve, reject) => {
     server.once("error", reject);
@@ -781,7 +825,7 @@ function start(overrides) {
       const port = server.address().port;
       if (!cfg.silent) {
         console.log("");
-        console.log("CampusMate S6 本地完整集成后端（仅本机 127.0.0.1）");
+        console.log("CampusMate S7.1 本地完整集成后端（仅本机 127.0.0.1）");
         console.log("  前端页面：http://" + cfg.host + ":" + port + "/");
         console.log("  数据目录：" + dataDirName(cfg) + "（存储模式：" + store.mode + "）");
         console.log("  大模型  ：" + (cfg.llm.configured ? "已配置（" + cfg.llm.model + "）" : "未配置 → 前端回退本地规则问答"));
@@ -791,16 +835,22 @@ function start(overrides) {
         console.log("  微信网关：" + (cfg.wechat.enabled
           ? "已启用（实验性，需在传令鸟页显式扫码/启动，不会自动长轮询）"
           : "未启用（CAMPUSMATE_WECHAT_ILINK_ENABLED=0）"));
-        console.log("  说明：不会打印 API Key / Webhook / botToken；真实推送只在你点击按钮时发生。");
+        console.log("  定时推送：" + (cfg.notify.feishu.configured
+          ? "飞书可用（默认关闭，需在传令鸟页开启；本机进程需保持运行）"
+          : "飞书未配置 → 定时推送不可用"));
+        console.log("  说明：不会打印 API Key / Webhook / botToken；真实推送只在你点击按钮或定时触发时发生。");
         console.log("");
       }
+      scheduler.start();
       resolve({
         cfg: cfg,
         port: port,
         server: server,
         store: store,
         wechatGateway: wechat,
+        pushScheduler: scheduler,
         close: () => new Promise((done) => {
+          scheduler.stop();
           wechat.close();
           server.close(() => {
             store.close();

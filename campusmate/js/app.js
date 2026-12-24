@@ -1942,6 +1942,87 @@
     });
   }
 
+  /* ---------- S7.1 飞书每日定时主动推送（配置在前端，调度在本机 Node 后端） ---------- */
+
+  function loadNotifySchedule() {
+    if (!CM.sync || typeof CM.sync.getNotifySchedule !== "function") return;
+    CM.sync.getNotifySchedule().then(function (res) {
+      if (!res.ok && res.available) {
+        CM.sync.setNotifyScheduleNotice("读取定时推送状态失败：" + res.error, "error");
+      }
+      render();
+    });
+  }
+
+  function onScheduleToggle(checked) {
+    if (CM.sync && CM.sync.setNotifyScheduleDraft) CM.sync.setNotifyScheduleDraft({ enabled: checked });
+  }
+
+  function onScheduleTime(value) {
+    if (CM.sync && CM.sync.setNotifyScheduleDraft) CM.sync.setNotifyScheduleDraft({ time: String(value || "") });
+  }
+
+  function scheduleUnavailable() {
+    CM.sync.setNotifyScheduleNotice("本地后端未连接：先运行 node server/index.js，定时推送由本机后端执行", "error");
+    render();
+  }
+
+  function onScheduleSave() {
+    var ui = CM.sync && CM.sync.getNotifyScheduleUi ? CM.sync.getNotifyScheduleUi() : null;
+    if (!ui || !ui.available) {
+      scheduleUnavailable();
+      return;
+    }
+    var enabledNode = qs("scheduleEnabled");
+    var timeNode = qs("scheduleTime");
+    var enabled = enabledNode ? enabledNode.checked : ui.draftEnabled;
+    var time = timeNode ? timeNode.value : ui.draftTime;
+    CM.sync.setNotifyScheduleNotice("正在保存定时设置…", "");
+    render();
+    CM.sync.saveNotifySchedule(enabled, time).then(function (res) {
+      if (res.ok) {
+        CM.sync.setNotifyScheduleNotice(enabled
+          ? "已开启：每天 " + time + " 由本机 node server/index.js 发送飞书简报；关闭终端 / 电脑休眠后不会发送。"
+          : "已关闭每日定时推送；「立即发送今日简报」仍可手动试发。", "ok");
+        toast("定时推送设置已保存");
+        render();
+        return;
+      }
+      CM.sync.setNotifyScheduleNotice("保存失败：" + res.error, "error");
+      toast("定时推送设置保存失败");
+      render();
+    });
+  }
+
+  function onScheduleRunNow() {
+    var ui = CM.sync && CM.sync.getNotifyScheduleUi ? CM.sync.getNotifyScheduleUi() : null;
+    if (!ui || !ui.available) {
+      scheduleUnavailable();
+      return;
+    }
+    if (!ui.feishuConfigured) {
+      CM.sync.setNotifyScheduleNotice("飞书未配置：先填写 CAMPUSMATE_FEISHU_WEBHOOK 后重启 node server/index.js", "error");
+      render();
+      return;
+    }
+    CM.sync.setNotifyScheduleNotice("正在生成并发送今日简报…", "");
+    render();
+    CM.sync.runNotifySchedule().then(function (res) {
+      var data = res.data || {};
+      if (res.ok && data.ok) {
+        CM.sync.setNotifyScheduleNotice("已发送今日简报（" + (data.lines || 0) +
+          " 条）到飞书；本次手动试发不影响当天定时是否已发送。", "ok");
+        toast("今日简报已发送");
+        render();
+        return;
+      }
+      CM.sync.setNotifyScheduleNotice("发送失败：" + (data.error || res.error || "未知错误") +
+        "（本地账目未受影响）", "error");
+      toast("今日简报发送失败");
+      render();
+    });
+  }
+
   function wechatResult(res, successText) {
     if (!res || !res.ok) {
       var message = (res && res.error) || "微信网关请求失败";
@@ -3196,6 +3277,47 @@
     }
     push("S6.6 微信受限模型问答说明", wechatAiOk, wechatAiDetail);
 
+    // S7.1：飞书定时推送卡片、共用简报纯函数与「本机调度 / 不补发 / 非 cron」说明
+    var scheduleOk = false;
+    var scheduleDetail = "定时推送卡片不可用";
+    try {
+      var scheduleCard = qs("notifyScheduleCard");
+      var scheduleTimeNode = qs("scheduleTime");
+      var scheduleHintNode = qs("scheduleHint");
+      var scheduleHintCopy = String(scheduleHintNode ? scheduleHintNode.textContent : "");
+      var briefSample = CM.render.briefLines ? CM.render.briefLines(state) : [];
+      var briefJoined = briefSample.join("|");
+      var briefShapeOk = Array.isArray(briefSample) && briefSample.length >= 4 &&
+        briefJoined.indexOf("本月生活费剩余") >= 0 &&
+        briefJoined.indexOf("今日支出") >= 0 &&
+        briefJoined.indexOf("任务完成") >= 0 &&
+        briefJoined.indexOf("本周学习") >= 0 &&
+        /(3 天内暂无订阅扣费|临期扣费)/.test(briefJoined);
+      var scheduleCopyOk = scheduleHintCopy.indexOf("本机 Node 后端执行") >= 0 &&
+        scheduleHintCopy.indexOf("不会发送") >= 0 &&
+        scheduleHintCopy.indexOf("不会自动补发") >= 0 &&
+        scheduleHintCopy.indexOf("cron") >= 0;
+      var scheduleCardOk = Boolean(scheduleCard) && Boolean(scheduleTimeNode) &&
+        scheduleTimeNode.getAttribute("type") === "time" &&
+        Boolean(qs("scheduleSaveBtn")) && Boolean(qs("scheduleRunBtn"));
+      var scheduleUiNow = CM.sync.getNotifyScheduleUi();
+      var scheduleApiOk = ["getNotifySchedule", "saveNotifySchedule", "runNotifySchedule"]
+        .every(function (name) { return typeof CM.sync[name] === "function"; });
+      scheduleOk = scheduleCardOk && scheduleCopyOk && briefShapeOk && scheduleApiOk &&
+        typeof scheduleUiNow.enabled === "boolean" &&
+        typeof scheduleUiNow.time === "string" &&
+        typeof scheduleUiNow.feishuConfigured === "boolean";
+      scheduleDetail = "卡片=" + scheduleCardOk + " / 时间输入=" +
+        (scheduleTimeNode ? scheduleTimeNode.getAttribute("type") : "无") +
+        " / 简报 " + briefSample.length + " 条（共用 briefLines）" +
+        " / 本机调度说明=" + scheduleCopyOk +
+        " / 定时接口=" + scheduleApiOk +
+        " / 当前状态=" + (scheduleUiNow.enabled ? "已开启" : "已关闭") + " " + scheduleUiNow.time;
+    } catch (err) {
+      scheduleDetail = "定时推送自检异常：" + err.message;
+    }
+    push("S7.1 飞书定时推送卡片与简报", scheduleOk, scheduleDetail);
+
     var ok = checks.every(function (check) { return check.pass; });
     var result = { ok: ok, checks: checks, checkedAt: nowIso() };
 
@@ -3408,7 +3530,16 @@
       });
 
       messengerPanel.addEventListener("change", function (event) {
-        if (!event.target || event.target.id !== "notifyChannel") return;
+        if (!event.target) return;
+        if (event.target.id === "scheduleEnabled") {
+          onScheduleToggle(event.target.checked);
+          return;
+        }
+        if (event.target.id === "scheduleTime") {
+          onScheduleTime(event.target.value);
+          return;
+        }
+        if (event.target.id !== "notifyChannel") return;
         if (CM.sync && CM.sync.setPushChannel) CM.sync.setPushChannel(event.target.value);
         render();
       });
@@ -3453,6 +3584,18 @@
         if (target.closest("#notifyBriefingBtn")) {
           event.preventDefault();
           onNotifyBriefing();
+          return;
+        }
+
+        if (target.closest("#scheduleSaveBtn")) {
+          event.preventDefault();
+          onScheduleSave();
+          return;
+        }
+
+        if (target.closest("#scheduleRunBtn")) {
+          event.preventDefault();
+          onScheduleRunNow();
           return;
         }
 
@@ -3977,6 +4120,9 @@
         window.console.warn("[CampusMate] sync init failed", err);
       }
       render();
+    }).then(function () {
+      // S7.1：探测完成后拉取一次定时推送配置（失败只提示，不影响主流程）。
+      loadNotifySchedule();
     });
   }
 

@@ -13,7 +13,9 @@ const vm = require('vm');
 const { start } = require('../server/index.js');
 const { config } = require('../server/config.js');
 const notify = require('../server/notify.js');
+const briefing = require('../server/briefing.js');
 const { createWechatGateway } = require('../server/wechat-gateway.js');
+const { createPushScheduler } = require('../server/push-scheduler.js');
 const SERVER_SCHEMA_VERSION = require('../server/shared.js').load().schemaVersion;
 
 const APP_ROOT = path.join(__dirname, '..');
@@ -101,6 +103,7 @@ async function main() {
   const dataDirB = fs.mkdtempSync(path.join(os.tmpdir(), 'campusmate-server-b-'));
   const dataDirC = fs.mkdtempSync(path.join(os.tmpdir(), 'campusmate-server-c-'));
   const dataDirD = fs.mkdtempSync(path.join(os.tmpdir(), 'campusmate-server-d-'));
+  const schedulerDirs = [];
   const serverA = await start({ port: 0, host: '127.0.0.1', dataDir: dataDirA, webhookEnabled: false, token: '', silent: true });
   const serverB = await start({ port: 0, host: '127.0.0.1', dataDir: dataDirB, webhookEnabled: true, token: 'demo-token', silent: true });
 
@@ -1595,10 +1598,11 @@ async function main() {
       'S6.6 今日支出查询仍走确定性统计'
     );
 
-    queueWechat('确认 0000', { from_user_id: 'wx-user-b', context_token: 'ctx-b-1' });
+    // 用 5 位编号做「不存在的草稿」：网关生成的草稿编号固定 4 位，避免随机撞号导致偶发失败。
+    queueWechat('确认 00000', { from_user_id: 'wx-user-b', context_token: 'ctx-b-1' });
     await wechatGateway.pollOnce({ manual: true });
     const confirmMissingReply = lastWechatText();
-    queueWechat('取消 0000', { from_user_id: 'wx-user-b', context_token: 'ctx-b-1' });
+    queueWechat('取消 00000', { from_user_id: 'wx-user-b', context_token: 'ctx-b-1' });
     await wechatGateway.pollOnce({ manual: true });
     ok(
       wechatMock.aiCalls === aiCallsBefore &&
@@ -1934,6 +1938,243 @@ async function main() {
       fs.rmSync(fakeDataDir, { recursive: true, force: true });
     }
 
+    // ---------- S7.1 飞书每日定时主动推送（假时钟 + mock fetch + 临时数据目录） ----------
+    function schedulerDir(tag) {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'campusmate-schedule-' + tag + '-'));
+      schedulerDirs.push(dir);
+      return dir;
+    }
+
+    const schedulableState = buildState();
+    const scheduleStore = {
+      read: () => ({ state: schedulableState, revision: 1, updatedAt: '' })
+    };
+    let scheduleSendResult = { status: 200, data: { ok: true, channel: 'feishu' } };
+    const scheduleSends = [];
+    function scheduleSend(channelCfg, channel, title, lines, sendOptions) {
+      scheduleSends.push({
+        channel: channel,
+        title: title,
+        lines: lines.slice(),
+        format: sendOptions && sendOptions.format
+      });
+      return Promise.resolve(scheduleSendResult);
+    }
+    function makeScheduler(dir, clock) {
+      return createPushScheduler({
+        cfg: config({
+          dataDir: dir,
+          silent: true,
+          notify: {
+            feishu: { webhook: 'https://example.invalid/schedule-hook', secret: 'schedule-secret', configured: true }
+          }
+        }),
+        store: scheduleStore,
+        now: () => clock.value,
+        send: scheduleSend
+      });
+    }
+
+    const clockA = { value: new Date(2026, 11, 24, 8, 29, 30).getTime() };
+    const dirA = schedulerDir('a');
+    const schedA = makeScheduler(dirA, clockA);
+    const defaultStatus = schedA.status();
+    ok(
+      defaultStatus.enabled === false && defaultStatus.time === '08:30' &&
+        defaultStatus.channel === 'feishu' && scheduleSends.length === 0,
+      'S7.1 定时推送默认关闭，未发起任何飞书请求'
+    );
+    ok(
+      (await schedA.tick(new Date(clockA.value))).skipped === 'disabled' && scheduleSends.length === 0,
+      'S7.1 关闭状态下 tick 不会自动请求飞书'
+    );
+
+    res = await request(serverC.port, 'PUT', '/api/notify/schedule', { enabled: true, time: '8:30' });
+    ok(res.status === 400 && JSON.parse(res.text).ok === false, 'S7.1 非法 HH:MM 被拒绝');
+    res = await request(serverC.port, 'PUT', '/api/notify/schedule', { enabled: 'yes', time: '08:30' });
+    ok(res.status === 400 && JSON.parse(res.text).ok === false, 'S7.1 非布尔 enabled 被拒绝');
+
+    ok(schedA.configure({ enabled: true, time: '08:30' }).status === 200, 'S7.1 开启定时推送保存成功');
+    clockA.value = new Date(2026, 11, 24, 8, 30, 5).getTime();
+    const firstTick = await schedA.tick(new Date(clockA.value));
+    ok(
+      firstTick.ok === true && scheduleSends.length === 1 &&
+        scheduleSends[0].channel === 'feishu' && scheduleSends[0].format === 'markdown' &&
+        scheduleSends[0].title.indexOf('CampusMate') >= 0 && scheduleSends[0].lines.length >= 4,
+      'S7.1 到点发送一次飞书 Markdown 简报，标题含 CampusMate'
+    );
+    clockA.value = new Date(2026, 11, 24, 8, 30, 35).getTime();
+    ok(
+      (await schedA.tick(new Date(clockA.value))).skipped === 'already-sent-today' && scheduleSends.length === 1,
+      'S7.1 同一分钟多次 tick 不重复发送'
+    );
+    clockA.value = new Date(2026, 11, 24, 12, 0, 0).getTime();
+    const schedA2 = makeScheduler(dirA, clockA);
+    ok(
+      schedA2.status().enabled === true && schedA2.status().time === '08:30' &&
+        (await schedA2.tick(new Date(clockA.value))).skipped === 'already-sent-today' &&
+        scheduleSends.length === 1,
+      'S7.1 重启后加载持久化文件，当天成功过的不重发'
+    );
+
+    const clockB = { value: new Date(2026, 11, 25, 8, 30, 1).getTime() };
+    const schedB = makeScheduler(schedulerDir('b'), clockB);
+    schedB.configure({ enabled: true, time: '08:30' });
+    scheduleSendResult = { status: 502, data: { ok: false, channel: 'feishu', error: '上游群机器人返回 HTTP 500' } };
+    const failedTick = await schedB.tick(new Date(clockB.value));
+    const statusB = schedB.status();
+    ok(
+      failedTick.ok === false && statusB.lastErrorKind === 'upstream' && statusB.attemptsToday === 1 &&
+        Boolean(statusB.nextRetryAt) &&
+        statusB.lastErrorMessage.indexOf('example.invalid') < 0 &&
+        statusB.lastErrorMessage.indexOf('schedule-secret') < 0 &&
+        statusB.lastErrorMessage.indexOf('http') < 0,
+      'S7.1 飞书 5xx 失败记录脱敏错误并进入退避'
+    );
+    const sendsAfterFail = scheduleSends.length;
+    ok(
+      (await schedB.tick(new Date(clockB.value + 30 * 1000))).skipped === 'backoff' &&
+        scheduleSends.length === sendsAfterFail,
+      'S7.1 退避窗口内不会每 30 秒紧密重试飞书接口'
+    );
+    clockB.value += 61 * 1000;
+    scheduleSendResult = { status: 200, data: { ok: true, channel: 'feishu' } };
+    const retriedTick = await schedB.tick(new Date(clockB.value));
+    ok(
+      retriedTick.ok === true && scheduleSends.length === sendsAfterFail + 1 &&
+        schedB._debug().lastSuccessDate === '2026-12-25',
+      'S7.1 退避结束后重试一次并记录当天成功'
+    );
+
+    const clockC = { value: new Date(2026, 11, 26, 8, 30, 2).getTime() };
+    const schedC = makeScheduler(schedulerDir('c'), clockC);
+    schedC.configure({ enabled: true, time: '08:30' });
+    scheduleSendResult = { status: 502, data: { ok: false, channel: 'feishu', error: '飞书返回错误（code=19001）：param invalid' } };
+    const authFailedTick = await schedC.tick(new Date(clockC.value));
+    const sendsAfterAuth = scheduleSends.length;
+    clockC.value += 2 * 60 * 60 * 1000;
+    const authSecondTick = await schedC.tick(new Date(clockC.value));
+    const statusCfg = schedC.status();
+    ok(
+      authFailedTick.ok === false && statusCfg.lastErrorKind === 'config' &&
+        statusCfg.attemptsToday === 5 && statusCfg.nextRetryAt === '' &&
+        authSecondTick.skipped === 'attempts-exhausted' && scheduleSends.length === sendsAfterAuth,
+      'S7.1 飞书认证 / 配置类失败当天不再无限重试'
+    );
+    const statusCfgText = JSON.stringify(statusCfg);
+    ok(
+      statusCfgText.indexOf('example.invalid') < 0 && statusCfgText.indexOf('schedule-secret') < 0 &&
+        statusCfgText.indexOf('https://') < 0 && !/authorization|bearer/i.test(statusCfgText),
+      'S7.1 失败状态响应不含 Webhook、secret 或 Authorization'
+    );
+
+    const clockD = { value: new Date(2026, 11, 27, 7, 0, 0).getTime() };
+    const schedD = makeScheduler(schedulerDir('d'), clockD);
+    schedD.configure({ enabled: true, time: '08:30' });
+    scheduleSendResult = { status: 200, data: { ok: true, channel: 'feishu' } };
+    const manualRes = await schedD.runNow();
+    const manualDebug = schedD._debug();
+    ok(
+      manualRes.status === 200 && manualRes.data.ok === true && manualRes.data.manual === true &&
+        manualRes.data.lines >= 4 && manualDebug.lastSuccessDate === '' && manualDebug.lastManualOk === true,
+      'S7.1 run-now 立即发送服务端派生简报，且不改变定时成功日期'
+    );
+    clockD.value = new Date(2026, 11, 27, 8, 30, 3).getTime();
+    const afterManualTick = await schedD.tick(new Date(clockD.value));
+    ok(
+      afterManualTick.ok === true && schedD._debug().lastSuccessDate === '2026-12-27',
+      'S7.1 手动试发后到点仍会执行真正的定时发送'
+    );
+
+    const clockE = { value: new Date(2026, 11, 28, 10, 0, 0).getTime() };
+    const schedE = makeScheduler(schedulerDir('e'), clockE);
+    schedE.configure({ enabled: true, time: '08:30' });
+    const sendsBeforeMissed = scheduleSends.length;
+    const missedTick = await schedE.tick(new Date(clockE.value));
+    ok(
+      missedTick.skipped === 'not-due' && scheduleSends.length === sendsBeforeMissed &&
+        schedE._debug().lastSuccessDate === '',
+      'S7.1 服务关闭期间错过当天时间不补发'
+    );
+    const missedNextRun = schedE.status().nextRunAt;
+    ok(
+      Boolean(missedNextRun) && new Date(missedNextRun).getDate() === 29,
+      'S7.1 错过当天后下次运行时间顺延到次日设定时间'
+    );
+
+    // run-now 走真实 notify.send + mock fetch：确认服务端简报入 payload 且不改状态
+    const scheduleStateBefore = JSON.parse((await request(serverC.port, 'GET', '/api/state')).text);
+    if (!scheduleStateBefore.hasState) {
+      await request(serverC.port, 'PUT', '/api/state', { state: state });
+    }
+    const runNowBefore = JSON.parse((await request(serverC.port, 'GET', '/api/state')).text);
+    const mockModeBefore = mock.mode;
+    const callsBeforeRunNow = mock.calls.length;
+    mock.mode = 'feishu-ok';
+    res = await request(serverC.port, 'POST', '/api/notify/schedule/run-now', {});
+    const runNowPayload = JSON.parse(res.text);
+    const runNowFeishuCalls = mock.calls.slice(callsBeforeRunNow)
+      .filter((call) => String(call.url).indexOf('feishu-hook') >= 0);
+    const runNowBody = runNowFeishuCalls.length
+      ? JSON.stringify(runNowFeishuCalls[runNowFeishuCalls.length - 1].body)
+      : '';
+    ok(
+      res.status === 200 && runNowPayload.ok === true && runNowPayload.manual === true &&
+        runNowPayload.lines >= 4 && String(runNowPayload.title).indexOf('CampusMate') >= 0,
+      'S7.1 HTTP run-now 立即发送服务端派生简报'
+    );
+    ok(
+      runNowBody.indexOf('CampusMate') >= 0 && runNowBody.indexOf('本月生活费剩余') >= 0 &&
+        runNowBody.indexOf('任务完成') >= 0 && runNowBody.indexOf('本周学习') >= 0,
+      'S7.1 run-now 发送正文来自服务端简报（预算 / 任务 / 学习）'
+    );
+    const runNowAfter = JSON.parse((await request(serverC.port, 'GET', '/api/state')).text);
+    ok(
+      runNowAfter.revision === runNowBefore.revision &&
+        runNowAfter.state.finance.ledger.length === runNowBefore.state.finance.ledger.length &&
+        runNowAfter.state.chat.messages.length === runNowBefore.state.chat.messages.length,
+      'S7.1 简报发送前后 revision、账本笔数与 chat.messages 数量不变'
+    );
+    mock.mode = mockModeBefore;
+
+    res = await request(serverC.port, 'GET', '/api/notify/schedule');
+    const scheduleStatusText = res.text;
+    const scheduleStatus = JSON.parse(scheduleStatusText);
+    ok(
+      res.status === 200 && scheduleStatus.feishuConfigured === true &&
+        typeof scheduleStatus.time === 'string' && typeof scheduleStatus.nextRunAt === 'string',
+      'S7.1 GET /api/notify/schedule 返回脱敏状态'
+    );
+    ok(
+      scheduleStatusText.indexOf('example.invalid') < 0 && scheduleStatusText.indexOf('test-secret') < 0 &&
+        scheduleStatusText.indexOf('schedule-secret') < 0 && !/authorization|bearer/i.test(scheduleStatusText) &&
+        scheduleStatusText.indexOf(dataDirC) < 0,
+      'S7.1 状态接口不泄漏 Webhook、secret、Authorization 与绝对路径'
+    );
+
+    res = await request(serverA.port, 'GET', '/api/notify/schedule');
+    const unconfiguredStatus = JSON.parse(res.text);
+    ok(
+      res.status === 200 && unconfiguredStatus.feishuConfigured === false && unconfiguredStatus.enabled === false,
+      'S7.1 未配置飞书时定时状态保持关闭'
+    );
+    res = await request(serverA.port, 'PUT', '/api/notify/schedule', { enabled: true, time: '08:30' });
+    const unconfiguredPut = JSON.parse(res.text);
+    ok(
+      res.status === 400 && unconfiguredPut.enabled === false &&
+        String(unconfiguredPut.error).indexOf('CAMPUSMATE_FEISHU_WEBHOOK') >= 0,
+      'S7.1 未配置飞书时不能开启并返回配置指引'
+    );
+    ok(
+      JSON.parse((await request(serverA.port, 'GET', '/api/notify/schedule')).text).enabled === false,
+      'S7.1 未配置飞书时不会进入 enabled=true 运行态'
+    );
+    res = await request(serverA.port, 'POST', '/api/notify/schedule/run-now', {});
+    ok(
+      res.status === 503 && JSON.parse(res.text).ok === false,
+      'S7.1 未配置飞书时 run-now 返回 503'
+    );
+
     // ---------- S6：健康检查脱敏 ----------
     res = await request(serverC.port, 'GET', '/api/health');
     const healthC = JSON.parse(res.text);
@@ -1965,6 +2206,9 @@ async function main() {
     fs.rmSync(dataDirB, { recursive: true, force: true });
     fs.rmSync(dataDirC, { recursive: true, force: true });
     fs.rmSync(dataDirD, { recursive: true, force: true });
+    schedulerDirs.forEach((dir) => {
+      fs.rmSync(dir, { recursive: true, force: true });
+    });
   }
 
   console.log(`\n${passed} server assertions passed`);

@@ -2393,6 +2393,51 @@ ul { margin: 0; padding: 0; list-style: none; }
   background: var(--danger-bg);
 }
 
+/* S7.1 飞书每日定时主动推送 */
+.schedule-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  margin: 8px 0;
+}
+
+.schedule-row .px-time {
+  flex: 0 0 auto;
+  width: 112px;
+  padding: 5px 7px;
+  font-size: 11px;
+}
+
+.schedule-row .px-btn {
+  padding: 5px 9px;
+  font-size: 10.5px;
+}
+
+.schedule-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 10.5px;
+  color: var(--ink-2);
+}
+
+.schedule-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin: 6px 0;
+}
+
+.schedule-meta-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 10.5px;
+  color: var(--ink-2);
+  overflow-wrap: anywhere;
+}
+
 .confirm-list.is-editable {
   max-height: 232px;
   gap: 6px;

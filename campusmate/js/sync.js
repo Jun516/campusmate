@@ -19,6 +19,7 @@
   var TIMEOUT_CHAT = 22000;
   var TIMEOUT_OCR = 40000;
   var TIMEOUT_NOTIFY = 15000;
+  var TIMEOUT_SCHEDULE = 20000;
   var TIMEOUT_WECHAT = 15000;
   var TIMEOUT_WECHAT_QR = 45000;
   var SAVE_TIMEOUT = 12000;
@@ -80,6 +81,31 @@
     sessions: [],
     notice: "",
     noticeTone: ""
+  };
+
+  /*
+   * S7.1 飞书定时推送配置：只保存服务端返回的脱敏状态与表单草稿，
+   * 不保存 Webhook / secret，也不在浏览器里跑任何定时器。
+   */
+  var scheduleUi = {
+    available: false,
+    loaded: false,
+    enabled: false,
+    time: "08:30",
+    feishuConfigured: false,
+    nextRunAt: "",
+    serverTime: "",
+    lastSuccessAt: "",
+    lastAttemptAt: "",
+    lastErrorKind: "",
+    lastErrorMessage: "",
+    attemptsToday: 0,
+    notice: "",
+    noticeTone: "",
+    busy: false,
+    draftEnabled: false,
+    draftTime: "08:30",
+    dirty: false
   };
 
   function nowIso() {
@@ -1181,6 +1207,147 @@
       });
   }
 
+  /* ---------- S7.1 飞书每日定时主动推送（配置与展示；调度在 Node 后端） ---------- */
+
+  function applyNotifySchedule(data) {
+    var d = data && typeof data === "object" ? data : {};
+    if (typeof d.enabled === "boolean") scheduleUi.enabled = d.enabled;
+    if (typeof d.time === "string" && /^\d{2}:\d{2}$/.test(d.time)) scheduleUi.time = d.time;
+    if (typeof d.feishuConfigured === "boolean") scheduleUi.feishuConfigured = d.feishuConfigured;
+    if (typeof d.nextRunAt === "string") scheduleUi.nextRunAt = d.nextRunAt;
+    if (typeof d.serverTime === "string") scheduleUi.serverTime = d.serverTime;
+    if (typeof d.lastSuccessAt === "string") scheduleUi.lastSuccessAt = d.lastSuccessAt;
+    if (typeof d.lastAttemptAt === "string") scheduleUi.lastAttemptAt = d.lastAttemptAt;
+    if (typeof d.lastErrorKind === "string") scheduleUi.lastErrorKind = d.lastErrorKind;
+    if (typeof d.lastErrorMessage === "string") scheduleUi.lastErrorMessage = sanitizeMessage(d.lastErrorMessage);
+    if (Number.isFinite(Number(d.attemptsToday))) scheduleUi.attemptsToday = Number(d.attemptsToday);
+    scheduleUi.loaded = true;
+    if (!scheduleUi.dirty) {
+      scheduleUi.draftEnabled = scheduleUi.enabled;
+      scheduleUi.draftTime = scheduleUi.time;
+    }
+    return scheduleUi;
+  }
+
+  function getNotifyScheduleUi() {
+    return {
+      available: Boolean(info.available),
+      loaded: scheduleUi.loaded,
+      enabled: scheduleUi.enabled,
+      time: scheduleUi.time,
+      feishuConfigured: scheduleUi.feishuConfigured,
+      nextRunAt: scheduleUi.nextRunAt,
+      serverTime: scheduleUi.serverTime,
+      lastSuccessAt: scheduleUi.lastSuccessAt,
+      lastAttemptAt: scheduleUi.lastAttemptAt,
+      lastErrorKind: scheduleUi.lastErrorKind,
+      lastErrorMessage: scheduleUi.lastErrorMessage,
+      attemptsToday: scheduleUi.attemptsToday,
+      notice: scheduleUi.notice,
+      noticeTone: scheduleUi.noticeTone,
+      busy: scheduleUi.busy,
+      draftEnabled: scheduleUi.draftEnabled,
+      draftTime: scheduleUi.draftTime
+    };
+  }
+
+  function setNotifyScheduleNotice(text, tone) {
+    scheduleUi.notice = String(text == null ? "" : text);
+    scheduleUi.noticeTone = tone === "ok" || tone === "error" ? tone : "";
+    return scheduleUi.notice;
+  }
+
+  function setNotifyScheduleDraft(patch) {
+    var p = patch && typeof patch === "object" ? patch : {};
+    if (typeof p.enabled === "boolean") scheduleUi.draftEnabled = p.enabled;
+    if (typeof p.time === "string") scheduleUi.draftTime = p.time;
+    scheduleUi.dirty = true;
+  }
+
+  function getNotifySchedule() {
+    if (!info.available) {
+      return Promise.resolve({
+        ok: false,
+        available: false,
+        status: 0,
+        error: info.lastError || "本地后端不可用：定时推送由本机 node server/index.js 执行",
+        data: null
+      });
+    }
+    return request("GET", "/api/notify/schedule", undefined, TIMEOUT_SCHEDULE).then(function (data) {
+      applyNotifySchedule(data);
+      return { ok: true, available: true, data: data };
+    }).catch(function (err) {
+      return {
+        ok: false,
+        available: true,
+        error: describeError(err),
+        status: err.status || 0,
+        data: err.data || null
+      };
+    });
+  }
+
+  function saveNotifySchedule(enabled, time) {
+    if (!info.available) {
+      return Promise.resolve({
+        ok: false,
+        available: false,
+        status: 0,
+        error: info.lastError || "本地后端不可用：无法保存定时设置",
+        data: null
+      });
+    }
+    scheduleUi.busy = true;
+    return request("PUT", "/api/notify/schedule", {
+      enabled: enabled === true,
+      time: String(time == null ? "" : time)
+    }, TIMEOUT_SCHEDULE).then(function (data) {
+      scheduleUi.busy = false;
+      scheduleUi.dirty = false;
+      applyNotifySchedule(data);
+      return { ok: true, available: true, data: data };
+    }).catch(function (err) {
+      scheduleUi.busy = false;
+      if (err && err.data && typeof err.data === "object") applyNotifySchedule(err.data);
+      return {
+        ok: false,
+        available: true,
+        error: describeError(err),
+        status: err.status || 0,
+        data: err.data || null
+      };
+    });
+  }
+
+  function runNotifySchedule() {
+    if (!info.available) {
+      return Promise.resolve({
+        ok: false,
+        available: false,
+        status: 0,
+        error: info.lastError || "本地后端不可用：无法发送简报",
+        data: null
+      });
+    }
+    scheduleUi.busy = true;
+    return request("POST", "/api/notify/schedule/run-now", {}, TIMEOUT_SCHEDULE).then(function (data) {
+      scheduleUi.busy = false;
+      applyNotifySchedule(data);
+      return { ok: true, available: true, data: data };
+    }).catch(function (err) {
+      scheduleUi.busy = false;
+      if (err && err.data && typeof err.data === "object") applyNotifySchedule(err.data);
+      return {
+        ok: false,
+        available: true,
+        error: describeError(err),
+        status: err.status || 0,
+        data: err.data || null
+      };
+    });
+  }
+
   function getInfo() {
     return {
       supported: info.supported,
@@ -1275,6 +1442,12 @@
     wechatUnpair: wechatUnpair,
     getWechatUi: getWechatUi,
     setWechatNotice: setWechatNotice,
+    getNotifySchedule: getNotifySchedule,
+    saveNotifySchedule: saveNotifySchedule,
+    runNotifySchedule: runNotifySchedule,
+    getNotifyScheduleUi: getNotifyScheduleUi,
+    setNotifyScheduleNotice: setNotifyScheduleNotice,
+    setNotifyScheduleDraft: setNotifyScheduleDraft,
     getInfo: getInfo,
     _configure: configureTest
   };

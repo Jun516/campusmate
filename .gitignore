@@ -35,4 +35,5 @@ Thumbs.db
 # CampusMate local backend runtime output (S5 experimental)
 campusmate/server/out/
 campusmate/server/data/
+campusmate/server/data/push-schedule.json
 *.sqlite3

@@ -10,11 +10,11 @@
 
 | 项目 | 内容 |
 |---|---|
-| 当前阶段 | S6.6.3 微信写操作意图确定性拦截已完成，连续 5 次服务端测试通过 |
-| 状态 | S1–S6.6.3 已完成；主助手此前复跑核心 232/232、后端 204/204（连续 10 次）与 100 轮压力脚本；本轮 S6.6.3 复跑核心 232/232、后端 219/219（连续 5 次，退出码 0）；浏览器自检保持 40/40（390×844 与 1440×900，无 page/script error；唯一 console 日志是预期内的 409 网络记录） |
+| 当前阶段 | S7.1 飞书每日定时主动推送（本机 Node 调度）已完成，等待复验提交 |
+| 状态 | S1–S7.1 已完成；S6.4 `1f0b46a`、S6.5 `822437f`、S6.6 + S6.6.1 `bdb26d4`、S6.6.3 `4f53ee3` 已提交。本轮 S7.1 复跑核心 **240/240**、后端 **245/245（连续 5 次，退出码 0）**；浏览器自检 **41/41**（390×844 与 1440×900，scrollWidth === clientWidth，无 pageerror） |
 | 当前存储 Key | `campusmate_trae_v1_state`（schemaVersion v6，含 `preferences.confirmChatWrites` 与 `finance.learnedRules`）；损坏备份 `campusmate_trae_v1_state_corrupt_backup`；档位切换备份 `campusmate_trae_v1_state_scenario_backup`；导入/档位恢复/远端覆盖前备份 `campusmate_trae_v1_state_overwrite_backup`；S6.5 补存失败快照 `campusmate_trae_v1_unflushed_snapshot` |
 | 预览方式 | 纯静态：`cd campusmate` 后执行 `python -m http.server 4173`，访问 `http://127.0.0.1:4173/`；或直接双击 `campusmate/index.html`。完整集成模式：`node campusmate/server/index.js` 后访问 `http://127.0.0.1:4180/`（SQLite 同步 + AI/OCR/推送代理） |
-| Git 基线提交 | `bdb26d4`（S6.6 + S6.6.1 已提交；S6.6.3 为当前待提交修复） |
+| Git 基线提交 | `4f53ee3`（S6.6.3 已提交；S7.1 为当前待提交改动） |
 | 最近更新 | 2026-12-24 |
 
 ## 已锁定产品与技术决策
@@ -91,7 +91,7 @@
 | S6.5 | 单用户状态乐观锁：revision + 409，阻止旧标签页覆盖微信新账 | 完成，本地复验通过 | 同会话续跑 | `822437f` | 核心 231/231、后端 183/183、浏览器自检 39/39（390/1440）；旧 revision PUT 返回 409 且微信账目不丢，最新 revision 写入成功，重复确认不重复入账 |
 | S6.6 | 微信受限大模型问答与记账意图草稿 | 完成，独立复验通过 | 同会话续跑 | `bdb26d4` | 核心 232/232、后端 204/204（含 S6.6.1）、浏览器自检 40/40（390/1440）；命令/查询/parser 优先，模型只回复或给 suggestion，非法 JSON/超时/网络错误均降级且只回复一次；上下文 6 轮内存上限；`context_token` 改为仅内存 |
 | S6.6.1 | 微信网关原子写入重试 + 协议/存储错误分离 | 完成，连续 10 次服务端测试通过 | 同会话续跑 | `bdb26d4` | 后端 204/204 × 10 次、核心 232/232；EPERM/EBUSY/EACCES 最多重试 5 次（20/40/80/160/320ms），临时文件名含 pid+序号+随机串；storage 错误独立暴露，不再覆盖 auth / rate-limit / timeout |
-| S6.6.3 | 微信“不支持写操作意图”确定性拦截（真机验收修复） | 完成，独立复验通过 | 同会话续跑 | 本次提交 | 后端 219/219 × 5 次、核心 232/232；“删除任务”等返回固定拒绝，不再被 answerLocal 的“任务”关键词误判；只读任务进度、记账草稿、确认/取消、配对均不受影响 |
+| S6.6.3 | 微信“不支持写操作意图”确定性拦截（真机验收修复） | 完成，独立复验通过 | 同会话续跑 | `4f53ee3` | 后端 219/219 × 5 次、核心 232/232；“删除任务”等返回固定拒绝，不再被 answerLocal 的“任务”关键词误判；只读任务进度、记账草稿、确认/取消、配对均不受影响 |
 
 ## S1 范围
 
@@ -877,3 +877,46 @@
 1. 写意图拦截是正则规则，可能漏掉很绕的说法（如“别让它出现在任务列表里”），但漏掉的请求仍只会进入只读问答或草稿，不会执行真实写操作。
 2. 未做“记账草稿事由前缀清理”（把“帮我记下奶茶”清洗为“奶茶”）：会扩大 `parser.parseNl` 影响面并可能误删商户名里的“记下/记录”，按约定单独列为后续项。
 3. S6.6.1 记录的极端情况仍在：账本已写入但草稿确认状态落盘失败时，重启后重复确认可能重复入账，仍建议后续用 `entryId` / `revision` 做幂等。
+
+---
+
+## S7.1 飞书每日定时主动推送（本机 Node 调度，待提交）
+
+- 日期：2026-12-24
+- 目标：在传令鸟页提供可配置的飞书每日定时简报，明确它是**本机 Node 调度，不是云端定时任务**。
+
+### 已实现
+
+- 新增 `server/briefing.js`（纯函数）：只读 state，调用 `js/render.js` 的 `briefLines()` 生成简报；标题固定 `CampusMate · 每日冒险简报`。
+- `js/render.js` 抽出 `briefLines(state)`：浏览器「传令鸟预览」与服务端定时推送共用同一套 `derive()` 统计口径（预算剩余 / 今日支出与笔数 / 3 天内临期订阅 / 任务与子步骤 / 本周学习），不再维护两份金额计算。
+- 新增 `server/push-scheduler.js`：
+  - 每 30 秒 tick 一次本机时间；`enabled` + 飞书已配置 + 到达设定分钟 + 当天未成功才发送 `notify.send(..., "feishu", ..., { format: "markdown" })`。
+  - 配置与运行状态写入 `server/data/push-schedule.json`（`enabled` / `channel:"feishu"` / `time` / `lastSuccessDate` / `lastAttemptAt` / `lastSuccessAt` / `lastErrorKind` / `lastErrorMessage` / `attemptsToday` + 内部 `attemptsDate` / `nextRetryAt` / `lastManualAt` / `lastManualOk`）。
+  - 当天成功后 tick、重启、重复检查都不再发送；重启读取持久化状态；不补发昨天或服务关闭期间错过的任务。
+  - 失败退避 1 / 5 / 15 / 30 / 60 分钟，当天最多 5 次；认证 / 配置类错误（飞书返回业务 code、HTTP 4xx）当天不再重试。
+  - 原子写：唯一临时名 + `rename`，对 Windows `EPERM` / `EBUSY` / `EACCES` 有限重试；调度错误独立记录，不混入微信 `lastErrorKind`。
+  - 简报生成与发送全程只读：不写账本、不写 `chat.messages`、不推进 `revision`。
+- HTTP API：`GET /api/notify/schedule`（脱敏状态 + `nextRunAt`）、`PUT /api/notify/schedule`（`{enabled, time}` 校验；飞书未配置时 400 且不进入开启态）、`POST /api/notify/schedule/run-now`（立即发送，记录尝试但不写 `lastSuccessDate`；未配置 503）。均沿用现有 token 鉴权中间件。
+- `server/index.js`：HTTP 启动后创建并 `start()` 调度器，`close()` 时停止；健康检查 `version` 升为 `s7.1`，`endpoints` 补三条新接口。
+- 前端：`js/sync.js` 新增 `getNotifySchedule` / `saveNotifySchedule` / `runNotifySchedule` 与脱敏展示状态（含表单草稿）；`js/render.js` 新增「S7.1 · 定时主动推送 · 飞书」卡片（开关、`<input type="time">` 默认 08:30、保存、立即发送、飞书配置 / 下次运行 / 最近成功 / 最近尝试 / 今日尝试次数 / 脱敏错误、三条诚实说明）；`js/app.js` 加载、保存、立即发送、按钮禁用与结果提示，页面初始化后拉取一次状态。**不使用浏览器 setInterval 做定时推送**。
+- 自检新增 `S7.1 飞书定时推送卡片与简报`（只追加不替换，共 41 项）。
+
+### 测试
+
+- `node campusmate/scripts/verify-core.cjs` → **240/240 PASS**（新增 8 项：简报 5 行结构、今日支出与 derive 一致、本机调度/不补发/非 cron 文案、状态文案区分、同步层三方法、展示状态脱敏、未配置保存 400、未配置 run-now 503）。
+- `node campusmate/scripts/verify-server.cjs` → **245/245 PASS**，连续 5 次全部通过（退出码 0，单次约 6.3s）。新增 26 项覆盖：默认关闭不发请求、非法 HH:MM / 非布尔 enabled 被拒、到点只发一次且同分钟不重发、重启后当天不重发、5xx 失败脱敏 + 退避不紧密重试、认证/配置类错误当天停试、run-now 发送服务端简报且不改 `lastSuccessDate`、手动试发后到点仍发送、发送前后 `revision` / 账本笔数 / `chat.messages` 不变、状态接口无 Webhook/secret/Authorization/绝对路径、未配置时不能开启与 run-now 503、错过时间不补发且下次顺延次日。
+- 浏览器 `CM.debug.selfCheck()` → **41/41 PASS**：390×844 下 `scrollWidth 390 / clientWidth 390`，1440×900 下 `scrollWidth 1425 / clientWidth 1425`，均无横向溢出；定时卡片标题、`type=time` 输入（默认 08:30）、保存 / 立即发送按钮与说明文案均存在。
+- 顺手修复 `verify-server.cjs` 一处**既有偶发失败**：`确认 0000` / `取消 0000` 可能撞上随机生成的 4 位草稿编号，改为 5 位 `00000`（网关草稿编号固定 4 位，不可能命中）。不改产品逻辑。
+
+### 修改文件（S7.1）
+
+- 新增：`campusmate/server/briefing.js`、`campusmate/server/push-scheduler.js`
+- 修改：`campusmate/server/index.js`、`campusmate/js/render.js`、`campusmate/js/sync.js`、`campusmate/js/app.js`、`campusmate/css/styles.css`、`campusmate/scripts/verify-core.cjs`、`campusmate/scripts/verify-server.cjs`、`campusmate/README.md`、`PROGRESS.md`、`HANDOFF.md`、`.gitignore`（显式忽略 `push-schedule.json`）
+- 未改：`.env`、业务 schema（仍 v6）、金额整数分、XP、SQLite 主表结构、S6.5 revision 乐观锁、微信草稿确认 / 幂等规则、QQ 官方 API 错误分类、飞书手动推送协议、`scripts/qq-listen-openid.cjs`。
+
+### 仍存在的限制 / 后续项
+
+1. 定时依赖本机进程持续运行；休眠 / 关机 / 退出服务 / 错过设定分钟都不会发送（设计上不补发），稳定定时需部署到长期运行的云服务器。
+2. 调度器只做飞书；QQ 定时、微信定时、自然语言周期规则（cron 解析）、阈值实时预警均不在本阶段。
+3. 未做真实飞书真机验证：自动化全部使用 mock fetch，真机需按 README 第 7.4 / 11 节步骤自测。
+4. 多实例同时运行会各写各的 `push-schedule.json`，不在支持范围。
