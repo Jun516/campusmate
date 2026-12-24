@@ -285,12 +285,15 @@
         }
         var next = isIsoDate(sub.nextChargeDate) ? sub.nextChargeDate : seed.todayISO(7);
         if (next !== sub.nextChargeDate) issues.push("订阅 #" + index + " 扣费日期非法，已回退 7 天后");
+        // S7.2：cycle 仅支持 month / year，旧数据缺失或非法时回退按月。
+        var cycle = sub.cycle === "year" ? "year" : "month";
+        if (cycle !== sub.cycle) issues.push("订阅 #" + index + " 周期缺失或非法，已回退按月扣费");
         list.push({
           id: claimId(sub.id, "sub", index),
           name: asString(sub.name, "未命名订阅"),
           costCents: cost,
           nextChargeDate: next,
-          cycle: asString(sub.cycle, "month")
+          cycle: cycle
         });
         return list;
       }, []);

@@ -233,15 +233,65 @@
     win.scrollTop = Math.min(chatScroll.top, max);
   }
 
+  /* ---------- S7.2: 长列表滚动位置保持 ---------- */
+
+  var LIST_SCROLL_KEYS = ["renewal", "pending", "ledger", "tasks", "diary", "rules"];
+  var listScroll = Object.create(null);
+
+  // 重新渲染前记录每个长列表的滚动位置；新增条目时才由调用方显式滚到新位置。
+  function captureListScroll() {
+    LIST_SCROLL_KEYS.forEach(function (key) {
+      var node = document.querySelector('[data-scroll-key="' + key + '"]');
+      if (node) listScroll[key] = node.scrollTop;
+    });
+  }
+
+  // revealKey：本列表刚新增一条成功，滚到底部（日记新条目在最上方，滚到顶部）。
+  // revealSelector：精准定位到新行（订阅按到期日排序、子步骤在任务内部时用），只动最近的滚动容器。
+  function restoreListScroll(revealKey, revealSelector) {
+    LIST_SCROLL_KEYS.forEach(function (key) {
+      var node = document.querySelector('[data-scroll-key="' + key + '"]');
+      if (!node) return;
+      if (!revealSelector && key === revealKey) {
+        node.scrollTop = key === "diary" ? 0 : node.scrollHeight;
+        return;
+      }
+      if (Object.prototype.hasOwnProperty.call(listScroll, key)) {
+        var max = Math.max(0, node.scrollHeight - node.clientHeight);
+        node.scrollTop = Math.min(listScroll[key], max);
+      }
+    });
+    if (revealSelector) revealScrollTarget(revealSelector);
+  }
+
+  // 仅当目标行不在容器可视区内时调整容器 scrollTop，保留 10px 间距；不改外层页面滚动。
+  function revealScrollTarget(selector) {
+    var target = document.querySelector(selector);
+    if (!target || !target.closest) return false;
+    var container = target.closest("[data-scroll-key]");
+    if (!container || !container.clientHeight) return false;
+    var pad = 10;
+    var box = target.getBoundingClientRect();
+    var area = container.getBoundingClientRect();
+    if (box.top < area.top + pad) {
+      container.scrollTop -= area.top + pad - box.top;
+    } else if (box.bottom > area.bottom - pad) {
+      container.scrollTop += box.bottom - (area.bottom - pad);
+    }
+    return true;
+  }
+
   function render(options) {
     var opts = options || {};
     var follow = Boolean(opts.forceChatBottom || chatFollow);
     chatFollow = false;
     captureChatScroll();
+    captureListScroll();
     CM.render.renderAll(app.state, { selfCheck: app.selfCheckResult, syncConflict: app.syncConflict });
     syncChrome();
     syncUndoBar();
     restoreChatScroll(follow);
+    restoreListScroll(opts.revealInList || null, opts.revealSelector || null);
   }
 
   function setTab(tab, options) {
@@ -373,7 +423,7 @@
       setUndo(cfg.undo.label, cfg.undo.ops);
     }
     saveState();
-    render();
+    render({ revealInList: cfg.revealInList || null, revealSelector: cfg.revealSelector || null });
     if (cfg.note) showNlNote(cfg.note);
     if (cfg.toast) toast(cfg.toast);
   }
@@ -650,7 +700,7 @@
     var learned = applyLearnedRule(builtRule, ops);
     setUndo("手动 · " + result.entry.note + " " + money(result.entry.amountCents), ops);
     saveState();
-    render();
+    render({ revealInList: "ledger" });
     showNlNote("手动记账：" + result.entry.note + " " + money(result.entry.amountCents) + " 已写入道具账本" + learned + "。");
     toast("已记一笔 " + money(result.entry.amountCents) + (learned ? " · 已学习规则" : "（可撤销）"));
   }
@@ -788,7 +838,7 @@
       var totalWritten = written.reduce(function (sum, entry) { return sum + entry.amountCents; }, 0);
       setUndo("小票 · " + written.length + " 笔 " + money(totalWritten), ops);
       saveState();
-      render();
+      render({ revealInList: "ledger" });
       var box = qs("receiptInput");
       if (box) box.value = "";
       var ocrFile = qs("ocrFile");
@@ -942,7 +992,7 @@
       { kind: "ledger-remove", id: result.entry.id }
     ]);
     saveState();
-    render();
+    render({ revealInList: "ledger" });
     showNlNote(key + " 键已记一笔：" + result.entry.note + " " + money(result.entry.amountCents) + "。可在下方撤销。");
     toast(key + " 键：已记录 " + money(result.entry.amountCents) + "（可撤销）");
   }
@@ -997,6 +1047,136 @@
     saveState();
     render();
     toast("已拆解 " + result.added + " 个子任务（每个 +" + seed.SUBSTEP_XP + "XP）");
+  }
+
+  /* ---------- S7.2: 任务 / 自定义子步骤录入与删除 ---------- */
+
+  function findTaskById(id) {
+    var found = null;
+    app.state.tasks.forEach(function (task) {
+      if (task.id === id) found = task;
+    });
+    return found;
+  }
+
+  function onTaskAdd(event) {
+    if (event) event.preventDefault();
+    var input = qs("taskTitle");
+    var title = input ? input.value.trim() : "";
+
+    var probe = cloneState(app.state);
+    var check = CM.model.addTask(probe, { title: title });
+    if (!check.ok) {
+      toast(check.error);
+      showNlNote("新增任务未写入：" + check.error);
+      if (input) input.focus();
+      return;
+    }
+
+    var result = CM.model.addTask(app.state, { title: title });
+    if (!result.ok) {
+      toast("新增任务失败：" + result.error);
+      return;
+    }
+
+    commitWrite({
+      undo: { label: "任务 · " + result.task.title, ops: [{ kind: "task-remove", id: result.task.id }] },
+      revealSelector: '[data-task-row="' + result.task.id + '"]',
+      note: "已新增任务「" + result.task.title + "」（+" + result.task.xp + "XP），可在下方撤销。",
+      toast: "已添加任务（可撤销）"
+    });
+  }
+
+  function onTaskDelete(id) {
+    var task = findTaskById(id);
+    if (!task) return;
+
+    askConfirm({
+      mandatory: true,
+      title: "删除任务",
+      body: "「" + task.title + "」及其 " + task.substeps.length + " 个子步骤将一并移除；已发放的 XP 不回收，删除后可单步撤销并恢复原位置。",
+      okText: "确认删除"
+    }).then(function (ok) {
+      if (!ok) return;
+      var result = CM.model.removeTask(app.state, id);
+      if (!result.ok) {
+        toast(result.error);
+        return;
+      }
+      commitWrite({
+        undo: {
+          label: "删除任务 · " + result.task.title,
+          ops: [{ kind: "task-restore", task: result.task, index: result.index }]
+        },
+        note: "已删除任务「" + result.task.title + "」，可在下方撤销恢复。",
+        toast: "已删除任务（可撤销）"
+      });
+    });
+  }
+
+  function onStepAdd(event) {
+    if (event) event.preventDefault();
+    var form = event ? event.target : null;
+    var taskId = form ? form.getAttribute("data-step-task") : "";
+    var input = form ? form.querySelector("input") : null;
+    var text = input ? input.value : "";
+
+    var probe = cloneState(app.state);
+    var check = CM.model.addStep(probe, taskId, text);
+    if (!check.ok) {
+      toast(check.error);
+      showNlNote("新增子步骤未写入：" + check.error);
+      if (input) input.focus();
+      return;
+    }
+
+    var result = CM.model.addStep(app.state, taskId, text);
+    if (!result.ok) {
+      toast("新增子步骤失败：" + result.error);
+      return;
+    }
+
+    commitWrite({
+      undo: {
+        label: "子步骤 · " + result.step.text,
+        ops: [{ kind: "step-remove", taskId: result.taskId, id: result.step.id }]
+      },
+      revealSelector: '[data-step-row="' + result.step.id + '"]',
+      note: "已新增子步骤「" + result.step.text + "」（+" + result.step.xp + "XP），可在下方撤销。",
+      toast: "已添加子步骤（可撤销）"
+    });
+  }
+
+  function onStepDelete(taskId, stepId) {
+    var task = findTaskById(taskId);
+    if (!task) return;
+    var step = null;
+    task.substeps.forEach(function (item) {
+      if (item.id === stepId) step = item;
+    });
+    if (!step) return;
+
+    askConfirm({
+      mandatory: true,
+      title: "删除子步骤",
+      body: "「" + step.text + "」将从任务「" + task.title + "」中移除；已发放的 XP 不回收，删除后可单步撤销并恢复原位置。",
+      okText: "确认删除"
+    }).then(function (ok) {
+      if (!ok) return;
+      var result = CM.model.removeStep(app.state, taskId, stepId);
+      if (!result.ok) {
+        toast(result.error);
+        return;
+      }
+      commitWrite({
+        undo: {
+          label: "删除子步骤 · " + result.step.text,
+          ops: [{ kind: "step-restore", taskId: result.taskId, step: result.step, index: result.index }]
+        },
+        note: "已删除子步骤「" + result.step.text + "」，可在下方撤销恢复。",
+        toast: "已删除子步骤（可撤销）"
+      });
+    });
   }
 
   /* ---------- S3: NOW 纸条 / 手动日记 / 长期规矩 ---------- */
@@ -1082,6 +1262,7 @@
       }
       commitWrite({
         undo: { label: "手动日记 · " + result.entry.mood, ops: [{ kind: "diary-remove", id: result.entry.id }] },
+        revealInList: "diary",
         note: "手动日记已写入（心情「" + result.entry.mood + "」），可在下方撤销。",
         toast: "已写一条手动日记（可撤销）"
       });
@@ -1180,6 +1361,7 @@
       }
       commitWrite({
         undo: { label: "规矩 · 新增", ops: [{ kind: "rule-remove", id: result.rule.id }] },
+        revealInList: "rules",
         note: "长期规矩已新增并默认启用，可在下方撤销。",
         toast: "已新增长期规矩（可撤销）"
       });
@@ -1573,6 +1755,7 @@
           label: "待确认 · 新增 " + result.added.length + " 笔",
           ops: result.added.map(function (item) { return { kind: "pending-remove", id: item.id }; })
         },
+        revealInList: "pending",
         note: "已加入 " + result.added.length + " 笔待确认订阅账单，可在下方撤销。",
         toast: "已加入 " + result.added.length + " 笔待确认账单（可撤销）"
       });
@@ -1603,6 +1786,7 @@
       }
       commitWrite({
         undo: { label: "待确认 · " + result.pending.name, ops: [{ kind: "pending-remove", id: result.pending.id }] },
+        revealInList: "pending",
         note: "已加入 1 笔待确认订阅账单，可在下方撤销。",
         toast: "已加入待确认账单（可撤销）"
       });
@@ -1616,7 +1800,8 @@
     askConfirm({
       mandatory: true,
       title: "确认订阅入账",
-      body: "「" + item.name + "」" + money(item.costCents) + " 将写入道具账本（来源「订阅扣费」），并从待确认列表移除；本月已花与 HP 同步刷新。",
+      body: "「" + item.name + "」" + money(item.costCents) + " 将写入道具账本（来源「订阅扣费」），并从待确认列表移除；" +
+        "确认后会把该订阅的下次扣费日推进一个周期，本月已花与 HP 同步刷新。",
       okText: "确认入账"
     }).then(function (ok) {
       if (!ok) return;
@@ -1625,15 +1810,18 @@
         toast("入账失败：" + result.error);
         return;
       }
+      // 撤销顺序：删除新写入账本 → 恢复待确认账单 → 回滚订阅扣费日。
+      var ops = [
+        { kind: "ledger-remove", id: result.entry.id },
+        { kind: "pending-restore", pending: result.pending, index: result.index }
+      ];
+      if (result.advanced && result.subId && result.prevChargeDate) {
+        ops.push({ kind: "subscription-date-revert", id: result.subId, date: result.prevChargeDate });
+      }
       commitWrite({
-        undo: {
-          label: "订阅入账 · " + result.entry.note,
-          ops: [
-            { kind: "ledger-remove", id: result.entry.id },
-            { kind: "pending-restore", pending: result.pending, index: result.index }
-          ]
-        },
-        note: "订阅「" + result.pending.name + "」" + money(result.entry.amountCents) + " 已入账，可在下方撤销。",
+        undo: { label: "订阅入账 · " + result.entry.note, ops: ops },
+        note: "订阅「" + result.pending.name + "」" + money(result.entry.amountCents) + " 已入账" +
+          (result.advanced ? "，下次扣费日推进到 " + result.nextChargeDate : "") + "，可在下方撤销。",
         toast: "订阅已入账 " + money(result.entry.amountCents) + "（可撤销）"
       });
     });
@@ -1662,6 +1850,109 @@
         },
         note: "已忽略 1 笔待确认账单，可在下方撤销恢复。",
         toast: "已忽略待确认账单（可撤销）"
+      });
+    });
+  }
+
+  /* ---------- S7.2: 订阅录入 / 删除 ---------- */
+
+  function findSubscriptionById(id) {
+    var found = null;
+    app.state.subscriptions.forEach(function (sub) {
+      if (sub.id === id) found = sub;
+    });
+    return found;
+  }
+
+  function onSubAdd(event) {
+    if (event) event.preventDefault();
+    var nameEl = qs("subName");
+    var amountEl = qs("subAmount");
+    var dateEl = qs("subDate");
+    var cycleEl = qs("subCycle");
+
+    var name = nameEl ? nameEl.value.trim() : "";
+    if (!name) {
+      toast("先填写订阅名称，未写入");
+      showNlNote("新增订阅被拦截：名称不能为空。");
+      if (nameEl) nameEl.focus();
+      return;
+    }
+
+    var amount = CM.parser.amountToCents(amountEl ? amountEl.value : "");
+    if (!amount.ok) {
+      toast("金额无效：" + amount.error);
+      showNlNote("新增订阅被拦截：" + amount.error);
+      if (amountEl) amountEl.focus();
+      return;
+    }
+
+    var draft = {
+      name: name,
+      costCents: amount.cents,
+      nextChargeDate: dateEl ? dateEl.value : "",
+      cycle: cycleEl ? cycleEl.value : "month"
+    };
+
+    var probe = cloneState(app.state);
+    var check = CM.model.addSubscription(probe, draft);
+    if (!check.ok) {
+      toast(check.error);
+      showNlNote("新增订阅未写入：" + check.error);
+      return;
+    }
+
+    var result = CM.model.addSubscription(app.state, draft);
+    if (!result.ok) {
+      toast("新增订阅失败：" + result.error);
+      return;
+    }
+
+    // 订阅属于低风险规划数据：直接写入并提供单步撤销。
+    commitWrite({
+      undo: { label: "订阅 · " + result.sub.name, ops: [{ kind: "subscription-remove", id: result.sub.id }] },
+      revealSelector: '[data-sub-row="' + result.sub.id + '"]',
+      note: "已新增订阅「" + result.sub.name + "」" + money(result.sub.costCents) + "（" +
+        (result.sub.cycle === "year" ? "每年" : "每月") + "），可在下方撤销。",
+      toast: "已添加订阅（可撤销）"
+    });
+  }
+
+  function onSubDelete(id) {
+    var sub = findSubscriptionById(id);
+    if (!sub) return;
+
+    var blocked = false;
+    app.state.finance.pending.forEach(function (item) {
+      if (item.subId === id) blocked = true;
+    });
+    if (blocked) {
+      toast("请先确认入账或忽略该待确认账单");
+      showNlNote("该订阅存在于待确认账单中，先确认入账或忽略后才能删除。");
+      return;
+    }
+
+    askConfirm({
+      mandatory: true,
+      title: "删除订阅",
+      body: "「" + sub.name + "」" + money(sub.costCents) + "（下次扣费 " + sub.nextChargeDate +
+        "）将从续费预警卷轴移除，删除后可单步撤销并恢复原位置。",
+      okText: "确认删除"
+    }).then(function (ok) {
+      if (!ok) return;
+      var result = CM.model.removeSubscription(app.state, id);
+      if (!result.ok) {
+        toast(result.error);
+        showNlNote("删除订阅失败：" + result.error);
+        return;
+      }
+      commitWrite({
+        undo: {
+          label: "删除订阅 · " + result.sub.name,
+          ops: [{ kind: "subscription-restore", sub: result.sub, index: result.index }]
+        },
+        note: "已删除订阅「" + result.sub.name + "」，可在下方撤销恢复。",
+        toast: "已删除订阅（可撤销）"
       });
     });
   }
@@ -3318,6 +3609,43 @@
     }
     push("S7.1 飞书定时推送卡片与简报", scheduleOk, scheduleDetail);
 
+    // S7.2：长列表滚动容器、订阅/任务/子步骤录入与删除入口、本月账目口径、NOW 双向跳转
+    var listOk = false;
+    var listDetail = "长列表与录入入口不可用";
+    try {
+      var scrollKeys = ["renewal", "pending", "ledger", "tasks", "diary", "rules"];
+      var scrolled = scrollKeys.filter(function (key) {
+        return Boolean(document.querySelector('[data-scroll-key="' + key + '"]'));
+      });
+      var monthScope = CM.render.derive(state);
+      var monthItems = state.finance.ledger.filter(function (item) {
+        return String(item.date || "").slice(0, 7) === monthScope.monthKey;
+      });
+      var scopeOk = monthScope.monthCount === monthItems.length &&
+        monthScope.spent === monthItems.reduce(function (sum, item) { return sum + item.amountCents; }, 0);
+      var formsOk = Boolean(qs("subForm")) && Boolean(qs("subName")) && Boolean(qs("subAmount")) &&
+        Boolean(qs("subDate")) && Boolean(qs("subCycle")) && Boolean(qs("taskForm")) && Boolean(qs("taskTitle")) &&
+        document.querySelectorAll(".step-add-form[data-step-task]").length === state.tasks.length;
+      var delOk = document.querySelectorAll("[data-del-sub]").length +
+        document.querySelectorAll("[data-del-task]").length > 0 &&
+        document.querySelectorAll("[data-del-step]").length >= 0;
+      var gotoTabs = Array.prototype.map.call(document.querySelectorAll("[data-goto-tab]"), function (node) {
+        return node.getAttribute("data-goto-tab");
+      });
+      var gotoOk = gotoTabs.indexOf("status") >= 0 && gotoTabs.indexOf("diary") >= 0;
+      var modelOk = typeof CM.model.addSubscription === "function" &&
+        typeof CM.model.advanceChargeDate === "function" &&
+        typeof CM.model.addTask === "function" && typeof CM.model.addStep === "function";
+      listOk = scrolled.length === scrollKeys.length && scopeOk && formsOk && delOk && gotoOk && modelOk;
+      listDetail = "滚动容器 " + scrolled.length + "/6 / 本月口径=" + (scopeOk ? "一致" : "不一致") +
+        "（" + monthScope.monthCount + " 笔） / 录入表单=" + formsOk +
+        " / 删除入口=" + delOk + " / NOW 跳转=" + gotoTabs.join(",") +
+        " / 模型接口=" + modelOk;
+    } catch (err) {
+      listDetail = "长列表自检异常：" + err.message;
+    }
+    push("S7.2 长列表与订阅任务录入", listOk, listDetail);
+
     var ok = checks.every(function (check) { return check.pass; });
     var result = { ok: ok, checks: checks, checkedAt: nowIso() };
 
@@ -3418,16 +3746,47 @@
           return;
         }
 
+        var delSubBtn = target.closest("[data-del-sub]");
+        if (delSubBtn) {
+          event.preventDefault();
+          onSubDelete(delSubBtn.getAttribute("data-del-sub"));
+          return;
+        }
+
+        var gotoBtn = target.closest("[data-goto-tab]");
+        if (gotoBtn) {
+          event.preventDefault();
+          setTab(gotoBtn.getAttribute("data-goto-tab"));
+          return;
+        }
+
         if (target.closest("#pendingSyncBtn")) {
           event.preventDefault();
           askPendingSync();
         }
       });
+
+      statusPanel.addEventListener("submit", function (event) {
+        if (event.target && event.target.id === "subForm") onSubAdd(event);
+      });
     }
 
-    var questsPanel = qs("panel-quests");    if (questsPanel) {
+    var questsPanel = qs("panel-quests");
+    if (questsPanel) {
       questsPanel.addEventListener("submit", function (event) {
-        if (event.target && event.target.id === "manualForm") onManualSubmit(event);
+        var form = event.target;
+        if (!form) return;
+        if (form.id === "manualForm") {
+          onManualSubmit(event);
+          return;
+        }
+        if (form.id === "taskForm") {
+          onTaskAdd(event);
+          return;
+        }
+        if (form.classList && form.classList.contains("step-add-form")) {
+          onStepAdd(event);
+        }
       });
 
       questsPanel.addEventListener("change", function (event) {
@@ -3459,6 +3818,20 @@
         if (splitBtn) {
           event.preventDefault();
           onSplitTask(splitBtn.getAttribute("data-split-task"));
+          return;
+        }
+
+        var delTaskBtn = target.closest("[data-del-task]");
+        if (delTaskBtn) {
+          event.preventDefault();
+          onTaskDelete(delTaskBtn.getAttribute("data-del-task"));
+          return;
+        }
+
+        var delStepBtn = target.closest("[data-del-step]");
+        if (delStepBtn) {
+          event.preventDefault();
+          onStepDelete(delStepBtn.getAttribute("data-step-task"), delStepBtn.getAttribute("data-del-step"));
           return;
         }
 
@@ -3502,6 +3875,13 @@
         if (target.closest("#nowSaveBtn")) {
           event.preventDefault();
           onNowSave();
+          return;
+        }
+
+        var gotoBtn = target.closest("[data-goto-tab]");
+        if (gotoBtn) {
+          event.preventDefault();
+          setTab(gotoBtn.getAttribute("data-goto-tab"));
           return;
         }
 

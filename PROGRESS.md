@@ -11,7 +11,7 @@
 | 项目 | 内容 |
 |---|---|
 | 当前阶段 | S7.1 飞书每日定时主动推送已通过本机真机验收；下一步云部署/稳定定时与参赛材料 |
-| 状态 | S1–S7.1 已完成；S6.4 `1f0b46a`、S6.5 `822437f`、S6.6 + S6.6.1 `bdb26d4`、S6.6.3 `4f53ee3`、S7.1 `1a3c581` 已提交。自动化复跑核心 **240/240**、后端 **245/245（连续 5 次，退出码 0）**、浏览器自检 **41/41**；2026-12-24 13:17 手动飞书简报成功，13:20:26 定时发送成功，Qiu 确认数据正常互通 |
+| 状态 | S1–S7.2 已完成；S6.4 `1f0b46a`、S6.5 `822437f`、S6.6 + S6.6.1 `bdb26d4`、S6.6.3 `4f53ee3`、S7.1 `1a3c581` 已提交，S7.2 待提交（基线 `fc24b7c`）。S7.2 复跑核心 **276/276**、后端 **245/245**、浏览器自检 **42/42**（390×844 与 1440×900）；2026-12-24 13:17 手动飞书简报成功，13:20:26 定时发送成功，Qiu 确认数据正常互通 |
 | 当前存储 Key | `campusmate_trae_v1_state`（schemaVersion v6，含 `preferences.confirmChatWrites` 与 `finance.learnedRules`）；损坏备份 `campusmate_trae_v1_state_corrupt_backup`；档位切换备份 `campusmate_trae_v1_state_scenario_backup`；导入/档位恢复/远端覆盖前备份 `campusmate_trae_v1_state_overwrite_backup`；S6.5 补存失败快照 `campusmate_trae_v1_unflushed_snapshot` |
 | 预览方式 | 纯静态：`cd campusmate` 后执行 `python -m http.server 4173`，访问 `http://127.0.0.1:4173/`；或直接双击 `campusmate/index.html`。完整集成模式：`node campusmate/server/index.js` 后访问 `http://127.0.0.1:4180/`（SQLite 同步 + AI/OCR/推送代理） |
 | Git 基线提交 | `1a3c581`（S7.1 已提交；父提交 `4f53ee3`） |
@@ -93,6 +93,7 @@
 | S6.6.1 | 微信网关原子写入重试 + 协议/存储错误分离 | 完成，连续 10 次服务端测试通过 | 同会话续跑 | `bdb26d4` | 后端 204/204 × 10 次、核心 232/232；EPERM/EBUSY/EACCES 最多重试 5 次（20/40/80/160/320ms），临时文件名含 pid+序号+随机串；storage 错误独立暴露，不再覆盖 auth / rate-limit / timeout |
 | S6.6.3 | 微信“不支持写操作意图”确定性拦截（真机验收修复） | 完成，独立复验通过 | 同会话续跑 | `4f53ee3` | 后端 219/219 × 5 次、核心 232/232；“删除任务”等返回固定拒绝，不再被 answerLocal 的“任务”关键词误判；只读任务进度、记账草稿、确认/取消、配对均不受影响 |
 | S7.1 | 飞书每日定时简报：本机调度、页面开关/时间/状态/立即试发 | 完成，独立复验与真机验收通过 | 同会话续跑 | `1a3c581` | 核心 240/240、后端 245/245 × 5 次、浏览器 41/41；2026-12-24 13:17 手动发送成功、13:20:26 定时发送成功；默认关闭、当天成功去重、失败退避、错误脱敏、只读业务存档，手动试发不影响当天定时去重 |
+| S7.2 | 前端长列表内部滚动、订阅/任务/子步骤录入与删除闭环、本月统计口径、NOW 双向跳转（含 S7.2.1 精准滚动定位） | 完成，待独立复验 | 同会话续跑 | 待提交（基线 `fc24b7c`） | 核心 276/276、后端 245/245、浏览器自检 42/42（390×844 与 1440×900 无横向溢出、console error 0）；390px 实测新增订阅/任务/子步骤 + 删除二次确认 + 撤销恢复全部通过；S7.2.1 新行精准定位且外层页面不跳动 |
 
 ## S1 范围
 
@@ -921,3 +922,48 @@
 2. 调度器只做飞书；QQ 定时、微信定时、自然语言周期规则（cron 解析）、阈值实时预警均不在本阶段。
 3. 未做真实飞书真机验证：自动化全部使用 mock fetch，真机需按 README 第 7.4 / 11 节步骤自测。
 4. 多实例同时运行会各写各的 `push-schedule.json`，不在支持范围。
+
+---
+
+## S7.2 前端长列表闭环、订阅/任务录入与本月统计修复（待提交）
+
+- 日期：2026-12-24；基线 `fc24b7c`
+- 目标：长列表不再随数据无限撑长页面；补齐订阅、任务、自定义子步骤的新增/删除闭环；NOW 纸条保存后有明确查看路径；「本月已花」只统计本月账目。**未升级 SCHEMA_VERSION（仍 v6），未新增依赖，未改 .env / server/data / 微信网关 / QQ / S7.1 飞书调度。**
+
+### 已实现
+
+- **统一长列表滚动**：`.renewal-list`（renewal）/`.pending-list`（pending）/`.ledger-list`（ledger）/`.task-list`（tasks）/`.entry-list`（diary）/`.rule-list`（rules）全部加 `data-scroll-key` + `overflow-y:auto` + `overscroll-behavior:contain`，上限分别为 `min(220px,34vh)`、`min(300px,44vh)`、`min(420px,58vh)`；`app.js` 新增 `captureListScroll` / `restoreListScroll`，重渲染保留原滚动位置。
+- **只有新增一条成功才滚动**：`commitWrite` 新增 `revealInList`（订阅→renewal、待确认→pending、账目/小票/快捷键→ledger、任务/子步骤→tasks、日记→diary（置顶）、规矩→rules）；勾选、删除、切换状态、保存 NOW 都不跳到底部。S7.2.1 起订阅 / 任务 / 子步骤改为 `revealSelector` 精准定位到新行（见下方补丁说明）。- **订阅闭环**：新增 `CM.model.addSubscription / removeSubscription / restoreSubscription / revertSubscriptionDate / advanceChargeDate`；页面「续费预警卷轴」内 `<details>` 折叠表单（名称 30 字、金额走 `CM.parser.amountToCents`、日期、每月/每年）；每行 `data-del-sub` 删除，`mandatory` 二次确认 + 单步撤销；存在 pending 时模型层拒绝删除、按钮禁用。
+- **扣费日推进**：`confirmPending` 成功后按 cycle 推进 `nextChargeDate`（月末收敛、闰日 2/29 → 2/28），忽略不推进；「订阅入账」撤销按「删账本 → 恢复 pending → 回滚扣费日」顺序执行（`subscription-date-revert`）。
+- **任务闭环**：新增 `addTask`（默认 20XP、未完成、无子步骤，可选 XP 限制 1–100）、`removeTask/restoreTask`、`addStep/removeStep/restoreStep`；任务顶部新增表单、每任务 `step-add-form` 行内添加（同任务文本去重）、`data-del-task` / `data-del-step` 删除均 `mandatory` 确认 + 撤销恢复原位置；删除不扣回已发 XP，恢复保留 done/xpGranted。
+- **本月统计**：`derive` 先按 `today.slice(0,7)` 过滤出月账目，`spent / remaining / hpPct / categories / monthCount` 全部改为本月口径；`summary.spendCents / count` 仍为今日；账目列表只展示本月、文案「本月还没有账目」、`共 N 笔` 用本月笔数，并注明历史账目仍保留在存档与 JSON 导出。
+- **NOW 查看闭环**：冒险日记 NOW 卡片新增 `data-goto-tab="status"`「去状态页查看」，状态页只读卡片新增 `data-goto-tab="diary"`「去编辑 NOW」，复用 `setTab`；只读 textarea 仍为 readonly。
+- **storage**：`cycle` 仅接受 month/year，缺失或非法回退 month 并写入规范化 issues。
+- **自检**：新增 `S7.2 长列表与订阅任务录入`（只追加不替换，41 → 42 项）。
+
+### 测试
+
+- `node campusmate/scripts/verify-core.cjs` → **276/276 PASS**（新增 36 项：上月账目不计入本月 spent / 分类 / monthCount、今日口径不变、订阅四类非法输入拦截、月付/年付/跨年/月末收敛/闰日推进、确认入账推进 + 撤销全恢复、忽略不推进、pending 禁止删除与按 index 恢复、任务空标题/XP 边界/默认值/删除不扣 XP/恢复保留 xpGranted/不重复发 XP、子步骤结构/去重/空值/删除恢复、storage cycle 回退、6 个滚动容器与录入删除入口、NOW 双向跳转、本月列表口径、pending 时删除按钮禁用、S7.2.1 data 定位锚点）。
+- `node campusmate/scripts/verify-server.cjs` → **245/245 PASS**（未改 HTTP 结构；`server/briefing.js` 共用 `derive`，本月口径变更后简报语义仍正确）。
+- 浏览器 `CM.debug.selfCheck()` → **42/42 PASS**：390×844 `scrollWidth 390 / clientWidth 390`，1440×900 `1425 / 1425`，console error 0；`.ledger-list` 在 390px 下 `scrollHeight 316 > clientHeight 300`（内部滚动生效，页面不再无限变长）。
+- 390px 真实交互：新增订阅（每年）→ 新增任务 → 新增自定义子步骤 → 任务删除 `mandatory` 确认 → 撤销恢复（含子步骤）全部通过；`.renewal-list`/`.task-list` 横向溢出 0。
+
+### 修改文件（S7.2）
+
+- 修改：`campusmate/js/model.js`、`campusmate/js/storage.js`、`campusmate/js/render.js`、`campusmate/js/app.js`、`campusmate/css/styles.css`、`campusmate/scripts/verify-core.cjs`、`campusmate/README.md`、`PROGRESS.md`、`HANDOFF.md`
+- 未改：`.env`、`server/**`、`SCHEMA_VERSION`、金额整数分、XP 规则、SQLite 主表、S6.5 乐观锁、微信/QQ/飞书协议、`scripts/qq-listen-openid.cjs`、`screenshots/`
+
+### 仍存在的限制
+
+1. 长列表上限是 CSS `max-height`，未做虚拟滚动；单列表上千条时首次渲染仍会一次性生成 DOM。
+2. 订阅删除被 pending 阻塞时只提示「请先确认入账或忽略该待确认账单」，未提供一键跳转到该待确认行。
+3. 历史月份账目只能通过存档 / JSON / Markdown 导出查看，前端没有「按月切换」视图（本阶段明确不做）。
+4. 任务 XP 表单未开放自定义输入，统一使用默认 20XP（模型层已支持 1–100 校验，留给后续入口）。
+
+### S7.2.1 新增条目精准滚动定位（补丁，随 S7.2 一起提交）
+
+- 订阅行 `data-sub-row`、任务行 `data-task-row`、子步骤行 `data-step-row`（保留 `data-step-task`）作为稳定定位锚点。
+- `render` / `commitWrite` 在 `revealInList` 之外新增可选 `revealSelector`；原有调用点不受影响。
+- `restoreListScroll(revealKey, revealSelector)` + `revealScrollTarget(selector)`：先用 `getBoundingClientRect` 判断目标行是否落在最近 `data-scroll-key` 容器的可视区内，只在不可见时调整该容器的 `scrollTop`（保留 10px 间距），不改外层页面滚动；不使用 `scrollIntoView`。
+- 新增订阅 / 任务 / 子步骤改为精准定位新行（订阅按到期日排序、子步骤位于任务内部时也能正确定位）；账目/小票/快捷记账仍到底部，日记到顶部，规矩与待确认账单到底部；勾选、删除、撤销、切换状态仍保持原滚动位置。
+- 测试：`verify-core.cjs` 新增 1 项 data 锚点断言（276/276）；`verify-server.cjs` 不受影响（245/245）。390×844 实测：新增订阅（排序不在底部）后新行可见且 `window.scrollY` 保持 0；12 条订阅溢出时容器 `scrollTop 512 < 最大 573`（未跳到底部）且新行可见；新增任务/子步骤同样只滚动容器。

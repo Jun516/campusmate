@@ -9,6 +9,14 @@
   var MAX_NOTE_LEN = 40;
   var PREFERENCE_KEYS = ["confirmOptionalWrites", "confirmChatWrites"];
 
+  // S7.2：订阅 / 任务 / 自定义子步骤的录入约束（与页面 maxlength 保持一致）。
+  var SUB_NAME_MAX = 30;
+  var SUB_CYCLES = ["month", "year"];
+  var TASK_TITLE_MAX = 40;
+  var STEP_TEXT_MAX = 40;
+  var TASK_DEFAULT_XP = 20;
+  var TASK_MAX_XP = 100;
+
   var SPLIT_RULES = [
     { name: "复习拆解", test: /期末|复习|考试|考点|Boss/i, steps: ["列出本章核心考点", "手写一份知识框架", "做两道典型例题", "整理错因与易混点"] },
     { name: "作业拆解", test: /题|作业|练习|真题/, steps: ["拆成两个 25 分钟小段", "先做有把握的题", "标记卡住的题", "回看错因并记一条笔记"] },
@@ -36,6 +44,42 @@
   function isIsoDate(value) {
     if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
     return !Number.isNaN(new Date(value + "T12:00:00").getTime());
+  }
+
+  function pad2(n) {
+    return String(n).padStart(2, "0");
+  }
+
+  function daysInMonth(year, monthIndex) {
+    return new Date(year, monthIndex + 1, 0).getDate();
+  }
+
+  // 目标月没有对应日期时收敛到月末；年付 2 月 29 日在非闰年落到 2 月 28 日。
+  function dayInMonth(year, monthIndex, day) {
+    var probe = new Date(year, monthIndex, 1);
+    var y = probe.getFullYear();
+    var m = probe.getMonth();
+    var max = daysInMonth(y, m);
+    var safe = Math.min(Math.max(1, Math.floor(day)), max);
+    return y + "-" + pad2(m + 1) + "-" + pad2(safe);
+  }
+
+  // 严格日历校验：2026-02-30 这类溢出日期也会被拒绝。
+  function isRealDate(value) {
+    if (!isIsoDate(value)) return false;
+    var parts = value.split("-");
+    return dayInMonth(Number(parts[0]), Number(parts[1]) - 1, Number(parts[2])) === value;
+  }
+
+  // 推进一次订阅扣费日：month → 下个月，year → 明年同月。
+  function advanceChargeDate(date, cycle) {
+    var base = isIsoDate(date) ? date : seed.todayISO(0);
+    var parts = base.split("-");
+    var year = Number(parts[0]);
+    var monthIndex = Number(parts[1]) - 1;
+    var day = Number(parts[2]);
+    if (cycle === "year") return dayInMonth(year + 1, monthIndex, day);
+    return dayInMonth(year, monthIndex + 1, day);
   }
 
   function findTask(state, taskId) {
@@ -182,6 +226,103 @@
     });
 
     return { ok: true, added: added, skipped: preset.steps.length - added, name: preset.name };
+  }
+
+  /* ---------- S7.2: 任务 / 自定义子步骤录入与删除 ---------- */
+
+  function addTask(state, draft) {
+    if (!state || !Array.isArray(state.tasks)) return fail("任务数据不可用");
+    var input = draft || {};
+    var title = typeof input.title === "string" ? input.title.trim() : "";
+    if (!title) return fail("任务标题不能为空");
+    if (title.length > TASK_TITLE_MAX) return fail("任务标题最多 " + TASK_TITLE_MAX + " 字");
+
+    var xp = input.xp == null ? TASK_DEFAULT_XP : Number(input.xp);
+    if (!Number.isInteger(xp) || xp < 1 || xp > TASK_MAX_XP) {
+      return fail("任务 XP 必须是 1–" + TASK_MAX_XP + " 的整数");
+    }
+
+    var task = {
+      id: input.id || makeId("t"),
+      title: title,
+      xp: xp,
+      done: false,
+      xpGranted: false,
+      substeps: []
+    };
+    state.tasks.push(task);
+    return { ok: true, task: task, index: state.tasks.length - 1 };
+  }
+
+  // 删除任务不扣回已发 XP；恢复时保留原 done / xpGranted。
+  function removeTask(state, taskId) {
+    if (!state || !Array.isArray(state.tasks)) return fail("任务数据不可用");
+    var list = state.tasks;
+    for (var i = 0; i < list.length; i++) {
+      if (list[i].id === taskId) {
+        var task = list[i];
+        list.splice(i, 1);
+        return { ok: true, task: task, index: i };
+      }
+    }
+    return fail("未找到该任务");
+  }
+
+  function restoreTask(state, task, index) {
+    if (!state || !Array.isArray(state.tasks)) return fail("任务数据不可用");
+    if (!task || typeof task !== "object") return fail("没有可恢复的任务");
+    var list = state.tasks;
+    var at = Number.isInteger(index) ? Math.max(0, Math.min(index, list.length)) : list.length;
+    list.splice(at, 0, task);
+    return { ok: true };
+  }
+
+  function addStep(state, taskId, text) {
+    var task = findTask(state, taskId);
+    if (!task) return fail("未找到该任务");
+    var value = typeof text === "string" ? text.trim() : "";
+    if (!value) return fail("子步骤内容不能为空");
+    if (value.length > STEP_TEXT_MAX) return fail("子步骤最多 " + STEP_TEXT_MAX + " 字");
+    if (!Array.isArray(task.substeps)) task.substeps = [];
+
+    for (var i = 0; i < task.substeps.length; i++) {
+      if (String(task.substeps[i].text || "").trim() === value) return fail("该任务里已有相同子步骤");
+    }
+
+    var step = {
+      id: makeId("ss"),
+      text: value,
+      done: false,
+      xp: seed.SUBSTEP_XP,
+      xpGranted: false
+    };
+    task.substeps.push(step);
+    return { ok: true, step: step, index: task.substeps.length - 1, taskId: taskId };
+  }
+
+  function removeStep(state, taskId, stepId) {
+    var task = findTask(state, taskId);
+    if (!task) return fail("未找到该任务");
+    var steps = Array.isArray(task.substeps) ? task.substeps : [];
+    for (var i = 0; i < steps.length; i++) {
+      if (steps[i].id === stepId) {
+        var step = steps[i];
+        steps.splice(i, 1);
+        return { ok: true, step: step, index: i, taskId: taskId };
+      }
+    }
+    return fail("未找到该子步骤");
+  }
+
+  function restoreStep(state, taskId, step, index) {
+    var task = findTask(state, taskId);
+    if (!task) return fail("未找到该任务");
+    if (!step || typeof step !== "object") return fail("没有可恢复的子步骤");
+    if (!Array.isArray(task.substeps)) task.substeps = [];
+    var steps = task.substeps;
+    var at = Number.isInteger(index) ? Math.max(0, Math.min(index, steps.length)) : steps.length;
+    steps.splice(at, 0, step);
+    return { ok: true };
   }
 
   function addStudy(state, hours) {
@@ -718,6 +859,70 @@
     return null;
   }
 
+  /* ---------- S7.2: 订阅录入 / 删除 / 扣费日推进 ---------- */
+
+  function addSubscription(state, draft) {
+    if (!state || !Array.isArray(state.subscriptions)) return fail("订阅数据不可用");
+    var input = draft || {};
+    var name = typeof input.name === "string" ? input.name.trim() : "";
+    if (!name) return fail("订阅名称不能为空");
+    if (name.length > SUB_NAME_MAX) return fail("订阅名称最多 " + SUB_NAME_MAX + " 字");
+
+    var cost = Number(input.costCents);
+    if (!Number.isFinite(cost) || !Number.isInteger(cost)) return fail("金额必须是最小单位「分」的整数");
+    if (cost <= 0) return fail("金额必须大于 0");
+    if (cost > MAX_AMOUNT_CENTS) return fail("金额超过上限 ¥1,000,000");
+
+    if (!isRealDate(input.nextChargeDate)) return fail("下次扣费日必须是合法日期（YYYY-MM-DD）");
+    if (SUB_CYCLES.indexOf(input.cycle) < 0) return fail("扣费周期只支持「每月」或「每年」");
+
+    var sub = {
+      id: input.id || makeId("sub"),
+      name: name,
+      costCents: cost,
+      nextChargeDate: input.nextChargeDate,
+      cycle: input.cycle
+    };
+    state.subscriptions.push(sub);
+    return { ok: true, sub: sub, index: state.subscriptions.length - 1 };
+  }
+
+  // 有待确认账单时拒绝删除，避免产生孤儿待确认账单。
+  function removeSubscription(state, id) {
+    if (!state || !Array.isArray(state.subscriptions)) return fail("订阅数据不可用");
+    var pending = state.finance && Array.isArray(state.finance.pending) ? state.finance.pending : [];
+    for (var p = 0; p < pending.length; p++) {
+      if (pending[p].subId === id) return fail("请先确认入账或忽略该待确认账单");
+    }
+    var list = state.subscriptions;
+    for (var i = 0; i < list.length; i++) {
+      if (list[i].id === id) {
+        var sub = list[i];
+        list.splice(i, 1);
+        return { ok: true, sub: sub, index: i };
+      }
+    }
+    return fail("未找到该订阅");
+  }
+
+  function restoreSubscription(state, sub, index) {
+    if (!state || !Array.isArray(state.subscriptions)) return fail("订阅数据不可用");
+    if (!sub || typeof sub !== "object") return fail("没有可恢复的订阅");
+    var list = state.subscriptions;
+    var at = Number.isInteger(index) ? Math.max(0, Math.min(index, list.length)) : list.length;
+    list.splice(at, 0, sub);
+    return { ok: true };
+  }
+
+  // 撤销「订阅入账」时把扣费日回滚到确认前的值。
+  function revertSubscriptionDate(state, subId, date) {
+    var sub = findSubscription(state, subId);
+    if (!sub) return fail("未找到该订阅");
+    if (!isIsoDate(date)) return fail("扣费日期非法");
+    sub.nextChargeDate = date;
+    return { ok: true };
+  }
+
   function findPending(state, pendingId) {
     var list = state && state.finance && Array.isArray(state.finance.pending) ? state.finance.pending : [];
     for (var i = 0; i < list.length; i++) {
@@ -777,7 +982,25 @@
     if (!ledger.ok) return ledger;
 
     state.finance.pending.splice(found.index, 1);
-    return { ok: true, entry: ledger.entry, pending: found.pending, index: found.index };
+
+    // S7.2：确认入账后推进订阅扣费日（忽略待确认账单不推进）。
+    var sub = findSubscription(state, found.pending.subId);
+    var prevChargeDate = "";
+    if (sub) {
+      prevChargeDate = sub.nextChargeDate;
+      sub.nextChargeDate = advanceChargeDate(sub.nextChargeDate, sub.cycle);
+    }
+
+    return {
+      ok: true,
+      entry: ledger.entry,
+      pending: found.pending,
+      index: found.index,
+      subId: found.pending.subId || "",
+      advanced: Boolean(sub),
+      prevChargeDate: prevChargeDate,
+      nextChargeDate: sub ? sub.nextChargeDate : ""
+    };
   }
 
   function dismissPending(state, pendingId) {
@@ -844,6 +1067,20 @@
         result = dismissPending(state, op.id);
       } else if (op.kind === "pending-restore") {
         result = restorePending(state, op.pending, op.index);
+      } else if (op.kind === "subscription-remove") {
+        result = removeSubscription(state, op.id);
+      } else if (op.kind === "subscription-restore") {
+        result = restoreSubscription(state, op.sub, op.index);
+      } else if (op.kind === "subscription-date-revert") {
+        result = revertSubscriptionDate(state, op.id, op.date);
+      } else if (op.kind === "task-remove") {
+        result = removeTask(state, op.id);
+      } else if (op.kind === "task-restore") {
+        result = restoreTask(state, op.task, op.index);
+      } else if (op.kind === "step-remove") {
+        result = removeStep(state, op.taskId, op.id);
+      } else if (op.kind === "step-restore") {
+        result = restoreStep(state, op.taskId, op.step, op.index);
       } else {
         result = fail("未知撤销类型 " + op.kind);
       }
@@ -895,6 +1132,22 @@
     confirmPending: confirmPending,
     dismissPending: dismissPending,
     restorePending: restorePending,
+    addSubscription: addSubscription,
+    removeSubscription: removeSubscription,
+    restoreSubscription: restoreSubscription,
+    revertSubscriptionDate: revertSubscriptionDate,
+    advanceChargeDate: advanceChargeDate,
+    addTask: addTask,
+    removeTask: removeTask,
+    restoreTask: restoreTask,
+    addStep: addStep,
+    removeStep: removeStep,
+    restoreStep: restoreStep,
+    SUB_NAME_MAX: SUB_NAME_MAX,
+    TASK_TITLE_MAX: TASK_TITLE_MAX,
+    STEP_TEXT_MAX: STEP_TEXT_MAX,
+    TASK_DEFAULT_XP: TASK_DEFAULT_XP,
+    TASK_MAX_XP: TASK_MAX_XP,
     undo: undo
   };
 })();

@@ -1353,6 +1353,324 @@ assert(
     'S7.1 未配置飞书时立即发送返回 503 并由前端展示错误'
   );
 
+  /* ---------- S7.2 本月统计口径 / 订阅 / 任务与子步骤 / 长列表 ---------- */
+
+  const monthState = freshState();
+  const todayKey = CM.seed.todayISO(0);
+  const monthKey = todayKey.slice(0, 7);
+  const lastMonthEntry = {
+    id: 'l_s72_prev',
+    note: 'S7.2 上月聚餐',
+    amountCents: 5000,
+    category: '交通社交',
+    date: CM.seed.todayISO(-40),
+    source: 'manual'
+  };
+  assert(lastMonthEntry.date.slice(0, 7) < monthKey, 'S7.2 测试数据的上月日期确实落在更早月份');
+  monthState.finance.ledger.push(lastMonthEntry);
+
+  const monthD = CM.render.derive(monthState);
+  const monthItems = monthState.finance.ledger.filter((item) => item.date.slice(0, 7) === monthKey);
+  const monthSpent = monthItems.reduce((sum, item) => sum + item.amountCents, 0);
+  const allSpent = monthState.finance.ledger.reduce((sum, item) => sum + item.amountCents, 0);
+  assert(
+    monthD.monthKey === monthKey && monthD.monthCount === monthItems.length &&
+      monthD.spent === monthSpent && monthD.spent !== allSpent &&
+      monthD.remaining === monthD.budget - monthSpent,
+    'S7.2 上月账目不计入本月 spent / monthCount / HP 剩余'
+  );
+  const transportCat = monthD.categories.find((cat) => cat.name === '交通社交');
+  const transportThisMonth = monthItems
+    .filter((item) => item.category === '交通社交')
+    .reduce((sum, item) => sum + item.amountCents, 0);
+  const catSum = monthD.categories.reduce((sum, cat) => sum + cat.cents, 0);
+  assert(
+    transportCat.cents === transportThisMonth && catSum === monthSpent,
+    'S7.2 分类金额与占比只统计本月账目'
+  );
+  const todayItems = monthState.finance.ledger.filter((item) => item.date === todayKey);
+  const todaySpend = todayItems.reduce((sum, item) => sum + item.amountCents, 0);
+  assert(
+    monthD.summary.spendCents === todaySpend && monthD.summary.count === todayItems.length &&
+      monthD.summary.date === todayKey,
+    'S7.2 今日支出与笔数仍按今日口径，未被本月筛选影响'
+  );
+
+  let subState = freshState();
+  const subCountBefore = subState.subscriptions.length;
+  assert(
+    CM.model.addSubscription(subState, {
+      name: '  ', costCents: 1000, nextChargeDate: todayKey, cycle: 'month'
+    }).ok === false,
+    'S7.2 订阅空名称被拒绝'
+  );
+  assert(
+    CM.model.addSubscription(subState, {
+      name: '测试', costCents: 0, nextChargeDate: todayKey, cycle: 'month'
+    }).ok === false &&
+      CM.model.addSubscription(subState, {
+        name: '测试', costCents: 12.5, nextChargeDate: todayKey, cycle: 'month'
+      }).ok === false,
+    'S7.2 订阅金额必须为正整数「分」'
+  );
+  assert(
+    CM.model.addSubscription(subState, {
+      name: '测试', costCents: 990, nextChargeDate: '2026-02-30', cycle: 'month'
+    }).ok === false &&
+      CM.model.addSubscription(subState, {
+        name: '测试', costCents: 990, nextChargeDate: '2026/03/01', cycle: 'month'
+      }).ok === false,
+    'S7.2 订阅非法日期被拒绝（含溢出日期）'
+  );
+  assert(
+    CM.model.addSubscription(subState, {
+      name: '测试', costCents: 990, nextChargeDate: todayKey, cycle: 'week'
+    }).ok === false,
+    'S7.2 订阅非法周期被拒绝'
+  );
+  const newSub = CM.model.addSubscription(subState, {
+    name: '  S7.2 测试订阅  ', costCents: 1990, nextChargeDate: '2026-03-31', cycle: 'year'
+  });
+  assert(
+    newSub.ok && newSub.sub.name === 'S7.2 测试订阅' && newSub.sub.costCents === 1990 &&
+      newSub.sub.cycle === 'year' && newSub.index === subCountBefore &&
+      subState.subscriptions.length === subCountBefore + 1 &&
+      String(newSub.sub.id).indexOf('sub_') === 0,
+    'S7.2 合法订阅写入并生成 sub 前缀 id、trim 名称'
+  );
+
+  assert(
+    CM.model.advanceChargeDate('2026-01-15', 'month') === '2026-02-15' &&
+      CM.model.advanceChargeDate('2026-12-15', 'month') === '2027-01-15',
+    'S7.2 月付推进一个月并正确跨年'
+  );
+  assert(
+    CM.model.advanceChargeDate('2026-01-31', 'month') === '2026-02-28' &&
+      CM.model.advanceChargeDate('2026-08-31', 'month') === '2026-09-30',
+    'S7.2 月付遇到目标月无对应日期时收敛到月末'
+  );
+  assert(
+    CM.model.advanceChargeDate('2026-03-15', 'year') === '2027-03-15' &&
+      CM.model.advanceChargeDate('2024-02-29', 'year') === '2025-02-28',
+    'S7.2 年付推进一年，闰日 2 月 29 日收敛到 2 月 28 日'
+  );
+
+  const chargeState = freshState();
+  const chargeSub = chargeState.subscriptions[0];
+  const chargeSubId = chargeSub.id;
+  const chargeDateBefore = chargeSub.nextChargeDate;
+  const chargeLedgerBefore = chargeState.finance.ledger.length;
+  const chargePending = CM.model.addPendingCharge(chargeState, chargeSubId);
+  const confirmed = CM.model.confirmPending(chargeState, chargePending.pending.id);
+  assert(
+    confirmed.ok && chargeState.finance.ledger.length === chargeLedgerBefore + 1 &&
+      chargeState.finance.pending.length === 0 &&
+      chargeSub.nextChargeDate === CM.model.advanceChargeDate(chargeDateBefore, chargeSub.cycle) &&
+      confirmed.advanced === true && confirmed.prevChargeDate === chargeDateBefore &&
+      confirmed.entry.source === 'subscription',
+    'S7.2 确认订阅入账写入账本、移除待确认并推进扣费日'
+  );
+  const chargeUndo = CM.model.undo(chargeState, {
+    ops: [
+      { kind: 'ledger-remove', id: confirmed.entry.id },
+      { kind: 'pending-restore', pending: confirmed.pending, index: confirmed.index },
+      { kind: 'subscription-date-revert', id: chargeSubId, date: confirmed.prevChargeDate }
+    ]
+  });
+  assert(
+    chargeUndo.ok && chargeState.finance.ledger.length === chargeLedgerBefore &&
+      chargeState.finance.pending.length === 1 &&
+      chargeState.subscriptions[0].nextChargeDate === chargeDateBefore,
+    'S7.2 撤销订阅入账后账本、待确认与扣费日全部恢复'
+  );
+
+  const dismissState = freshState();
+  const dismissSub = dismissState.subscriptions[1];
+  const dismissDate = dismissSub.nextChargeDate;
+  const dismissPending = CM.model.addPendingCharge(dismissState, dismissSub.id);
+  CM.model.dismissPending(dismissState, dismissPending.pending.id);
+  assert(
+    dismissState.subscriptions[1].nextChargeDate === dismissDate &&
+      dismissState.finance.pending.length === 0,
+    'S7.2 忽略待确认账单不推进扣费日'
+  );
+
+  const subDelState = freshState();
+  const subDelTarget = subDelState.subscriptions[1];
+  const subDelTotal = subDelState.subscriptions.length;
+  const blockingPending = CM.model.addPendingCharge(subDelState, subDelTarget.id);
+  const blockedRemove = CM.model.removeSubscription(subDelState, subDelTarget.id);
+  assert(
+    blockedRemove.ok === false && blockedRemove.error.indexOf('待确认') >= 0 &&
+      subDelState.subscriptions.length === subDelTotal,
+    'S7.2 有待确认账单时模型层禁止删除订阅'
+  );
+  CM.model.dismissPending(subDelState, blockingPending.pending.id);
+  const removedSub = CM.model.removeSubscription(subDelState, subDelTarget.id);
+  assert(
+    removedSub.ok && removedSub.index === 1 && subDelState.subscriptions.length === subDelTotal - 1,
+    'S7.2 处理待确认后可删除订阅并返回原 index'
+  );
+  CM.model.restoreSubscription(subDelState, removedSub.sub, removedSub.index);
+  assert(
+    subDelState.subscriptions[1].id === subDelTarget.id &&
+      subDelState.subscriptions.length === subDelTotal,
+    'S7.2 撤销删除后订阅恢复原位置'
+  );
+
+  const taskState = freshState();
+  const taskTotalBefore = taskState.tasks.length;
+  assert(
+    CM.model.addTask(taskState, { title: '   ' }).ok === false,
+    'S7.2 空任务标题被拒绝'
+  );
+  assert(
+    CM.model.addTask(taskState, { title: 'XP 越界', xp: 0 }).ok === false &&
+      CM.model.addTask(taskState, { title: 'XP 越界', xp: 101 }).ok === false,
+    'S7.2 任务 XP 必须限制在 1–100'
+  );
+  const newTask = CM.model.addTask(taskState, { title: '  S7.2 新任务  ' });
+  assert(
+    newTask.ok && newTask.task.title === 'S7.2 新任务' && newTask.task.xp === 20 &&
+      newTask.task.done === false && newTask.task.xpGranted === false &&
+      Array.isArray(newTask.task.substeps) && newTask.task.substeps.length === 0 &&
+      taskState.tasks.length === taskTotalBefore + 1,
+    'S7.2 新增任务默认 20XP、未完成且无子步骤'
+  );
+  CM.model.setTaskDone(taskState, newTask.task.id, true);
+  const xpAfterDone = taskState.pet.xp;
+  const removedTask = CM.model.removeTask(taskState, newTask.task.id);
+  assert(
+    removedTask.ok && taskState.pet.xp === xpAfterDone &&
+      taskState.tasks.length === taskTotalBefore,
+    'S7.2 删除任务不扣回已发 XP'
+  );
+  CM.model.restoreTask(taskState, removedTask.task, removedTask.index);
+  const restoredTask = taskState.tasks[removedTask.index];
+  assert(
+    restoredTask.id === newTask.task.id && restoredTask.done === true &&
+      restoredTask.xpGranted === true && taskState.tasks.length === taskTotalBefore + 1,
+    'S7.2 恢复任务保留原位置与 done / xpGranted'
+  );
+  CM.model.setTaskDone(taskState, restoredTask.id, false);
+  const reCompleted = CM.model.setTaskDone(taskState, restoredTask.id, true);
+  assert(
+    reCompleted.ok && reCompleted.xpAwarded === 0 && taskState.pet.xp === xpAfterDone,
+    'S7.2 已领过 XP 的项目重新勾选不重复发放'
+  );
+
+  const stepState = freshState();
+  const stepTask = stepState.tasks[0];
+  const stepCountBefore = stepTask.substeps.length;
+  const newStep = CM.model.addStep(stepState, stepTask.id, '  S7.2 自定义步骤  ');
+  assert(
+    newStep.ok && newStep.step.text === 'S7.2 自定义步骤' && newStep.step.done === false &&
+      newStep.step.xpGranted === false && newStep.step.xp === CM.seed.SUBSTEP_XP &&
+      stepTask.substeps.length === stepCountBefore + 1 &&
+      String(newStep.step.id).indexOf('ss_') === 0,
+    'S7.2 新增自定义子步骤结构与预设步骤一致'
+  );
+  assert(
+    CM.model.addStep(stepState, stepTask.id, 'S7.2 自定义步骤').ok === false &&
+      CM.model.addStep(stepState, stepTask.id, '   ').ok === false,
+    'S7.2 同一任务重复子步骤与空子步骤被拒绝'
+  );
+  const removedStep = CM.model.removeStep(stepState, stepTask.id, newStep.step.id);
+  assert(
+    removedStep.ok && removedStep.index === stepCountBefore &&
+      stepTask.substeps.length === stepCountBefore,
+    'S7.2 删除子步骤返回原 index'
+  );
+  CM.model.restoreStep(stepState, stepTask.id, removedStep.step, removedStep.index);
+  assert(
+    stepTask.substeps[stepCountBefore].id === newStep.step.id &&
+      stepTask.substeps.length === stepCountBefore + 1,
+    'S7.2 撤销删除后子步骤恢复到原位置'
+  );
+
+  const legacyState = freshState();
+  legacyState.subscriptions[0].cycle = 'week';
+  delete legacyState.subscriptions[1].cycle;
+  const legacyNorm = CM.storage.normalize(legacyState);
+  assert(
+    legacyNorm.state.subscriptions[0].cycle === 'month' &&
+      legacyNorm.state.subscriptions[1].cycle === 'month' &&
+      legacyNorm.issues.some((issue) => issue.indexOf('周期') >= 0),
+    'S7.2 storage 对非法 / 缺失 cycle 回退 month 并记录规范化问题'
+  );
+
+  // 渲染层：用最小 document stub 捕获五个面板 HTML
+  const fakePanels = Object.create(null);
+  context.document = {
+    getElementById: (id) => {
+      if (!fakePanels[id]) {
+        fakePanels[id] = { id, innerHTML: '', hidden: false, setAttribute: () => {} };
+      }
+      return fakePanels[id];
+    }
+  };
+  const renderState = freshState();
+  renderState.finance.ledger.push(lastMonthEntry);
+  CM.render.renderAll(renderState, { syncConflict: null });
+  const statusHtml = fakePanels['panel-status'].innerHTML;
+  const questsHtml = fakePanels['panel-quests'].innerHTML;
+  const diaryHtml = fakePanels['panel-diary'].innerHTML;
+  const messengerHtml = fakePanels['panel-messenger'].innerHTML;
+  assert(
+    statusHtml.includes('data-scroll-key="renewal"') &&
+      statusHtml.includes('data-scroll-key="pending"') &&
+      questsHtml.includes('data-scroll-key="ledger"') &&
+      questsHtml.includes('data-scroll-key="tasks"') &&
+      diaryHtml.includes('data-scroll-key="diary"') &&
+      messengerHtml.includes('data-scroll-key="rules"'),
+    'S7.2 六个长列表都带 data-scroll-key 滚动容器'
+  );
+  assert(
+    statusHtml.includes('id="subForm"') && statusHtml.includes('id="subName"') &&
+      statusHtml.includes('id="subAmount"') && statusHtml.includes('id="subDate"') &&
+      statusHtml.includes('id="subCycle"') && statusHtml.includes('data-del-sub="') &&
+      questsHtml.includes('id="taskForm"') && questsHtml.includes('id="taskTitle"') &&
+      questsHtml.includes('class="step-add-form"') && questsHtml.includes('data-step-task="') &&
+      questsHtml.includes('data-del-task="') && questsHtml.includes('data-del-step="'),
+    'S7.2 render 输出包含订阅/任务/子步骤录入表单与删除按钮'
+  );
+  assert(
+    statusHtml.includes('data-goto-tab="diary"') && diaryHtml.includes('data-goto-tab="status"'),
+    'S7.2 NOW 卡片提供「去状态页查看 / 去编辑 NOW」双向跳转'
+  );
+  const renderMonthItems = renderState.finance.ledger.filter((item) => item.date.slice(0, 7) === monthKey);
+  assert(
+    questsHtml.indexOf('S7.2 上月聚餐') < 0 &&
+      questsHtml.includes('共 ' + renderMonthItems.length + ' 笔') &&
+      questsHtml.includes('仅展示本月账目，历史数据仍保留在存档和 JSON 导出中。') &&
+      renderState.finance.ledger.length === renderMonthItems.length + 1,
+    'S7.2 账目列表只展示本月账目，历史账目仍保留在存档'
+  );
+  const subDeleteCount = (statusHtml.match(/data-del-sub="/g) || []).length;
+  assert(
+    statusHtml.includes('每月') && statusHtml.includes('· 每月 ·') &&
+      subDeleteCount === renderState.subscriptions.length,
+    'S7.2 订阅行展示扣费周期并提供删除按钮'
+  );
+
+  const pendingRenderState = freshState();
+  CM.model.addPendingCharge(pendingRenderState, pendingRenderState.subscriptions[0].id);
+  CM.render.renderAll(pendingRenderState, { syncConflict: null });
+  const pendingStatusHtml = fakePanels['panel-status'].innerHTML;
+  const enabledSubDeletes = (pendingStatusHtml.match(/data-del-sub="/g) || []).length;
+  assert(
+    pendingStatusHtml.includes('disabled aria-label="该订阅有待确认账单，请先确认入账或忽略"') &&
+      enabledSubDeletes === pendingRenderState.subscriptions.length - 1,
+    'S7.2 有 pending 时该订阅删除按钮禁用，其余订阅仍可删除'
+  );
+  assert(
+    statusHtml.includes('data-sub-row="' + renderState.subscriptions[0].id + '"') &&
+      questsHtml.includes('data-task-row="' + renderState.tasks[0].id + '"') &&
+      questsHtml.includes('data-step-row="' + renderState.tasks[0].substeps[0].id + '"') &&
+      questsHtml.includes('data-step-task="' + renderState.tasks[0].id + '"'),
+    'S7.2 订阅 / 任务 / 子步骤行带稳定 data 定位属性（S7.2.1 精准滚动）'
+  );
+
   console.log(`\n${passed} assertions passed`);
 })().catch((err) => {
   console.error('FAILED', err && err.stack ? err.stack : err);

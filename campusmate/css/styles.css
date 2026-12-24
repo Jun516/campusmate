@@ -748,6 +748,11 @@ ul { margin: 0; padding: 0; list-style: none; }
   font-variant-numeric: tabular-nums;
 }
 
+/* S7.2：日期作为整体不拆行，避免「12-26」被断成两行 */
+.sub-date {
+  white-space: nowrap;
+}
+
 .empty-note {
   padding: 10px;
   font-size: 11.5px;
@@ -2594,4 +2599,160 @@ ul { margin: 0; padding: 0; list-style: none; }
     animation-iteration-count: 1 !important;
     transition-duration: 0.001ms !important;
   }
+}
+
+/* ---------- S7.2 长列表内部滚动（保留像素风边框与间距，避免页面无限撑长） ---------- */
+.renewal-list,
+.pending-list,
+.ledger-list,
+.task-list,
+.entry-list,
+.rule-list {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-right: 4px;
+  scrollbar-width: thin;
+  scrollbar-color: var(--accent-soft) transparent;
+}
+
+.renewal-list > *,
+.pending-list > *,
+.ledger-list > *,
+.task-list > *,
+.entry-list > *,
+.rule-list > * {
+  flex-shrink: 0;
+}
+
+.renewal-list,
+.pending-list { max-height: min(220px, 34vh); }
+.ledger-list,
+.entry-list,
+.rule-list { max-height: min(300px, 44vh); }
+.task-list { max-height: min(420px, 58vh); }
+
+.renewal-list::-webkit-scrollbar,
+.pending-list::-webkit-scrollbar,
+.ledger-list::-webkit-scrollbar,
+.task-list::-webkit-scrollbar,
+.entry-list::-webkit-scrollbar,
+.rule-list::-webkit-scrollbar {
+  width: 8px;
+}
+
+.renewal-list::-webkit-scrollbar-thumb,
+.pending-list::-webkit-scrollbar-thumb,
+.ledger-list::-webkit-scrollbar-thumb,
+.task-list::-webkit-scrollbar-thumb,
+.entry-list::-webkit-scrollbar-thumb,
+.rule-list::-webkit-scrollbar-thumb {
+  background: var(--accent-soft);
+  border: 2px solid var(--screen);
+  border-radius: 99px;
+}
+
+.renewal-list::-webkit-scrollbar-track,
+.pending-list::-webkit-scrollbar-track,
+.ledger-list::-webkit-scrollbar-track,
+.task-list::-webkit-scrollbar-track,
+.entry-list::-webkit-scrollbar-track,
+.rule-list::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+/* S7.2 订阅 / 任务 / 子步骤录入表单 */
+.sub-side {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.sub-add-box,
+.step-add-form,
+.task-add-form {
+  margin: 8px 0;
+}
+
+.sub-add-box > summary {
+  font-size: 11px;
+  font-weight: 800;
+  color: var(--ink-2);
+  cursor: pointer;
+}
+
+.sub-add-form {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px 8px;
+  margin-top: 8px;
+}
+
+.sub-add-form .form-field.is-note { grid-column: 1; }
+.sub-add-form .form-field.is-amount { grid-column: 2; }
+.sub-add-form .form-field.is-date { grid-column: 1; }
+.sub-add-form .form-field.is-cat { grid-column: 2; }
+
+.sub-add-form .px-input,
+.sub-add-form .px-select {
+  width: 100%;
+  min-width: 0;
+  padding: 5px 7px;
+  font-size: 11.5px;
+}
+
+.sub-add-form .px-btn {
+  grid-column: 1 / -1;
+  padding: 5px 9px;
+  font-size: 10.5px;
+}
+
+.task-add-form,
+.step-add-form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+
+.task-add-form .px-input {
+  flex: 1 1 140px;
+  min-width: 0;
+}
+
+.task-add-form .px-btn {
+  flex: 0 0 auto;
+  padding: 5px 9px;
+  font-size: 10.5px;
+}
+
+.step-add-form .px-input {
+  flex: 1 1 120px;
+  min-width: 0;
+  padding: 4px 7px;
+  font-size: 11px;
+}
+
+.step-add-form .mini-btn {
+  flex: 0 0 auto;
+}
+
+.substep-row .row-x {
+  flex-shrink: 0;
+}
+
+.now-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+}
+
+.now-foot .px-btn {
+  padding: 5px 9px;
+  font-size: 10.5px;
+}
+
+@media (max-width: 420px) {
+  .sub-add-form { grid-template-columns: minmax(0, 1fr); }
 }

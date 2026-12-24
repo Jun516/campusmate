@@ -1,25 +1,57 @@
-# 当前交接：S7.1 飞书每日定时主动推送已通过本机真机验收，下一步云部署与参赛材料
+# 当前交接：S7.2 长列表闭环 / 订阅任务录入 / 本月统计修复已完成，等待复验提交
 
 > 每个新 TRAE 对话开始时，先完整阅读 `PROGRESS.md`、本文件和 `campusmate/README.md`。
 
 ## 一句话状态
 
-S1–S7.1 已完成；S6.4 `1f0b46a`、S6.5 `822437f`、S6.6 + S6.6.1 `bdb26d4`、S6.6.3 `4f53ee3`、S7.1 `1a3c581` 已提交。提交前复跑核心 **240/240**、后端 **245/245（连续 5 次全通过）**；浏览器自检 **41/41**（390×844 与 1440×900，无横向溢出）。2026-12-24 13:17 手动飞书测试/简报成功，13:20:26 本机定时发送成功，调度状态 `attemptsToday=1`、无错误、`nextRunAt` 顺延次日；页面数据与服务端账本互通已由 Qiu 真机确认。
+S1–S7.2 已完成；S6.4 `1f0b46a`、S6.5 `822437f`、S6.6 + S6.6.1 `bdb26d4`、S6.6.3 `4f53ee3`、S7.1 `1a3c581` 已提交；S7.2 基于 `fc24b7c` 改在工作区未提交。S7.2 复跑核心 **276/276**、后端 **245/245**、浏览器自检 **42/42**（390×844 与 1440×900，无横向溢出）。2026-12-24 13:17 手动飞书测试/简报成功，13:20:26 本机定时发送成功。
 
 ## 当前基线
 
-- Git 提交：`1a3c581`（S7.1），父提交 `4f53ee3`（S6.6.3）；代码、测试与文档已显式添加并提交。`scripts/qq-listen-openid.cjs` 与各阶段截图仍为未跟踪文件，未纳入该提交。
-- 存档：单 Key `campusmate_trae_v1_state`，`schemaVersion=6`（S7.1 未改业务 schema）；定时推送配置单独存 `server/data/push-schedule.json`，不进入业务存档。
-- 并发控制：服务端单调 `revision`（SQLite `state_meta` 表 / JSON 外层），`PUT /api/state` 走 `baseRevision` 乐观锁，旧 revision 返回 **409**；S7.1 调度器只读 state，不写账、不推进 revision。
-- 真实推送渠道：**飞书 / QQ**；企业微信已移除。S7.1 只为飞书增加本机每日定时，QQ 仍手动。
-- 微信：真实双向能力只通过传令鸟页「微信双向网关（实验）」卡片，默认关闭；S7.1 未改微信长轮询、`context_token`、草稿状态机与错误分类。
+- Git 父提交：`fc24b7c`（S7.1 文档）；S7.2 改动位于工作区，未 `git add` / `commit`；`scripts/qq-listen-openid.cjs` 与各阶段截图仍为未跟踪文件。
+- 存档：单 Key `campusmate_trae_v1_state`，`schemaVersion=6`（S7.2 未改业务 schema，仅规范化订阅 `cycle` 并新增操作函数）。
+- 并发控制：服务端单调 `revision`（SQLite `state_meta` 表 / JSON 外层），`PUT /api/state` 走 `baseRevision` 乐观锁，旧 revision 返回 **409**；S7.2 未触碰。
+- 真实推送渠道：**飞书 / QQ**；S7.1 的飞书本机定时调度逻辑未改动，QQ 仍手动。
+- 微信：真实双向能力只通过传令鸟页「微信双向网关（实验）」卡片，默认关闭；S7.2 未改网关、`context_token`、草稿状态机与错误分类。
 - 自动化基线：
-  - `node campusmate/scripts/verify-core.cjs` → **240/240 PASS**
-  - `node campusmate/scripts/verify-server.cjs` → **245/245 PASS**，连续 5 次全部通过（退出码 0，单次约 6.3s；临时端口、临时数据库、mock fetch + 注入假时钟）
-  - 浏览器 `CM.debug.selfCheck()` → **41/41 PASS**（390×844：scrollWidth=clientWidth=390；1440×900：1425=1425，无横向溢出）
+  - `node campusmate/scripts/verify-core.cjs` → **276/276 PASS**
+  - `node campusmate/scripts/verify-server.cjs` → **245/245 PASS**
+  - 浏览器 `CM.debug.selfCheck()` → **42/42 PASS**（390×844：scrollWidth=clientWidth=390；1440×900：1425=1425，无横向溢出，console error 0）
 - 更新后端代码后必须重启 `node server/index.js`（`server/push-scheduler.js` 只在进程启动时加载；不重启则 `/api/notify/schedule` 404 或被旧进程处理）。
 
-## S7.1 已实现内容（已提交 `1a3c581`，真机待验收）
+## S7.2 已实现内容（待提交）
+
+1. **长列表统一内部滚动**：`.renewal-list / .pending-list / .ledger-list / .task-list / .entry-list / .rule-list` 全部加 `data-scroll-key`（renewal / pending / ledger / tasks / diary / rules）、`overflow-y:auto`、`overscroll-behavior:contain`，高度上限 `min(220px,34vh)`、`min(300px,44vh)`、`min(420px,58vh)`；`app.js` 新增 `captureListScroll / restoreListScroll`，重渲染保留原滚动位置。
+2. **只在新增成功后滚动**：`commitWrite` 支持 `revealInList`（待确认→pending、账目/小票/快捷键→ledger、日记→diary 置顶、规矩→rules）与 `revealSelector`（订阅→`[data-sub-row]`、任务→`[data-task-row]`、子步骤→`[data-step-row]`，S7.2.1 精准定位新行，只动最近的 `data-scroll-key` 容器并在不可见时保留 10px 间距）；勾选、删除、切换状态、保存 NOW 都不跳到底部。
+3. **订阅闭环**：模型新增 `addSubscription / removeSubscription / restoreSubscription / revertSubscriptionDate / advanceChargeDate`；状态页折叠表单新增订阅（名称 ≤30 字、金额经 `CM.parser.amountToCents`、日期、每月/每年）；每行 `data-del-sub` 删除（`mandatory` 确认 + 撤销）；有 pending 时模型拒绝删除且按钮禁用。
+4. **扣费日推进**：`confirmPending` 成功后按 cycle 推进（月末收敛、闰日 → 2/28），忽略不推进；「订阅入账」撤销按「删账本 → 恢复 pending → 回滚扣费日」执行（`subscription-date-revert`）。
+5. **任务闭环**：新增 `addTask`（默认 20XP、未完成、无子步骤；模型层 XP 校验 1–100）、`removeTask/restoreTask`、`addStep/removeStep/restoreStep`；任务卡顶部新增表单、每任务 `step-add-form` 行内添加（同任务文本去重）、`data-del-task` / `data-del-step` 删除均 `mandatory` 确认 + 撤销恢复原位置；删除不扣回 XP，恢复保留 done/xpGranted。
+6. **本月统计**：`derive` 以 `today.slice(0,7)` 过滤月账目，`spent / remaining / hpPct / categories / monthCount` 全为本月口径，`summary.spendCents/count` 仍为今日；账目列表只展示本月（「本月还没有账目」）、`共 N 笔` 用本月笔数，并注明历史账目仍保留在存档与 JSON 导出。
+7. **NOW 查看闭环**：冒险日记 NOW 卡片 `data-goto-tab="status"`「去状态页查看」；状态页只读卡片 `data-goto-tab="diary"`「去编辑 NOW」；复用 `setTab`，只读 textarea 仍 readonly。
+8. **storage**：`cycle` 仅接受 month/year，缺失或非法回退 month 并写入 issues。
+9. **自检**：新增 `S7.2 长列表与订阅任务录入`（只追加不替换，41 → 42 项）。
+
+## S7.2 修改文件清单
+
+- 修改：`campusmate/js/model.js`、`campusmate/js/storage.js`、`campusmate/js/render.js`、`campusmate/js/app.js`、`campusmate/css/styles.css`、`campusmate/scripts/verify-core.cjs`、`campusmate/README.md`、`PROGRESS.md`、`HANDOFF.md`
+- S7.2.1 补丁只改 `campusmate/js/render.js`（三个 data 锚点）、`campusmate/js/app.js`（`revealSelector` + 精准滚动）、`campusmate/scripts/verify-core.cjs`（1 项断言）
+- 未改：`.env`、`server/**`、`SCHEMA_VERSION`、金额整数分、XP 规则、SQLite 主表、S6.5 乐观锁、微信 / QQ / 飞书协议、`screenshots/`、`scripts/qq-listen-openid.cjs`
+
+## S7.2 测试结果
+
+- 核心 **276/276**（240 + 35 + 1 项 S7.2.1 data 锚点）：上月账目不计入本月 spent / 分类 / monthCount、今日口径不变；订阅四类非法输入拦截；月付/年付/跨年/月末收敛/闰日推进；确认入账推进 + 撤销全恢复；忽略不推进；pending 禁止删除与按 index 恢复；任务空标题、XP 1–100、默认值、删除不扣 XP、恢复保留 xpGranted、不重复发 XP；子步骤结构/去重/删除恢复；storage cycle 回退；六个滚动容器、录入与删除入口、NOW 双向跳转、本月列表口径、pending 时删除按钮禁用。
+- 后端 **245/245**：未改 HTTP 结构；`server/briefing.js` 共用 `derive`，本月口径下简报语义仍正确。
+- 浏览器 **42/42**：390×844 与 1440×900 无横向溢出、console error 0；`.ledger-list` 390px 下 `scrollHeight 316 > clientHeight 300`（内部滚动生效）。截图因内置浏览器工具限制未生成，改用本机 Chrome headless + CDP 校验并截图。
+- 390px 真实交互：新增订阅（每年）→ 新增任务 → 新增自定义子步骤 → 任务删除 `mandatory` 确认 → 撤销恢复（含子步骤）全部通过。
+
+## S7.2 仍存在的限制
+
+1. 长列表用 CSS `max-height` 限高，未做虚拟滚动，单列表上千条时首屏 DOM 仍较大。
+2. pending 阻塞删除时只给文案提示，未做「跳到该待确认行」的联动。
+3. 历史月份账目只能通过存档 / JSON / Markdown 导出查看，前端不做按月切换视图。
+4. 任务 XP 表单未开放自定义输入（统一 20XP），模型层已支持 1–100 校验留作后续入口。
+
+## S7.1 已实现内容（已提交 `1a3c581`，真机已验证）
 
 1. **简报纯函数**：`server/briefing.js` 只读 state，调用 `js/render.js` 新增的 `briefLines()`；正文 5 行——本月剩余预算与总预算、今日支出与笔数、3 天内临期订阅、任务完成数 / 总数与子步骤、本周学习与目标；标题固定 `CampusMate · 每日冒险简报`。前端「传令鸟预览」改为同一个 `briefLines()`，不再维护两份统计口径。
 2. **调度器**：`server/push-scheduler.js`，`server/index.js` 在 HTTP 启动后 `createPushScheduler({cfg, store}).start()`，`close()` 时停止。每 30 秒 tick；`enabled` + 飞书已配置 + 到达设定分钟 + 当天未成功才发送 `notify.send(cfg, "feishu", title, lines, { format: "markdown" })`。

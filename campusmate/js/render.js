@@ -77,7 +77,13 @@
 
   function derive(state) {
     var ledger = state.finance.ledger;
-    var spent = ledger.reduce(function (sum, item) { return sum + item.amountCents; }, 0);
+    var today = seed.todayISO(0);
+    // S7.2：本月统计只汇总 date 以当月 YYYY-MM 开头的账目，历史月份仍保留在存档里。
+    var monthKey = today.slice(0, 7);
+    var monthLedger = ledger.filter(function (item) {
+      return String(item.date || "").slice(0, 7) === monthKey;
+    });
+    var spent = monthLedger.reduce(function (sum, item) { return sum + item.amountCents; }, 0);
     var budget = state.finance.monthlyBudgetCents;
     var remaining = budget - spent;
     var hpPct = budget > 0 ? clampPct((remaining / budget) * 100) : 0;
@@ -100,6 +106,7 @@
           name: sub.name,
           costCents: sub.costCents,
           nextChargeDate: sub.nextChargeDate,
+          cycle: sub.cycle === "year" ? "year" : "month",
           daysLeft: dayDiff(sub.nextChargeDate)
         };
       })
@@ -108,7 +115,7 @@
     var urgent = subs.filter(function (sub) { return sub.daysLeft <= 3; }).length;
 
     var categories = seed.CATEGORIES.map(function (name, index) {
-      var cents = ledger.reduce(function (sum, item) {
+      var cents = monthLedger.reduce(function (sum, item) {
         return item.category === name ? sum + item.amountCents : sum;
       }, 0);
       return {
@@ -119,7 +126,6 @@
       };
     });
 
-    var today = seed.todayISO(0);
     var todayItems = ledger.filter(function (item) { return item.date === today; });
     var todaySpend = todayItems.reduce(function (sum, item) { return sum + item.amountCents; }, 0);
     var todayTop = "暂无";
@@ -157,6 +163,9 @@
       remaining: remaining,
       hpPct: hpPct,
       hpClass: hpClass,
+      monthKey: monthKey,
+      monthCount: monthLedger.length,
+      ledgerTotal: ledger.length,
       completed: doneTasks + doneSubsteps,
       level: level,
       xp: xp,
@@ -315,17 +324,23 @@
       var urgent = sub.daysLeft <= 3;
       var due = sub.daysLeft <= 0;
       var inPending = Boolean(pendingSubIds[sub.id]);
+      var cycleLabel = sub.cycle === "year" ? "每年" : "每月";
       var tail = inPending
         ? badge("待确认", "warn")
         : due
           ? '<button type="button" class="mini-btn" data-pending-add="' + esc(sub.id) + '" aria-label="把订阅加入待确认：' + esc(sub.name) + '">加入待确认</button>'
           : badge(urgent ? "≤3天" : "已排期", urgent ? "warn" : "muted");
-      return '<li class="sub-row' + (due ? " is-due" : urgent ? " is-urgent" : "") + '">' +
+      // S7.2：有待确认账单时禁用删除，避免产生孤儿待确认账单。
+      var delBtn = inPending
+        ? '<button type="button" class="row-x" disabled aria-label="该订阅有待确认账单，请先确认入账或忽略">×</button>'
+        : '<button type="button" class="row-x" data-del-sub="' + esc(sub.id) + '" aria-label="删除订阅：' + esc(sub.name) + '">×</button>';
+      return '<li class="sub-row' + (due ? " is-due" : urgent ? " is-urgent" : "") + '" data-sub-row="' + esc(sub.id) + '">' +
         '<span class="sub-main">' +
           '<span class="sub-name">' + esc(sub.name) + "</span>" +
-          '<span class="sub-meta">' + esc(money(sub.costCents)) + " · " + esc(dueText(sub.daysLeft)) + " · " + esc(shortDate(sub.nextChargeDate)) + "</span>" +
+          '<span class="sub-meta">' + esc(money(sub.costCents)) + " · " + esc(cycleLabel) + " · " +
+            esc(dueText(sub.daysLeft)) + ' · <span class="sub-date">' + esc(shortDate(sub.nextChargeDate)) + "</span></span>" +
         "</span>" +
-        tail +
+        '<span class="sub-side">' + tail + delBtn + "</span>" +
       "</li>";
     }).join("");
 
@@ -387,12 +402,37 @@
 
       '<article class="px-card">' +
         cardHead("续费预警卷轴", urgentBadge) +
-        '<ul class="renewal-list">' + (renewalRows || '<li class="empty-note">暂无订阅</li>') + "</ul>" +
+        '<ul class="renewal-list" data-scroll-key="renewal">' + (renewalRows || '<li class="empty-note">暂无订阅</li>') + "</ul>" +
+        '<details class="sub-add-box">' +
+          "<summary>新增订阅 " + badge("规划数据 · 可撤销", "honest") + "</summary>" +
+          '<form class="sub-add-form" id="subForm" autocomplete="off">' +
+            '<div class="form-field is-note">' +
+              '<label class="form-label" for="subName">名称</label>' +
+              '<input type="text" class="px-input" id="subName" maxlength="' + CM.model.SUB_NAME_MAX +
+                '" placeholder="例：视频平台学生会员">' +
+            "</div>" +
+            '<div class="form-field is-amount">' +
+              '<label class="form-label" for="subAmount">金额（元）</label>' +
+              '<input type="text" class="px-input" id="subAmount" inputmode="decimal" placeholder="15.00">' +
+            "</div>" +
+            '<div class="form-field is-date">' +
+              '<label class="form-label" for="subDate">下次扣费日</label>' +
+              '<input type="date" class="px-input" id="subDate" value="' + esc(seed.todayISO(7)) + '">' +
+            "</div>" +
+            '<div class="form-field is-cat">' +
+              '<label class="form-label" for="subCycle">周期</label>' +
+              '<select class="px-select" id="subCycle">' +
+                '<option value="month">每月</option><option value="year">每年</option>' +
+              "</select>" +
+            "</div>" +
+            '<button type="submit" class="px-btn primary" id="subSubmit">添加订阅</button>' +
+          "</form>" +
+        "</details>" +
         '<div class="pending-block">' +
           '<div class="pending-head"><span class="pending-title">订阅待确认账单</span>' +
             badge(pendingList.length + " 笔待确认", pendingList.length ? "warn" : "muted") + "</div>" +
-          '<p class="card-note">到期订阅先进待确认流，确认后才写入账本（来源「订阅扣费」）；忽略属破坏性操作，可单步撤销。</p>' +
-          '<ul class="pending-list">' + (pendingRows || '<li class="empty-note">暂无待确认账单</li>') + "</ul>" +
+          '<p class="card-note">到期订阅先进待确认流，确认后才写入账本（来源「订阅扣费」）并推进下次扣费日；忽略属破坏性操作，可单步撤销且不推进日期。</p>' +
+          '<ul class="pending-list" data-scroll-key="pending">' + (pendingRows || '<li class="empty-note">暂无待确认账单</li>') + "</ul>" +
           '<div class="pending-foot">' +
             '<button type="button" class="px-btn" id="pendingSyncBtn">检查到期订阅</button>' +
             '<span class="pending-hint">本地规则判定，不连接真实支付。</span>' +
@@ -414,6 +454,10 @@
       '<article class="px-card span-all">' +
         cardHead("本周主线纸条 · NOW.md", badge("只读预览 · 冒险日记可编辑", "muted")) +
         '<textarea class="now-textarea" readonly aria-readonly="true" aria-label="本周主线纸条，只读预览">' + esc(state.diary.nowNote) + "</textarea>" +
+        '<div class="now-foot">' +
+          '<span class="now-stamp">最近更新：' + esc(d.summary.nowUpdatedAt ? formatStamp(d.summary.nowUpdatedAt) : "尚未在本次存档中编辑") + "</span>" +
+          '<button type="button" class="px-btn" data-goto-tab="diary">去编辑 NOW</button>' +
+        "</div>" +
         '<p class="card-note now-foot">编辑与最近更新时间见「冒险日记」页，修改后立即落库。</p>' +
       "</article>" +
     "</div>";
@@ -422,7 +466,11 @@
   function renderQuests(state, d) {
     var syncInfo = CM.sync && CM.sync.getInfo ? CM.sync.getInfo() : null;
     var ocrReady = Boolean(syncInfo && syncInfo.available && syncInfo.capabilities && syncInfo.capabilities.ocr);
-    var ledgerRows = state.finance.ledger.map(function (item) {
+    // S7.2：账目列表只展示本月账目，历史月份仍保留在存档与 JSON 导出中。
+    var monthItems = state.finance.ledger.filter(function (item) {
+      return String(item.date || "").slice(0, 7) === d.monthKey;
+    });
+    var ledgerRows = monthItems.map(function (item) {
       var source = seed.SOURCES[item.source] || "示例";
       return '<li class="ledger-row">' +
         '<span class="ledger-cat">' + esc(item.category) + "</span>" +
@@ -439,15 +487,17 @@
 
     var taskRows = state.tasks.map(function (task) {
       var steps = task.substeps.map(function (step) {
-        return '<div class="substep-row">' +
+        return '<div class="substep-row" data-step-row="' + esc(step.id) + '" data-step-task="' + esc(task.id) + '">' +
           '<input type="checkbox" data-step-toggle="' + esc(step.id) + '" data-step-task="' + esc(task.id) + '"' +
             (step.done ? " checked" : "") + ' aria-label="子步骤：' + esc(step.text) + '">' +
           '<span class="substep-text' + (step.done ? " task-done" : "") + '">' + esc(step.text) + "</span>" +
           '<span class="substep-xp">' + (step.xpGranted ? "已领XP" : "+" + step.xp + "XP") + "</span>" +
+          '<button type="button" class="row-x" data-del-step="' + esc(step.id) + '" data-step-task="' + esc(task.id) +
+            '" aria-label="删除子步骤：' + esc(step.text) + '">×</button>' +
         "</div>";
       }).join("");
 
-      return '<li class="task-row' + (task.done ? " is-done" : "") + '">' +
+      return '<li class="task-row' + (task.done ? " is-done" : "") + '" data-task-row="' + esc(task.id) + '">' +
         '<div class="task-head">' +
           '<label class="task-check-label">' +
             '<input type="checkbox" data-task-toggle="' + esc(task.id) + '"' + (task.done ? " checked" : "") + ' aria-label="任务：' + esc(task.title) + '">' +
@@ -456,9 +506,15 @@
           '<span class="task-side">' +
             badge(task.xpGranted ? "已领XP" : "+" + task.xp + "XP", task.xpGranted ? "ok" : "") +
             '<button type="button" class="mini-btn" data-split-task="' + esc(task.id) + '" aria-label="按本地预设拆解任务：' + esc(task.title) + '">拆解</button>' +
+            '<button type="button" class="row-x" data-del-task="' + esc(task.id) + '" aria-label="删除任务：' + esc(task.title) + '">×</button>' +
           "</span>" +
         "</div>" +
         (steps ? '<div class="substep-list">' + steps + "</div>" : "") +
+        '<form class="step-add-form" data-step-task="' + esc(task.id) + '" autocomplete="off">' +
+          '<input type="text" class="px-input" maxlength="' + CM.model.STEP_TEXT_MAX +
+            '" placeholder="添加自定义步骤" aria-label="为任务添加自定义步骤">' +
+          '<button type="submit" class="mini-btn">添加步骤</button>' +
+        "</form>" +
       "</li>";
     }).join("");
 
@@ -503,14 +559,20 @@
           "</div>" +
         "</details>" +
         '<div class="summary-line"><span>本月已花 <b>' + esc(money(d.spent)) + "</b></span>" +
-        "<span>共 " + state.finance.ledger.length + " 笔 · 预算 " + esc(money(d.budget)) + "</span></div>" +
-        '<ul class="ledger-list">' + (ledgerRows || '<li class="empty-note">本月还没有账目</li>') + "</ul>" +
+        "<span>共 " + d.monthCount + " 笔 · 预算 " + esc(money(d.budget)) + "</span></div>" +
+        '<ul class="ledger-list" data-scroll-key="ledger">' + (ledgerRows || '<li class="empty-note">本月还没有账目</li>') + "</ul>" +
+        '<p class="disabled-hint">仅展示本月账目，历史数据仍保留在存档和 JSON 导出中。</p>' +
       "</article>" +
 
       '<article class="px-card">' +
         cardHead("任务与 Boss 拆解", studyBadge) +
         '<p class="card-note">勾选首次完成即发放 XP；取消完成不扣回，重新勾选不重复发放。学习 XP 每日上限 ' + seed.STUDY_XP_DAILY_CAP + '。</p>' +
-        '<ul class="task-list">' + (taskRows || '<li class="empty-note">暂无任务</li>') + "</ul>" +
+        '<form class="task-add-form" id="taskForm" autocomplete="off">' +
+          '<input type="text" class="px-input" id="taskTitle" maxlength="' + CM.model.TASK_TITLE_MAX +
+            '" placeholder="新增任务，例：整理操作系统错题" aria-label="新增任务标题">' +
+          '<button type="submit" class="px-btn primary" id="taskSubmit">添加任务</button>' +
+        "</form>" +
+        '<ul class="task-list" data-scroll-key="tasks">' + (taskRows || '<li class="empty-note">暂无任务</li>') + "</ul>" +
       "</article>" +
     "</div>";
   }
@@ -574,6 +636,7 @@
           '<span class="now-count" id="nowCount">' + state.diary.nowNote.length + " / " + seed.NOW_NOTE_MAX + "</span>" +
           '<span class="now-stamp">最近更新：' + esc(nowStamp) + "</span>" +
           '<button type="button" class="px-btn primary" id="nowSaveBtn">保存 NOW</button>' +
+          '<button type="button" class="px-btn" data-goto-tab="status">去状态页查看</button>' +
         "</div>" +
       "</article>" +
 
@@ -591,7 +654,7 @@
           "</div>" +
           '<button type="submit" class="px-btn primary" id="diarySubmit">写一条</button>' +
         "</form>" +
-        '<ul class="entry-list">' + (entries || '<li class="empty-note">还没有手动日记</li>') + "</ul>" +
+        '<ul class="entry-list" data-scroll-key="diary">' + (entries || '<li class="empty-note">还没有手动日记</li>') + "</ul>" +
       "</article>" +
 
       '<article class="px-card span-all">' +
@@ -829,7 +892,7 @@
             '" placeholder="新增长期规矩，例：每周日复盘本周支出（仅记录规则，不代表已创建定时任务）" aria-label="新增长期规矩">' +
           '<button type="submit" class="px-btn" id="ruleAddBtn">添加</button>' +
         "</form>" +
-        '<ul class="rule-list">' + (rules || '<li class="empty-note">暂无提醒规矩</li>') + "</ul>" +
+        '<ul class="rule-list" data-scroll-key="rules">' + (rules || '<li class="empty-note">暂无提醒规矩</li>') + "</ul>" +
         '<p class="disabled-hint">这里只记录提醒规则文本，不会创建定时任务或自动推送；新增、启用/停用与删除均可撤销，删除二次确认。</p>' +
       "</article>" +
 
