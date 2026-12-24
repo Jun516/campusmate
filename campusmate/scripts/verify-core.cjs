@@ -1878,8 +1878,9 @@ assert(
   assert(
     messengerHtml73.includes('规矩备注与静默时段') && messengerHtml73.includes(d73.ruleTotal + ' 条规矩') &&
       messengerHtml73.includes('「可触发」当前只支持手动检查') && messengerHtml73.includes('data-goto-tab="save"') &&
-      messengerHtml73.includes('当前不读取 messenger.dnd'),
-    'S7.3 传令鸟规矩区明确不自动执行、不拦截定时推送，并提供存档设置入口（S7.7 更新文案）'
+      messengerHtml73.includes('静默时段作用于本地早报与 S7.8 自动预警') &&
+      messengerHtml73.includes('S7.1 已配置的飞书每日定时简报本次仍不读取 DND'),
+    'S7.3 传令鸟规矩区明确不自动执行、不拦截定时推送，并提供存档设置入口（S7.8 更新文案）'
   );
 
   const moodState = freshState();
@@ -2187,9 +2188,10 @@ assert(
   assert(
     messengerHtml75.indexOf('启用中的规矩原文仍会作为「我的关注」进入每日飞书简报') >= 0 &&
       messengerHtml75.indexOf('「可触发」当前只支持手动检查') >= 0 &&
-      messengerHtml75.indexOf('自动巡检、命中推送顺延到 S7.8') >= 0 &&
-      messengerHtml75.indexOf('当前不读取 messenger.dnd') >= 0,
-    'S7.5 传令鸟文案说明启用规矩进入每日简报，同时保留不自动巡检与静默边界（S7.7 更新）'
+      messengerHtml75.indexOf('飞书自动巡检') >= 0 &&
+      messengerHtml75.indexOf('静默时段作用于本地早报与 S7.8 自动预警') >= 0 &&
+      messengerHtml75.indexOf('S7.1 已配置的飞书每日定时简报本次仍不读取 DND') >= 0,
+    'S7.5 传令鸟文案说明启用规矩进入每日简报，同时保留不自动巡检与静默边界（S7.8 更新）'
   );
 
   /* ---------- S7.5.1 今日定时锁状态解释与测试解锁 ---------- */
@@ -2573,7 +2575,9 @@ assert(
       unifiedHtml.indexOf('本月预算剩余 &lt; ¥300.00') >= 0 &&
       unifiedHtml.indexOf('data-rule-reparse="r_render_3"') >= 0 &&
       unifiedHtml.indexOf('id="alertCheckBtn"') >= 0 &&
-      unifiedHtml.indexOf('不会自动巡检或推送') >= 0,
+      unifiedHtml.indexOf('id="patrolEnabled"') >= 0 &&
+      unifiedHtml.indexOf('id="patrolRunBtn"') >= 0 &&
+      unifiedHtml.indexOf('「可触发」当前只支持手动检查') >= 0,
     'S7.7 规矩列表渲染可触发 / 仅备注 / 识别失败标签、条件与重新识别按钮'
   );
 
@@ -2637,6 +2641,90 @@ assert(
       unifiedBriefJoined.split('本月生活费余额低于 300 元时高优提醒').length === 2,
     'S7.7 每日简报仍只包含启用规矩原文，不追加 condition 摘要'
   );
+
+  /* ---------- S7.8 静默时段编辑与飞书自动巡检入口 ---------- */
+  const dndState = freshState();
+  dndState.messenger.dnd = { start: '22:00', end: '08:00' };
+  const dndSaved = CM.model.setDnd(dndState, '23:15', '07:45');
+  assert(
+    dndSaved.ok === true && dndState.messenger.dnd.start === '23:15' &&
+      dndState.messenger.dnd.end === '07:45' && dndSaved.prev.start === '22:00' && dndSaved.prev.end === '08:00',
+    'S7.8 setDnd 保存合法时间并返回旧值供撤销'
+  );
+  assert(
+    CM.model.setDnd(dndState, '25:00', '07:45').ok === false &&
+      CM.model.setDnd(dndState, '23:15', '7:45').ok === false &&
+      dndState.messenger.dnd.start === '23:15',
+    'S7.8 setDnd 拒绝非法 HH:MM，原静默时段不变'
+  );
+  const dndSame = CM.model.setDnd(dndState, '09:00', '09:00');
+  assert(
+    dndSame.ok === true && CM.model.isSilentTime('09:00', '09:00', '09:00') === false &&
+      CM.model.isSilentTime('23:15', '07:45', '02:00') === true &&
+      CM.model.isSilentTime('23:15', '07:45', '12:00') === false,
+    'S7.8 起止相同视为不静默，跨零点沿用现有判定'
+  );
+  const dndUndo = CM.model.undo(dndState, { ops: [{ kind: 'dnd-change', prev: dndSaved.prev }] });
+  assert(
+    dndUndo && dndState.messenger.dnd.start === '22:00' && dndState.messenger.dnd.end === '08:00',
+    'S7.8 dnd-change 撤销恢复旧静默时段'
+  );
+
+  const patrolRenderState = freshState();
+  CM.sync._configure({ available: false });
+  CM.render.renderAll(patrolRenderState, { ruleUi: { busy: false, busyId: '', results: null } });
+  const patrolHtml = fakePanels['panel-messenger'].innerHTML;
+  assert(
+    patrolHtml.indexOf('id="dndForm"') >= 0 && patrolHtml.indexOf('id="dndStart"') >= 0 &&
+      patrolHtml.indexOf('id="dndEnd"') >= 0 && patrolHtml.indexOf('id="dndSaveBtn"') >= 0 &&
+      patrolHtml.indexOf('静默时段作用于本地早报与 S7.8 自动预警') >= 0 &&
+      patrolHtml.indexOf('S7.1 已配置的飞书每日定时简报本次仍不读取 DND') >= 0,
+    'S7.8 静默时段可编辑，并说明只作用于早报与自动预警（S7.1 日报不变）'
+  );
+  assert(
+    patrolHtml.indexOf('id="patrolEnabled"') >= 0 && patrolHtml.indexOf('id="patrolRunBtn"') >= 0 &&
+      patrolHtml.indexOf('id="patrolResetBtn"') >= 0 &&
+      patrolHtml.indexOf('立即巡检并推送（会真实发送飞书）') >= 0 &&
+      patrolHtml.indexOf('手动检查可触发条件') >= 0 &&
+      patrolHtml.indexOf('本地 Node 后端不可用') >= 0 &&
+      patrolHtml.indexOf('仅刷新页面不能恢复') >= 0,
+    'S7.8 自动巡检区域渲染开关 / 真实发送 / 重置按钮，并在后端不可用时给出中文原因'
+  );
+  CM.sync._configure({ available: true });
+  CM.render.renderAll(patrolRenderState, { ruleUi: { busy: false, busyId: '', results: null } });
+  const patrolHtmlReady = fakePanels['panel-messenger'].innerHTML;
+  assert(
+    patrolHtmlReady.indexOf('飞书 Webhook 未配置') >= 0 &&
+      patrolHtmlReady.indexOf('CAMPUSMATE_FEISHU_WEBHOOK') >= 0 &&
+      patrolHtmlReady.indexOf('需本机 Node 服务保持运行') >= 0 &&
+      patrolHtmlReady.indexOf('>飞书未配置<') >= 0,
+    'S7.8 飞书未配置时给出配置提示，并说明自动巡检需本机 Node 服务运行'
+  );
+  CM.sync._configure({ available: false });
+
+  /* ---------- S7.8.1 立即巡检业务失败不能当作成功 ---------- */
+  CM.sync._configure({ available: true });
+  window.fetch = () => Promise.resolve(jsonResponse(200, {
+    ok: false,
+    error: '飞书预警推送失败（本地账目未受影响）',
+    patrol: { counts: { matched: 1, sent: 0, deferred: 0, skipped: 0 } }
+  }));
+  const patrolFailRes = CM.sync.runAlertPatrolNow();
+  const patrolFailPayload = await patrolFailRes;
+  window.fetch = () => Promise.resolve(jsonResponse(200, {
+    ok: true,
+    patrol: { counts: { matched: 1, sent: 1, deferred: 0, skipped: 0 } },
+    status: { ok: true, enabled: true, feishuConfigured: true, pendingCount: 0, rules: [] }
+  }));
+  const patrolOkPayload = await CM.sync.runAlertPatrolNow();
+  const patrolUiAfterOk = CM.sync.getAlertPatrolUi();
+  assert(
+    patrolFailPayload.ok === false && patrolFailPayload.data.ok === false &&
+      patrolFailPayload.error.indexOf('飞书预警推送失败') >= 0 &&
+      patrolOkPayload.ok === true && patrolUiAfterOk.enabled === true,
+    'S7.8.1 立即巡检 HTTP 200 + ok:false 归为失败并保留错误文案，真正成功才返回 ok:true'
+  );
+  CM.sync._configure({ available: false });
 
   console.log(`\n${passed} assertions passed`);
 })().catch((err) => {

@@ -1293,3 +1293,57 @@
 2. 重新识别没有模型配置时会直接标 failed（若原本 ready 则保留旧条件），不会伪造结果。
 3. 简报仍是「启用规矩原文 + 最多 5 条」，不追加 condition 摘要。
 4. 迁移只按文本完全一致匹配；同文本多条旧预警只合并第一条合法 condition。
+
+---
+
+## S7.8 飞书自动巡检预警最小闭环
+
+### 范围调整
+
+- 只做「统一规矩中的可触发条件 → 本机 Node 定时巡检 → 飞书单条 / 汇总推送」；S7.7 的「可触发只支持手动检查」边界在本轮正式打开自动巡检。
+- 明确不做：QQ / 微信自动预警、微信主动推送、自动巡检去重之外的真实推送渠道、S7.1 日报调度改动、`SCHEMA_VERSION` 升级、新增依赖或数据库表。
+
+### 已实现
+
+1. **静默时段可编辑**：`model.setDnd(state, start, end)` 复用现有 HH:MM 校验与跨零点 `isSilentTime`，起止相同仍视为不静默；保存走 `commitWrite`，撤销 op `dnd-change`。卡片内新增开始 / 结束时间与保存按钮，文案明确该设置作用于本地早报与 S7.8 自动预警，S7.1 飞书日报仍不读取 DND。
+2. **独立巡检调度**：新增 `server/alert-patrol.js`，随 `server/index.js` 启动 / 停止；默认关闭，飞书未配置时拒绝开启；固定 5 分钟 tick，30 分钟冷却；可注入 tick 间隔、时钟、send 与运行文件。
+3. **触发与去重**：只评估 `enabled !== false` 且 `parseStatus="ready"` 且 condition 通过白名单的规矩；`false→true` 才发送，持续命中不重复，冷却阻止阈值边缘轰炸，恢复未命中后重新武装；首次启动只建立基线，不启动轰炸。
+4. **静默策略**：高优预警静默期内立即发送并标【高优】；普通预警记 pending，离开静默后仍命中才发送，已恢复则丢弃。
+5. **失败与持久化**：发送失败不写 `lastSentAt`，错误脱敏并按有限退避重试，认证 / 配置类错误不紧密重试；运行态写 `server/data/alert-patrol.json`（Git 忽略），重启后恢复去重。
+6. **HTTP 接口**：`GET/PUT /api/alerts/patrol`、`POST /api/alerts/patrol/run-now`、`POST /api/alerts/patrol/reset-dedupe`；后两者必须 `confirm: true`；非 GET/PUT 返回 405，未配置飞书开启返回 503；健康检查路由清单已更新。
+7. **前端交互**：规矩卡片内新增 S7.8 区域（开关、5 分钟 / 冷却说明、最近巡检 / 发送 / 错误 / pending、「立即巡检并推送（会真实发送飞书）」、重置二次确认）；保留 S7.7「手动检查可触发条件」。`sync.js` 新增封装与内存 UI 状态，不把 Webhook / 密钥写入前端。
+8. **边界**：巡检只读 state，不写账本、`chat.messages`、revision 或 `push-schedule.json`；不调用 QQ / 微信发送模块；简报仍只读启用规矩原文。
+
+### 测试
+
+- `node campusmate/scripts/verify-core.cjs` → **376/376 PASS**（新增：setDnd 合法 / 非法 / 跨零点 / 起止相同 / 撤销；DND 表单渲染与说明；自动巡检区域开关 / 真实发送 / 重置按钮；后端不可用与飞书未配置中文原因；旧 S7.7 文案断言同步更新；S7.7 解析、迁移、评估与简报断言全部保留）。
+- `node campusmate/scripts/verify-server.cjs` → **307/307 PASS**（新增 18 项：默认关闭、未配置不能开启、405、只评估 enabled+ready、基线不轰炸、false→true 发送、持续不重复、冷却、重新武装、高优静默立即发送、普通 pending 与恢复丢弃、失败不写 lastSentAt 且脱敏退避、run-now / reset-dedupe 必须 confirm、只读 state 与不写调度文件、不调用 QQ / 微信、重启恢复去重、健康检查路由）。
+- 浏览器（无头 Chrome + CDP，1440×900 与 390×844，未访问真实飞书）：`selfCheck 43/43`；DND 表单保存为 23:30—07:15；自动巡检区域显示开关、真实发送按钮与重置；390 `scrollWidth 375 / innerWidth 390` 无横向溢出；console error 0、未捕获异常 0。
+- 截图（未跟踪、不提交）：`screenshots/s7.8-patrol-1440.png`、`screenshots/s7.8-patrol-390.png`。
+
+### 修改文件（S7.8）
+
+- 新增：`campusmate/server/alert-patrol.js`
+- 修改：`campusmate/server/index.js`、`campusmate/js/model.js`、`campusmate/js/render.js`、`campusmate/js/app.js`、`campusmate/js/sync.js`、`campusmate/css/styles.css`、`campusmate/scripts/verify-core.cjs`、`campusmate/scripts/verify-server.cjs`、`campusmate/README.md`、`PROGRESS.md`、`HANDOFF.md`
+- 未改：`server/push-scheduler.js`、`server/briefing.js`、`server/ai.js`、QQ / 微信模块、`SCHEMA_VERSION`（仍 6）、依赖、数据库、`.env`、`server/data/`、截图
+
+### 已知限制
+
+1. 自动巡检依赖本机 Node 服务常驻；关闭终端、电脑关机或休眠不会有后台巡检。
+2. 只接飞书：QQ 需单独配置且受主动消息频控 / 额度限制，微信定位为远程记账与只读查询，均不参与自动预警。
+3. 冷却固定 30 分钟，不支持自定义 cron / 频率；冷却期间错过的穿越不会补发。
+4. 首次启动只建立基线；重置去重后同样会重新建立基线，不会立刻补推历史命中。
+5. 静默期 pending 汇总目前按单条命中信息合并到同一条消息，不拼完整每日简报。
+
+### S7.8.1 修复（静默时区与失败提示）
+
+- 服务端 `alert-patrol.js` 新增 `localClock(date)`（`getHours()/getMinutes()` 补零），`patrol()` 用本机本地 HH:MM 调用 `model.isSilentTime`，与页面北京时间一致；`alert-patrol.json` 的 `lastRunAt / lastSentAt / nextRetryAt` 仍为 ISO。
+- `verify-server.cjs` 的 DND 用例改为 `new Date(2026, 4, 20, 7, 10)` 等本地时间构造，并直接断言 `localClock` 与跨零点（23:00–07:30 / 12:10）判定，不再依赖测试机时区。
+- `js/sync.js` 的 `patrolRequest` 在 HTTP 200 + `body.ok === false` 时返回 `{ ok:false, error, data }`，并继续 `applyAlertPatrol` 更新错误态；`js/app.js` 失败分支显示后端错误与「巡检失败（未影响本地账目）」，不再出现绿色「发送 0 条」成功提示。`reset-dedupe / configure / GET status` 协议保持 `ok:true`。
+- 新增断言：立即巡检业务失败返回 `ok:false`、接口返回 `ok:false` 且 `lastSentAt` 不更新、错误不含 Webhook；服务端 DND 使用本地时间与跨零点。
+
+### 测试
+
+- `node campusmate/scripts/verify-core.cjs` → **377/377 PASS**
+- `node campusmate/scripts/verify-server.cjs` → **309/309 PASS**
+- `git diff --check` → 通过（仅 LF→CRLF 提示，无 EOF 空行）。

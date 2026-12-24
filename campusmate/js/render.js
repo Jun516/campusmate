@@ -965,6 +965,24 @@
     var ruleBusyId = String(ruleUi.busyId || "");
     var ruleBusy = Boolean(ruleUi.busy);
     var ruleResults = Array.isArray(ruleUi.results) ? ruleUi.results : null;
+    // S7.8：自动巡检只展示脱敏运行态（不含 Webhook / 密钥）。
+    var patrolUi = CM.sync && CM.sync.getAlertPatrolUi ? CM.sync.getAlertPatrolUi() : {
+      available: false, loaded: false, enabled: false, feishuConfigured: false,
+      intervalMinutes: 5, cooldownMinutes: 30, lastRunAt: "", lastSentAt: "",
+      lastErrorKind: "", lastErrorMessage: "", nextRetryAt: "", pendingCount: 0,
+      busy: false, notice: "", noticeTone: ""
+    };
+    var patrolBadge = !patrolUi.available ? badge("本地后端不可用", "warn")
+      : !patrolUi.feishuConfigured ? badge("飞书未配置", "muted")
+        : patrolUi.enabled ? badge("自动巡检已开启", "ok") : badge("自动巡检已关闭", "muted");
+    var patrolTime = function (value) {
+      return value ? esc(String(value).replace("T", " ").slice(0, 16)) : "尚未发生";
+    };
+    var patrolHint = !patrolUi.available
+      ? "本地 Node 后端不可用：自动巡检由 node server/index.js 执行，请启动服务并保持终端窗口不关闭（仅刷新页面不能恢复）。"
+      : !patrolUi.feishuConfigured
+        ? "飞书 Webhook 未配置：自动巡检无法开启。请先在 campusmate/.env 填写 CAMPUSMATE_FEISHU_WEBHOOK 并重启 node server/index.js。"
+        : "每 5 分钟由本机 Node 进程巡检一次；关闭终端、电脑关机或休眠后不会后台巡检（纯静态页面无法定时预警）。QQ 与微信不参与自动预警。";
     var readyCount = 0;
 
     var ruleRows = state.messenger.rules.map(function (rule) {
@@ -1098,7 +1116,7 @@
       '<article class="px-card">' +
         cardHead("规矩备注与静默时段", badge(d.ruleTotal + " 条规矩", d.ruleTotal ? "ok" : "muted")) +
         '<p class="card-note rule-disclaimer">所有规矩都会先保存原文；能被程序判断的会额外标记「可触发」，其余标记「仅备注」或「识别失败」，原文不会丢。</p>' +
-        '<p class="card-note rule-disclaimer">「可触发」当前只支持手动检查，不会自动巡检或推送；自动巡检、命中推送顺延到 S7.8。' +
+        '<p class="card-note rule-disclaimer">「可触发」当前只支持手动检查；需要自动巡检时在下方开启「飞书自动巡检」（每 5 分钟，需本机 Node 服务保持运行）。' +
           "可触发条件目前只覆盖本月预算剩余、今日支出、本月支出、未来 N 天内订阅扣费。</p>" +
         '<p class="card-note rule-disclaimer">启用中的规矩原文仍会作为「我的关注」进入每日飞书简报；分类自动学习规则位于「存档设置」。</p>' +
         '<div class="io-actions rule-goto"><button type="button" class="px-btn" data-goto-tab="save">去存档设置看分类规则</button></div>' +
@@ -1107,7 +1125,14 @@
             '<span class="dnd-time">' + esc(state.messenger.dnd.start) + " — " + esc(state.messenger.dnd.end) + "</span></span>" +
           '<span class="dnd-state">' + badge("当前 " + clock + " · " + (silentNow ? "静默中（仅落库）" : "非静默时段"), silentNow ? "warn" : "ok") + "</span>" +
         "</div>" +
-        '<p class="card-note">当前静默判定只作用于本地「生成今日早报」的落库与静默标记；S7.1 已开启的飞书定时简报按服务端设定时间发送，当前不读取 messenger.dnd，不会拦截真实定时推送。跨零点的时段同样判定为静默。</p>' +
+        '<form class="dnd-form" id="dndForm" autocomplete="off">' +
+          '<label class="form-label" for="dndStart">开始</label>' +
+          '<input type="time" class="px-input dnd-input" id="dndStart" value="' + esc(state.messenger.dnd.start) + '" aria-label="静默开始时间">' +
+          '<label class="form-label" for="dndEnd">结束</label>' +
+          '<input type="time" class="px-input dnd-input" id="dndEnd" value="' + esc(state.messenger.dnd.end) + '" aria-label="静默结束时间">' +
+          '<button type="submit" class="px-btn" id="dndSaveBtn">保存静默时段</button>' +
+        "</form>" +
+        '<p class="card-note">静默时段作用于本地早报与 S7.8 自动预警：普通预警在静默期内只记 pending、不发送；高优预警在静默期内仍立即发送。S7.1 已配置的飞书每日定时简报本次仍不读取 DND，避免改动已验收的日报调度。跨零点的时段同样判定为静默，起止相同视为不静默。</p>' +
         '<form class="rule-add-form" id="ruleForm" autocomplete="off">' +
           '<input type="text" class="px-input" id="ruleText" maxlength="' + seed.RULE_TEXT_MAX +
             '" placeholder="新增规矩，例：本月生活费余额低于 300 元时高优提醒" aria-label="新增规矩">' +
@@ -1118,6 +1143,28 @@
         '<div class="alert-actions"><button type="button" class="px-btn" id="alertCheckBtn">手动检查可触发条件</button>' +
           '<span class="alert-count">可触发 ' + readyCount + " / 共 " + state.messenger.rules.length + " 条</span></div>" +
         ruleResultHtml +
+        '<div class="patrol-block" id="alertPatrolBlock">' +
+          '<div class="patrol-head"><span class="patrol-title">S7.8 · 飞书自动巡检</span>' + patrolBadge + "</div>" +
+          '<p class="card-note">' + esc(patrolHint) + "</p>" +
+          '<label class="schedule-check" for="patrolEnabled">' +
+            '<input type="checkbox" id="patrolEnabled"' + (patrolUi.enabled ? " checked" : "") +
+              (patrolUi.available && patrolUi.feishuConfigured && !patrolUi.busy ? "" : " disabled") + ">" +
+            "<span>开启自动巡检（仅飞书 · 每 " + patrolUi.intervalMinutes + " 分钟 · 冷却 " + patrolUi.cooldownMinutes + " 分钟）</span>" +
+          "</label>" +
+          '<div class="alert-actions">' +
+            '<button type="button" class="px-btn primary" id="patrolRunBtn"' +
+              (patrolUi.available && !patrolUi.busy ? "" : " disabled") + ">" +
+              (patrolUi.busy ? "巡检中…" : "立即巡检并推送（会真实发送飞书）") + "</button>" +
+            '<button type="button" class="px-btn" id="patrolResetBtn"' +
+              (patrolUi.available && !patrolUi.busy ? "" : " disabled") + ">重置巡检状态</button>" +
+          "</div>" +
+          '<p class="patrol-status">最近巡检：' + patrolTime(patrolUi.lastRunAt) +
+            " · 最近发送：" + patrolTime(patrolUi.lastSentAt) +
+            " · 待发送：" + patrolUi.pendingCount + " 条" +
+            (patrolUi.lastErrorKind ? " · 错误类型：" + esc(patrolUi.lastErrorKind) : "") + "</p>" +
+          (patrolUi.lastErrorMessage ? '<p class="patrol-error">' + esc(patrolUi.lastErrorMessage) + "</p>" : "") +
+          (patrolUi.notice ? '<p class="patrol-notice">' + esc(patrolUi.notice) + "</p>" : "") +
+        "</div>" +
         '<p class="disabled-hint">新增时原文先保存，AI 只附加可触发条件；识别失败也不会丢原文。新增、启停、删除、重新识别均可撤销，删除二次确认，且不会删除账目、日记或历史消息。</p>' +
       "</article>" +
 

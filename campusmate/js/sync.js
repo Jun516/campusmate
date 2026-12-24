@@ -1460,6 +1460,120 @@
     });
   }
 
+  /* ---------- S7.8 飞书自动巡检（只存脱敏运行态，不含 Webhook） ---------- */
+  var patrolUi = {
+    loaded: false,
+    enabled: false,
+    feishuConfigured: false,
+    intervalMinutes: 5,
+    cooldownMinutes: 30,
+    lastRunAt: "",
+    lastSentAt: "",
+    lastErrorKind: "",
+    lastErrorMessage: "",
+    nextRetryAt: "",
+    pendingCount: 0,
+    busy: false,
+    notice: "",
+    noticeTone: ""
+  };
+
+  function applyAlertPatrol(payload) {
+    var d = payload && typeof payload === "object" ? payload : {};
+    if (typeof d.enabled === "boolean") patrolUi.enabled = d.enabled;
+    if (typeof d.feishuConfigured === "boolean") patrolUi.feishuConfigured = d.feishuConfigured;
+    if (Number.isFinite(Number(d.intervalMinutes))) patrolUi.intervalMinutes = Number(d.intervalMinutes);
+    if (Number.isFinite(Number(d.cooldownMinutes))) patrolUi.cooldownMinutes = Number(d.cooldownMinutes);
+    if (typeof d.lastRunAt === "string") patrolUi.lastRunAt = d.lastRunAt;
+    if (typeof d.lastSentAt === "string") patrolUi.lastSentAt = d.lastSentAt;
+    if (typeof d.lastErrorKind === "string") patrolUi.lastErrorKind = d.lastErrorKind;
+    if (typeof d.lastErrorMessage === "string") patrolUi.lastErrorMessage = sanitizeMessage(d.lastErrorMessage);
+    if (typeof d.nextRetryAt === "string") patrolUi.nextRetryAt = d.nextRetryAt;
+    if (Number.isFinite(Number(d.pendingCount))) patrolUi.pendingCount = Number(d.pendingCount);
+    patrolUi.loaded = true;
+    return patrolUi;
+  }
+
+  function getAlertPatrolUi() {
+    return {
+      available: Boolean(info.available),
+      loaded: patrolUi.loaded,
+      enabled: patrolUi.enabled,
+      feishuConfigured: patrolUi.feishuConfigured,
+      intervalMinutes: patrolUi.intervalMinutes,
+      cooldownMinutes: patrolUi.cooldownMinutes,
+      lastRunAt: patrolUi.lastRunAt,
+      lastSentAt: patrolUi.lastSentAt,
+      lastErrorKind: patrolUi.lastErrorKind,
+      lastErrorMessage: patrolUi.lastErrorMessage,
+      nextRetryAt: patrolUi.nextRetryAt,
+      pendingCount: patrolUi.pendingCount,
+      busy: patrolUi.busy,
+      notice: patrolUi.notice,
+      noticeTone: patrolUi.noticeTone
+    };
+  }
+
+  function setAlertPatrolNotice(text, tone) {
+    patrolUi.notice = String(text == null ? "" : text);
+    patrolUi.noticeTone = tone === "ok" || tone === "error" ? tone : "";
+    return patrolUi.notice;
+  }
+
+  function patrolRequest(method, urlPath, body) {
+    if (!info.available) {
+      return Promise.resolve({
+        ok: false,
+        available: false,
+        status: 0,
+        error: info.lastError || "本地后端不可用：自动巡检由本机 node server/index.js 执行",
+        data: null
+      });
+    }
+    patrolUi.busy = true;
+    return request(method, urlPath, body, TIMEOUT_SCHEDULE).then(function (data) {
+      patrolUi.busy = false;
+      if (data && data.status && typeof data.status === "object") applyAlertPatrol(data.status);
+      else applyAlertPatrol(data);
+      // S7.8.1：HTTP 200 也可能是业务失败（如立即巡检时飞书发送失败），不能当作成功。
+      if (data && data.ok === false) {
+        return {
+          ok: false,
+          available: true,
+          status: 200,
+          error: data.error || "巡检发送失败（本地账目未受影响）",
+          data: data
+        };
+      }
+      return { ok: true, available: true, status: 200, error: "", data: data };
+    }).catch(function (err) {
+      patrolUi.busy = false;
+      return {
+        ok: false,
+        available: true,
+        status: err.status || 0,
+        error: describeError(err),
+        data: err.data || null
+      };
+    });
+  }
+
+  function getAlertPatrol() {
+    return patrolRequest("GET", "/api/alerts/patrol");
+  }
+
+  function setAlertPatrolEnabled(enabled) {
+    return patrolRequest("PUT", "/api/alerts/patrol", { enabled: enabled === true });
+  }
+
+  function runAlertPatrolNow() {
+    return patrolRequest("POST", "/api/alerts/patrol/run-now", { confirm: true });
+  }
+
+  function resetAlertPatrolDedupe() {
+    return patrolRequest("POST", "/api/alerts/patrol/reset-dedupe", { confirm: true });
+  }
+
   function getInfo() {
     return {
       supported: info.supported,
@@ -1563,6 +1677,12 @@
     getNotifyScheduleUi: getNotifyScheduleUi,
     setNotifyScheduleNotice: setNotifyScheduleNotice,
     setNotifyScheduleDraft: setNotifyScheduleDraft,
+    getAlertPatrol: getAlertPatrol,
+    setAlertPatrolEnabled: setAlertPatrolEnabled,
+    runAlertPatrolNow: runAlertPatrolNow,
+    resetAlertPatrolDedupe: resetAlertPatrolDedupe,
+    getAlertPatrolUi: getAlertPatrolUi,
+    setAlertPatrolNotice: setAlertPatrolNotice,
     getInfo: getInfo,
     _configure: configureTest
   };

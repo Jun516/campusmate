@@ -1716,6 +1716,103 @@
     toast(hits ? "本次检查命中 " + hits + " 条可触发条件" : "本次检查没有命中可触发条件");
   }
 
+  /* ---------- S7.8 静默时段编辑 + 飞书自动巡检 ---------- */
+
+  function loadAlertPatrol() {
+    if (!CM.sync || typeof CM.sync.getAlertPatrol !== "function") return;
+    CM.sync.getAlertPatrol().then(function (res) {
+      if (!res.ok && res.available) {
+        CM.sync.setAlertPatrolNotice("读取自动巡检状态失败：" + res.error, "error");
+      }
+      render();
+    });
+  }
+
+  function onDndSave(form) {
+    var start = form && form.querySelector ? form.querySelector("#dndStart") : null;
+    var end = form && form.querySelector ? form.querySelector("#dndEnd") : null;
+    var result = CM.model.setDnd(app.state, start ? start.value : "", end ? end.value : "");
+    if (!result.ok) {
+      toast(result.error);
+      render();
+      return;
+    }
+    commitWrite({
+      undo: { label: "静默时段", ops: [{ kind: "dnd-change", prev: result.prev }] },
+      note: "静默时段已保存为 " + result.dnd.start + " — " + result.dnd.end + "，可在下方撤销。",
+      toast: "静默时段已保存"
+    });
+  }
+
+  function onPatrolToggle(checked) {
+    if (!CM.sync || typeof CM.sync.setAlertPatrolEnabled !== "function") return;
+    CM.sync.setAlertPatrolEnabled(Boolean(checked)).then(function (res) {
+      if (!res.ok) {
+        CM.sync.setAlertPatrolNotice("开关未生效：" + res.error, "error");
+        toast("自动巡检开关保存失败");
+      } else {
+        CM.sync.setAlertPatrolNotice(
+          checked ? "自动巡检已开启：每 5 分钟检查一次，需要本机 Node 服务保持运行。" : "自动巡检已关闭。",
+          "ok"
+        );
+        toast(checked ? "已开启飞书自动巡检" : "已关闭飞书自动巡检");
+      }
+      render();
+    });
+  }
+
+  function onPatrolRunNow() {
+    if (!CM.sync || typeof CM.sync.runAlertPatrolNow !== "function") return;
+    askConfirm({
+      mandatory: true,
+      title: "立即巡检并推送",
+      body: "会立刻用最新可触发规矩检查一次，命中时真实发送飞书消息。发送仍受 30 分钟冷却与静默时段限制。",
+      okText: "确认巡检并发送"
+    }).then(function (ok) {
+      if (!ok) return;
+      CM.sync.runAlertPatrolNow().then(function (res) {
+        if (!res.ok) {
+          CM.sync.setAlertPatrolNotice("巡检未完成：" + res.error, "error");
+          toast("巡检失败（未影响本地账目）");
+          render();
+          return;
+        }
+        var summary = res.data && res.data.patrol ? res.data.patrol : {};
+        var counts = summary.counts || {};
+        CM.sync.setAlertPatrolNotice(
+          "本次巡检：命中 " + (counts.matched || 0) + " 条，发送 " + (counts.sent || 0) +
+            " 条，静默暂缓 " + (counts.deferred || 0) + " 条，跳过 " + (counts.skipped || 0) + " 条。",
+          "ok"
+        );
+        toast(summary.error ? "巡检已执行，但飞书发送失败" : "巡检已完成");
+        render();
+      });
+    });
+  }
+
+  function onPatrolReset() {
+    if (!CM.sync || typeof CM.sync.resetAlertPatrolDedupe !== "function") return;
+    askConfirm({
+      mandatory: true,
+      title: "重置巡检去重状态",
+      body: "只清理自动巡检的去重记录与待发送项，不会删除任何规矩、账目或日记。重置后下一次巡检会重新建立基线。",
+      okText: "确认重置"
+    }).then(function (ok) {
+      if (!ok) return;
+      CM.sync.resetAlertPatrolDedupe().then(function (res) {
+        if (!res.ok) {
+          CM.sync.setAlertPatrolNotice("重置失败：" + res.error, "error");
+          toast("重置巡检状态失败");
+          render();
+          return;
+        }
+        CM.sync.setAlertPatrolNotice("巡检去重状态已重置（规矩与账本未受影响）。", "ok");
+        toast("已重置巡检去重状态");
+        render();
+      });
+    });
+  }
+
   function onPrefChange(checked) {
     var result = CM.model.setPreference(app.state, "confirmOptionalWrites", Boolean(checked));
     if (!result.ok) {
@@ -3531,6 +3628,9 @@
     var timerCopyOk = messengerText.indexOf("「可触发」当前只支持手动检查") >= 0 &&
       messengerText.indexOf("单向 · 手动触发") >= 0 &&
       messengerText.indexOf("每分钟") < 0 &&
+      messengerText.indexOf("飞书自动巡检") >= 0 &&
+      Boolean(document.getElementById("patrolEnabled")) &&
+      Boolean(document.getElementById("patrolRunBtn")) &&
       rulePlaceholder.indexOf("本月生活费余额低于 300 元") >= 0;
     push(
       "S6.1 传令鸟定时说明",
@@ -4069,7 +4169,8 @@
       var messengerText = messengerNode ? String(messengerNode.textContent || "") : "";
       var copy73Ok = messengerText.indexOf("规矩备注与静默时段") >= 0 &&
         messengerText.indexOf("「可触发」当前只支持手动检查") >= 0 &&
-        messengerText.indexOf("当前不读取 messenger.dnd") >= 0;
+        messengerText.indexOf("静默时段作用于本地早报与 S7.8 自动预警") >= 0 &&
+        messengerText.indexOf("S7.1 已配置的飞书每日定时简报本次仍不读取 DND") >= 0;
       s73Ok = model73Ok && ui73Ok && copy73Ok;
       s73Detail = "自定义分类=" + model73Ok + " / 补记日期与月份条=" + ui73Ok +
         " / 传令鸟诚实文案=" + copy73Ok + " / NOW 星标=" + Boolean(document.querySelector(".now-star"));
@@ -4375,11 +4476,20 @@
         if (event.target && event.target.id === "ruleForm") {
           event.preventDefault();
           onRuleAdd(event);
+          return;
+        }
+        if (event.target && event.target.id === "dndForm") {
+          event.preventDefault();
+          onDndSave(event.target);
         }
       });
 
       messengerPanel.addEventListener("change", function (event) {
         if (!event.target) return;
+        if (event.target.id === "patrolEnabled") {
+          onPatrolToggle(event.target.checked);
+          return;
+        }
         if (event.target.id === "scheduleEnabled") {
           onScheduleToggle(event.target.checked);
           return;
@@ -4442,6 +4552,18 @@
         if (target.closest("#alertCheckBtn")) {
           event.preventDefault();
           onAlertCheck();
+          return;
+        }
+
+        if (target.closest("#patrolRunBtn")) {
+          event.preventDefault();
+          onPatrolRunNow();
+          return;
+        }
+
+        if (target.closest("#patrolResetBtn")) {
+          event.preventDefault();
+          onPatrolReset();
           return;
         }
 
@@ -4999,6 +5121,7 @@
     }).then(function () {
       // S7.1：探测完成后拉取一次定时推送配置（失败只提示，不影响主流程）。
       loadNotifySchedule();
+      loadAlertPatrol();
     });
   }
 

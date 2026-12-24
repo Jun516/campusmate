@@ -20,6 +20,7 @@ const SERVER_SCHEMA_VERSION = require('../server/shared.js').load().schemaVersio
 const SHARED_LIB = require('../server/shared.js').load();
 const wechatCommands = require('../server/wechat-commands.js');
 const ai = require('../server/ai.js');
+const { createAlertPatrol, localClock } = require('../server/alert-patrol.js');
 
 const APP_ROOT = path.join(__dirname, '..');
 let passed = 0;
@@ -2690,6 +2691,227 @@ async function main() {
         !migrated77.rules.some((rule) => rule.text === '非法预警'),
       'S7.7 服务端共用 normalize 把旧 alertRules 收口到统一 rules'
     );
+
+    /* ---------- S7.8 飞书自动巡检：模块注入 + HTTP 接口 ---------- */
+    const patrolDir = fs.mkdtempSync(path.join(os.tmpdir(), 'campusmate-patrol-'));
+    const patrolFile = path.join(patrolDir, 'alert-patrol.json');
+    const patrolState = buildState();
+    patrolState.messenger.dnd = { start: '00:00', end: '00:00' };
+    patrolState.messenger.rules = [{
+      id: 'r_s78_1', text: '本月支出超过 0 元', enabled: true, parseStatus: 'ready',
+      condition: { metric: 'month_spent', operator: 'gt', threshold: 99999999, unit: 'cent', severity: 'normal', summary: '' },
+      parseMessage: '', parsedAt: ''
+    }];
+    const patrolStore = { read: () => ({ state: patrolState, revision: 7 }) };
+    let patrolClock = new Date(2026, 4, 20, 6, 0).getTime();
+    const patrolSent = [];
+    const patrolSendOk = (cfg, channel, title, lines, options) => {
+      patrolSent.push({ channel, title, lines, options });
+      return Promise.resolve({ status: 200, data: { ok: true } });
+    };
+    const patrolCfg = {
+      dataDir: patrolDir,
+      notify: { feishu: { configured: true, webhook: 'https://hook.example.invalid/secret', secret: 'hidden' } }
+    };
+    const patrol = createAlertPatrol({
+      cfg: patrolCfg, store: patrolStore, send: patrolSendOk,
+      now: () => patrolClock, dataFile: patrolFile, cooldownMs: 30 * 60 * 1000
+    });
+    const patrolEnabled = patrol.configure({ enabled: true });
+    ok(patrolEnabled.status === 200 && patrolEnabled.data.enabled === true, 'S7.8 飞书已配置时可以开启自动巡检');
+
+    const baselineSummary = await patrol.tick();
+    ok(
+      patrolSent.length === 0 && baselineSummary.baseline === true && baselineSummary.counts.baseline >= 1,
+      'S7.8 首次巡检只建立基线，不会把旧条件一次性推送'
+    );
+
+    patrolState.messenger.rules[0].condition = { metric: 'month_spent', operator: 'gt', threshold: 100, unit: 'cent', severity: 'normal', summary: '' };
+    const crossSummary = await patrol.tick();
+    ok(
+      patrolSent.length === 1 && crossSummary.counts.sent === 1 &&
+        patrolSent[0].channel === 'feishu' && patrolSent[0].title === 'CampusMate · 预警提醒',
+      'S7.8 条件从未命中变为命中时发送一条飞书预警'
+    );
+
+    patrolClock += 5 * 60 * 1000;
+    await patrol.tick();
+    ok(patrolSent.length === 1, 'S7.8 持续命中期间不重复发送');
+
+    patrolState.messenger.rules[0].condition = { metric: 'month_spent', operator: 'gt', threshold: 99999999, unit: 'cent', severity: 'normal', summary: '' };
+    await patrol.tick();
+    patrolState.messenger.rules[0].condition = { metric: 'month_spent', operator: 'gt', threshold: 100, unit: 'cent', severity: 'normal', summary: '' };
+    patrolClock += 5 * 60 * 1000;
+    await patrol.tick();
+    ok(patrolSent.length === 1, 'S7.8 冷却时间内即使再次穿越阈值也不发送');
+
+    patrolClock += 26 * 60 * 1000;
+    await patrol.tick();
+    ok(patrolSent.length === 2, 'S7.8 冷却结束后再次穿越阈值可重新提醒');
+
+    ok(
+      localClock(new Date(2026, 4, 20, 7, 10)) === '07:10' &&
+        localClock(new Date(2026, 4, 20, 23, 10)) === '23:10' &&
+        SHARED_LIB.model.isSilentTime('23:00', '07:30', '23:10') === true &&
+        SHARED_LIB.model.isSilentTime('23:00', '07:30', '12:10') === false &&
+        SHARED_LIB.model.isSilentTime('07:00', '08:00', '07:10') === true &&
+        SHARED_LIB.model.isSilentTime('07:00', '08:00', '12:10') === false,
+      'S7.8.1 localClock 按本机本地时间输出 HH:MM，并支持跨零点静默判定'
+    );
+
+    patrolState.messenger.dnd = { start: '07:00', end: '08:00' };
+    patrolClock = new Date(2026, 4, 20, 7, 10).getTime();
+    patrolState.messenger.rules[0].condition = { metric: 'month_spent', operator: 'gt', threshold: 99999999, unit: 'cent', severity: 'normal', summary: '' };
+    await patrol.tick();
+    patrolState.messenger.rules[0].condition = { metric: 'month_spent', operator: 'gt', threshold: 100, unit: 'cent', severity: 'high', summary: '' };
+    const highSilent = await patrol.tick();
+    ok(
+      patrolSent.length === 3 && highSilent.counts.sent === 1 &&
+        patrolSent[2].lines.join(' ').indexOf('【高优】') >= 0,
+      'S7.8 高优预警在静默时段内仍立即发送并标注【高优】'
+    );
+
+    patrolState.messenger.rules[0].condition = { metric: 'month_spent', operator: 'gt', threshold: 99999999, unit: 'cent', severity: 'normal', summary: '' };
+    await patrol.tick();
+    patrolClock = new Date(2026, 4, 20, 7, 45).getTime();
+    patrolState.messenger.rules[0].condition = { metric: 'month_spent', operator: 'gt', threshold: 100, unit: 'cent', severity: 'normal', summary: '' };
+    const dndPending = await patrol.tick();
+    ok(
+      patrolSent.length === 3 && dndPending.counts.deferred === 1 && patrol.status().pendingCount === 1,
+      'S7.8 普通预警在静默时段内只记 pending，不发送'
+    );
+
+    patrolClock = new Date(2026, 4, 20, 8, 10).getTime();
+    const dndAfter = await patrol.tick();
+    ok(
+      patrolSent.length === 4 && dndAfter.counts.sent === 1 && dndAfter.silent === false,
+      'S7.8 离开静默时段后仍命中则发送 pending 预警'
+    );
+
+    patrolState.messenger.dnd = { start: '09:00', end: '10:00' };
+    patrolClock = new Date(2026, 4, 20, 9, 10).getTime();
+    patrolState.messenger.rules[0].condition = { metric: 'month_spent', operator: 'gt', threshold: 99999999, unit: 'cent', severity: 'normal', summary: '' };
+    await patrol.tick();
+    patrolState.messenger.rules[0].condition = { metric: 'month_spent', operator: 'gt', threshold: 100, unit: 'cent', severity: 'normal', summary: '' };
+    await patrol.tick();
+    patrolClock = new Date(2026, 4, 20, 10, 10).getTime();
+    patrolState.messenger.rules[0].condition = { metric: 'month_spent', operator: 'gt', threshold: 99999999, unit: 'cent', severity: 'normal', summary: '' };
+    await patrol.tick();
+    ok(
+      patrolSent.length === 4 && patrol.status().pendingCount === 0,
+      'S7.8 静默期内已恢复未命中的 pending 会被丢弃，不补发'
+    );
+
+    patrolState.messenger.dnd = { start: '00:00', end: '00:00' };
+    patrolClock = new Date(2026, 4, 20, 12, 0).getTime();
+    const failPatrol = createAlertPatrol({
+      cfg: patrolCfg, store: patrolStore, now: () => patrolClock,
+      dataFile: path.join(patrolDir, 'alert-patrol-fail.json'), cooldownMs: 30 * 60 * 1000,
+      send: () => Promise.resolve({ status: 502, data: { ok: false, error: '请求 https://hook.example.invalid/secret 失败 token=abc' } })
+    });
+    failPatrol.configure({ enabled: true });
+    patrolState.messenger.rules[0].condition = { metric: 'month_spent', operator: 'gt', threshold: 99999999, unit: 'cent', severity: 'normal', summary: '' };
+    await failPatrol.tick();
+    patrolState.messenger.rules[0].condition = { metric: 'month_spent', operator: 'gt', threshold: 100, unit: 'cent', severity: 'normal', summary: '' };
+    const failSummary = await failPatrol.tick();
+    const failStatus = failPatrol.status();
+    const failRetry = await failPatrol.tick();
+    ok(
+      failSummary.ok === false && failStatus.lastSentAt === '' &&
+        failStatus.lastErrorKind === 'network' &&
+        failStatus.lastErrorMessage.indexOf('https://') < 0 &&
+        failStatus.lastErrorMessage.indexOf('abc') < 0 &&
+        failRetry.skipped === 'backoff',
+      'S7.8 发送失败不写 lastSentAt，错误脱敏并按退避重试'
+    );
+
+    const patrolStatusJson = JSON.stringify(patrol.status());
+    ok(
+      patrolStatusJson.indexOf('hook.example.invalid') < 0 && patrolStatusJson.indexOf('hidden') < 0 &&
+        patrolStatusJson.indexOf('secret') < 0 && patrolStatusJson.indexOf('webhook') < 0,
+      'S7.8 巡检状态接口脱敏，不含 Webhook / secret'
+    );
+
+    const stateBeforeTick = JSON.stringify(patrolState);
+    patrolState.messenger.rules[0].condition = { metric: 'month_spent', operator: 'gt', threshold: 100, unit: 'cent', severity: 'normal', summary: '' };
+    const readOnlyTick = await patrol.tick();
+    const stateAfterTick = JSON.stringify(patrolState);
+    ok(
+      stateBeforeTick === stateAfterTick && readOnlyTick.counts.sent === 1 &&
+        !fs.existsSync(path.join(patrolDir, 'push-schedule.json')) &&
+        patrolSent.every((item) => item.channel === 'feishu'),
+      'S7.8 巡检只读 state，不写账本 / 调度文件，也不调用 QQ / 微信'
+    );
+
+    // 模拟服务重启：同一运行文件重建调度器应恢复去重状态。
+    const restarted = createAlertPatrol({
+      cfg: patrolCfg, store: patrolStore, send: patrolSendOk,
+      now: () => patrolClock, dataFile: patrolFile, cooldownMs: 30 * 60 * 1000
+    });
+    const restartedStatus = restarted.status();
+    patrolState.messenger.rules[0].condition = { metric: 'month_spent', operator: 'gt', threshold: 100, unit: 'cent', severity: 'normal', summary: '' };
+    await restarted.tick();
+    ok(
+      restartedStatus.enabled === true && restartedStatus.lastSentAt !== '' &&
+        restartedStatus.rules.some((item) => item.id === 'r_s78_1' && item.lastSentAt !== '') &&
+        patrolSent.length === 5,
+      'S7.8 重启后读取 alert-patrol.json，恢复去重状态且不立刻重复推送'
+    );
+
+    const patrolDisabled = createAlertPatrol({ cfg: patrolCfg, store: patrolStore, send: patrolSendOk, now: () => patrolClock, dataFile: path.join(patrolDir, 'alert-patrol-off.json') });
+    const disabledTick = await patrolDisabled.tick();
+    ok(disabledTick.skipped === 'disabled', 'S7.8 自动巡检默认关闭，关闭时 tick 直接跳过');
+
+    const statusA = JSON.parse((await request(serverA.port, 'GET', '/api/alerts/patrol')).text);
+    const enableA = await request(serverA.port, 'PUT', '/api/alerts/patrol', { enabled: true });
+    const deleteA = await request(serverA.port, 'DELETE', '/api/alerts/patrol');
+    ok(
+      statusA.ok === true && statusA.enabled === false && statusA.feishuConfigured === false &&
+        enableA.status === 503 &&
+        JSON.parse(enableA.text).error.indexOf('CAMPUSMATE_FEISHU_WEBHOOK') >= 0 &&
+        deleteA.status === 405 && deleteA.headers.allow === 'GET, PUT',
+      'S7.8 未配置飞书不能开启自动巡检，非 GET / PUT 方法返回 405'
+    );
+
+    await request(serverC.port, 'PUT', '/api/state', { state });
+    const noConfirmRun = await request(serverC.port, 'POST', '/api/alerts/patrol/run-now', {});
+    const patrolResetNoConfirm = await request(serverC.port, 'POST', '/api/alerts/patrol/reset-dedupe', {});
+    const enableC = await request(serverC.port, 'PUT', '/api/alerts/patrol', { enabled: true });
+    const runC = await request(serverC.port, 'POST', '/api/alerts/patrol/run-now', { confirm: true });
+    const resetC = await request(serverC.port, 'POST', '/api/alerts/patrol/reset-dedupe', { confirm: true });
+    const runCJson = JSON.parse(runC.text);
+    const resetCJson = JSON.parse(resetC.text);
+    ok(
+      noConfirmRun.status === 400 && patrolResetNoConfirm.status === 400 &&
+        enableC.status === 200 && JSON.parse(enableC.text).enabled === true &&
+        runC.status === 200 && typeof runCJson.patrol === 'object' &&
+        resetC.status === 200 && resetCJson.rules.length === 0,
+      'S7.8 立即巡检与重置去重都要求 confirm:true，成功后可清空去重状态'
+    );
+
+    await request(serverC.port, 'PUT', '/api/state', { state: patrolState });
+    await request(serverC.port, 'POST', '/api/alerts/patrol/reset-dedupe', { confirm: true });
+    mock.mode = 'feishu-fail';
+    const failRunC = await request(serverC.port, 'POST', '/api/alerts/patrol/run-now', { confirm: true });
+    mock.mode = '';
+    const failRunJson = JSON.parse(failRunC.text);
+    const failStatusC = JSON.parse((await request(serverC.port, 'GET', '/api/alerts/patrol')).text);
+    ok(
+      failRunJson.ok === false && failStatusC.lastSentAt === '' &&
+        failStatusC.lastErrorKind !== '' && failRunC.text.indexOf('example.invalid') < 0,
+      'S7.8.1 立即巡检发送失败返回 ok:false 且不更新 lastSentAt，错误不含 Webhook'
+    );
+
+    const health78 = JSON.parse((await request(serverA.port, 'GET', '/api/health')).text);
+    ok(
+      health78.endpoints.indexOf('GET /api/alerts/patrol') >= 0 &&
+        health78.endpoints.indexOf('PUT /api/alerts/patrol') >= 0 &&
+        health78.endpoints.indexOf('POST /api/alerts/patrol/run-now') >= 0 &&
+        health78.endpoints.indexOf('POST /api/alerts/patrol/reset-dedupe') >= 0,
+      'S7.8 健康检查路由清单包含自动巡检接口'
+    );
+
+    fs.rmSync(patrolDir, { recursive: true, force: true });
 
   } finally {
     await serverA.close();

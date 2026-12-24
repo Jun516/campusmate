@@ -3080,3 +3080,46 @@ ul { margin: 0; padding: 0; list-style: none; }
   .rule-actions { width: 100%; }
   .rule-actions .mini-btn { flex: 1 1 auto; }
 }
+
+/* ---------- S7.8 静默时段编辑 + 飞书自动巡检 ---------- */
+.dnd-form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin: 8px 0 4px;
+}
+.dnd-input { flex: 0 1 120px; min-width: 0; }
+.dnd-form .form-label { font-size: 12px; opacity: 0.8; }
+.patrol-block {
+  margin-top: 10px;
+  padding: 10px;
+  border: 1px solid rgba(126, 224, 176, 0.28);
+  border-radius: 10px;
+  background: rgba(12, 26, 22, 0.42);
+}
+.patrol-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  justify-content: space-between;
+}
+.patrol-title { font-size: 13px; font-weight: 700; letter-spacing: 0.02em; }
+.patrol-status,
+.patrol-error,
+.patrol-notice {
+  margin: 6px 0 0;
+  font-size: 12px;
+  line-height: 1.55;
+  word-break: break-word;
+}
+.patrol-status { opacity: 0.82; }
+.patrol-error { color: #ffb4a2; }
+.patrol-notice { color: #7ee0b0; }
+.patrol-block .schedule-check { margin: 6px 0; }
+@media (max-width: 560px) {
+  .dnd-form .px-input { flex: 1 1 100%; }
+  .dnd-form .px-btn { flex: 1 1 100%; }
+  .patrol-block .alert-actions .px-btn { flex: 1 1 100%; }
+}

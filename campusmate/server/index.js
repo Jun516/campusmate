@@ -29,6 +29,7 @@ const ai = require("./ai.js");
 const notify = require("./notify.js");
 const { createWechatGateway } = require("./wechat-gateway.js");
 const { createPushScheduler } = require("./push-scheduler.js");
+const { createAlertPatrol } = require("./alert-patrol.js");
 
 const MIME = {
   ".html": "text/html; charset=utf-8",
@@ -316,6 +317,10 @@ function healthPayload(cfg, store, wechat) {
       "PUT /api/notify/schedule",
       "POST /api/notify/schedule/run-now",
       "POST /api/notify/schedule/reset-today",
+      "GET /api/alerts/patrol",
+      "PUT /api/alerts/patrol",
+      "POST /api/alerts/patrol/run-now",
+      "POST /api/alerts/patrol/reset-dedupe",
       "GET /api/wechat/status",
       "POST /api/wechat/qr/start",
       "POST /api/wechat/qr/poll",
@@ -336,7 +341,7 @@ function channelOf(body) {
   return CHANNELS.indexOf(channel) >= 0 ? channel : "";
 }
 
-function createHandler(cfg, store, wechat, scheduler) {
+function createHandler(cfg, store, wechat, scheduler, patrol) {
   return function handler(req, res) {
     let pathname = "/";
     try {
@@ -563,6 +568,75 @@ function createHandler(cfg, store, wechat, scheduler) {
             return;
           }
           const result = scheduler.resetToday();
+          sendJson(res, result.status, result.data);
+        }).catch((err) => sendJson(res, err.status || 500, { ok: false, error: err.message }));
+        return;
+      }
+
+      // ---------- S7.8 飞书自动巡检预警（本机 Node 每 5 分钟） ----------
+      if (pathname === "/api/alerts/patrol") {
+        if (!patrol) {
+          sendJson(res, 503, { ok: false, error: "预警巡检器未启动（本地后端内部错误）" });
+          return;
+        }
+        if (req.method === "GET" || req.method === "HEAD") {
+          sendJson(res, 200, patrol.status());
+          return;
+        }
+        if (req.method !== "PUT") {
+          sendJson(res, 405, { ok: false, error: "只接受 GET / PUT" }, { Allow: "GET, PUT" });
+          return;
+        }
+        readJsonBody(req, cfg.bodyLimit).then((body) => {
+          const result = patrol.configure(body);
+          sendJson(res, result.status, result.data);
+        }).catch((err) => sendJson(res, err.status || 500, { ok: false, error: err.message }));
+        return;
+      }
+
+      if (pathname === "/api/alerts/patrol/run-now") {
+        if (req.method !== "POST") {
+          sendJson(res, 405, { ok: false, error: "只接受 POST" }, { Allow: "POST" });
+          return;
+        }
+        if (!patrol) {
+          sendJson(res, 503, { ok: false, error: "预警巡检器未启动（本地后端内部错误）" });
+          return;
+        }
+        readJsonBody(req, cfg.bodyLimit).then((body) => {
+          const confirmed = body && typeof body === "object" && !Array.isArray(body) && body.confirm === true;
+          if (!confirmed) {
+            sendJson(res, 400, { ok: false, error: "需要显式确认：请求体必须包含 confirm: true" });
+            return null;
+          }
+          return patrol.runNow().then((summary) => {
+            sendJson(res, summary && summary.skipped === "not-configured" ? 503 : 200, {
+              ok: Boolean(summary && summary.ok),
+              patrol: summary,
+              status: patrol.status()
+            });
+          });
+        }).catch((err) => sendJson(res, err.status || 500, { ok: false, error: "巡检内部错误（本地账目未受影响）" }));
+        return;
+      }
+
+      // S7.8：只清理巡检去重 / pending 运行态，不删除规矩与账本。
+      if (pathname === "/api/alerts/patrol/reset-dedupe") {
+        if (req.method !== "POST") {
+          sendJson(res, 405, { ok: false, error: "只接受 POST" }, { Allow: "POST" });
+          return;
+        }
+        if (!patrol) {
+          sendJson(res, 503, { ok: false, error: "预警巡检器未启动（本地后端内部错误）" });
+          return;
+        }
+        readJsonBody(req, cfg.bodyLimit).then((body) => {
+          const confirmed = body && typeof body === "object" && !Array.isArray(body) && body.confirm === true;
+          if (!confirmed) {
+            sendJson(res, 400, { ok: false, error: "需要显式确认：请求体必须包含 confirm: true" });
+            return;
+          }
+          const result = patrol.resetDedupe();
           sendJson(res, result.status, result.data);
         }).catch((err) => sendJson(res, err.status || 500, { ok: false, error: err.message }));
         return;
@@ -854,7 +928,9 @@ function start(overrides) {
   const wechat = createWechatGateway({ cfg: cfg, store: store });
   // S7.1：HTTP 服务启动后创建并 start()；只做飞书每日简报，不含 QQ / 微信定时。
   const scheduler = createPushScheduler({ cfg: cfg, store: store });
-  const server = http.createServer(createHandler(cfg, store, wechat, scheduler));
+  // S7.8：飞书自动巡检预警；只读 state，不写账本 / revision / 简报调度。
+  const patrol = createAlertPatrol({ cfg: cfg, store: store });
+  const server = http.createServer(createHandler(cfg, store, wechat, scheduler, patrol));
 
   return new Promise((resolve, reject) => {
     server.once("error", reject);
@@ -879,6 +955,7 @@ function start(overrides) {
         console.log("");
       }
       scheduler.start();
+      patrol.start();
       resolve({
         cfg: cfg,
         port: port,
@@ -886,8 +963,10 @@ function start(overrides) {
         store: store,
         wechatGateway: wechat,
         pushScheduler: scheduler,
+        alertPatrol: patrol,
         close: () => new Promise((done) => {
           scheduler.stop();
+          patrol.stop();
           wechat.close();
           server.close(() => {
             store.close();

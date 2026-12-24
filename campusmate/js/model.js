@@ -716,6 +716,42 @@
     return { ok: true };
   }
 
+  // S7.8：静默时段可编辑；非法时间拒绝，起止相同仍按 isSilentTime 语义视为不静默。
+  function setDnd(state, start, end) {
+    if (!state || !state.messenger) return fail("存档缺少传令鸟数据");
+    var s = typeof start === "string" ? start.trim() : "";
+    var e = typeof end === "string" ? end.trim() : "";
+    if (clockMinutes(s) === null) return fail("静默开始时间格式应为 HH:MM（例如 23:00）");
+    if (clockMinutes(e) === null) return fail("静默结束时间格式应为 HH:MM（例如 07:30）");
+    var dnd = state.messenger.dnd;
+    if (!dnd || typeof dnd !== "object") {
+      dnd = { start: s, end: e };
+      state.messenger.dnd = dnd;
+      return { ok: true, prev: { start: "23:00", end: "07:30" }, dnd: { start: s, end: e } };
+    }
+    var prev = { start: dnd.start, end: dnd.end };
+    dnd.start = s;
+    dnd.end = e;
+    return { ok: true, prev: prev, dnd: { start: s, end: e } };
+  }
+
+  function revertDnd(state, prev) {
+    if (!state || !state.messenger) return fail("存档缺少传令鸟数据");
+    var source = prev && typeof prev === "object" ? prev : {};
+    var dnd = state.messenger.dnd;
+    if (!dnd || typeof dnd !== "object") {
+      dnd = { start: "23:00", end: "07:30" };
+      state.messenger.dnd = dnd;
+    }
+    dnd.start = clockMinutes(source.start) !== null ? source.start : "23:00";
+    dnd.end = clockMinutes(source.end) !== null ? source.end : "07:30";
+    return { ok: true, dnd: { start: dnd.start, end: dnd.end } };
+  }
+
+  function isValidClock(value) {
+    return clockMinutes(value) !== null;
+  }
+
   function setRuleEnabled(state, ruleId, enabled) {
     var rule = findRule(state, ruleId);
     if (!rule) return fail("未找到该规矩");
@@ -1515,6 +1551,8 @@
         result = restoreRule(state, op.rule, op.index);
       } else if (op.kind === "rule-parse") {
         result = revertRuleParseResult(state, op.id, op.prev);
+      } else if (op.kind === "dnd-change") {
+        result = revertDnd(state, op.prev);
       } else if (op.kind === "learned-rule-toggle") {
         result = setLearnedRuleEnabled(state, op.id, op.prev);
       } else if (op.kind === "learned-rule-remove") {
@@ -1590,6 +1628,8 @@
     restoreRule: restoreRule,
     validateAlertRuleDraft: validateAlertRuleDraft,
     setRuleParseResult: setRuleParseResult,
+    setDnd: setDnd,
+    isValidClock: isValidClock,
     revertRuleParseResult: revertRuleParseResult,
     evaluateAlertRules: evaluateAlertRules,
     alertRuleText: alertRuleText,
