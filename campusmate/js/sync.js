@@ -1467,6 +1467,7 @@
     feishuConfigured: false,
     intervalMinutes: 5,
     cooldownMinutes: 30,
+    repeatWhileMatched: false,
     lastRunAt: "",
     lastSentAt: "",
     lastErrorKind: "",
@@ -1484,6 +1485,7 @@
     if (typeof d.feishuConfigured === "boolean") patrolUi.feishuConfigured = d.feishuConfigured;
     if (Number.isFinite(Number(d.intervalMinutes))) patrolUi.intervalMinutes = Number(d.intervalMinutes);
     if (Number.isFinite(Number(d.cooldownMinutes))) patrolUi.cooldownMinutes = Number(d.cooldownMinutes);
+    if (typeof d.repeatWhileMatched === "boolean") patrolUi.repeatWhileMatched = d.repeatWhileMatched;
     if (typeof d.lastRunAt === "string") patrolUi.lastRunAt = d.lastRunAt;
     if (typeof d.lastSentAt === "string") patrolUi.lastSentAt = d.lastSentAt;
     if (typeof d.lastErrorKind === "string") patrolUi.lastErrorKind = d.lastErrorKind;
@@ -1502,6 +1504,7 @@
       feishuConfigured: patrolUi.feishuConfigured,
       intervalMinutes: patrolUi.intervalMinutes,
       cooldownMinutes: patrolUi.cooldownMinutes,
+      repeatWhileMatched: patrolUi.repeatWhileMatched,
       lastRunAt: patrolUi.lastRunAt,
       lastSentAt: patrolUi.lastSentAt,
       lastErrorKind: patrolUi.lastErrorKind,
@@ -1567,10 +1570,11 @@
   }
 
   // S7.8.2：频率设置单独提交，非法值由服务端返回 400 原样展示。
-  function saveAlertPatrol(intervalMinutes, cooldownMinutes) {
+  function saveAlertPatrol(intervalMinutes, cooldownMinutes, repeatWhileMatched) {
     return patrolRequest("PUT", "/api/alerts/patrol", {
       intervalMinutes: Number(intervalMinutes),
-      cooldownMinutes: Number(cooldownMinutes)
+      cooldownMinutes: Number(cooldownMinutes),
+      repeatWhileMatched: repeatWhileMatched === true
     });
   }
 

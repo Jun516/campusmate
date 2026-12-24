@@ -1176,9 +1176,15 @@
             '<label class="form-label" for="patrolCooldown">预警冷却（分钟）</label>' +
             '<input type="number" class="px-input patrol-num" id="patrolCooldown" min="1" max="1440" step="1" value="' +
               patrolUi.cooldownMinutes + '" aria-label="预警冷却分钟数">' +
+            '<label class="schedule-check patrol-repeat" for="patrolRepeat">' +
+              '<input type="checkbox" id="patrolRepeat"' + (patrolUi.repeatWhileMatched ? " checked" : "") +
+                (patrolUi.available && !patrolUi.busy ? "" : " disabled") + ">" +
+              "<span>持续命中时按冷却重复提醒</span>" +
+            "</label>" +
             '<button type="submit" class="px-btn" id="patrolConfigBtn"' +
               (patrolUi.available && !patrolUi.busy ? "" : " disabled") + ">保存频率设置</button>" +
           "</form>" +
+          '<p class="card-note">关闭时仅在新命中时提醒；开启后条件持续成立也会按冷却重复发送。1 分钟仅建议演示调试，日常建议 30 分钟以上。</p>' +
           '<p class="card-note">演示调试可设 1 分钟；日常建议 5–30 分钟巡检、30–180 分钟冷却。保存后由服务端返回的最新配置刷新。</p>' +
           '<p class="patrol-status">最近巡检：' + patrolTime(patrolUi.lastRunAt) +
             " · 最近发送：" + patrolTime(patrolUi.lastSentAt) +

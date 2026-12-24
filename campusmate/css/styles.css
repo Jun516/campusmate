@@ -3141,3 +3141,10 @@ ul { margin: 0; padding: 0; list-style: none; }
   .patrol-config .patrol-num { flex: 1 1 100%; }
   .patrol-config .px-btn { flex: 1 1 100%; }
 }
+
+/* ---------- S7.8.3 持续命中重复提醒 ---------- */
+.patrol-repeat { margin: 6px 0 2px; }
+@media (max-width: 560px) {
+  .patrol-repeat { width: 100%; }
+  .patrol-repeat span { word-break: break-word; }
+}

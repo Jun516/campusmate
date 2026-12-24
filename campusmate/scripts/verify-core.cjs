@@ -2774,24 +2774,45 @@ assert(
     'S7.8.2 没有检查结果时不显示折叠按钮'
   );
 
+  CM.render.renderAll(collapseState, { ruleUi: { busy: false, busyId: '', results: null } });
+  const defaultRepeatHtml = fakePanels['panel-messenger'].innerHTML;
+  assert(
+    defaultRepeatHtml.indexOf('id="patrolRepeat"') >= 0 &&
+      defaultRepeatHtml.indexOf('id="patrolRepeat" checked') < 0 &&
+      defaultRepeatHtml.indexOf('持续命中时按冷却重复提醒') >= 0 &&
+      defaultRepeatHtml.indexOf('关闭时仅在新命中时提醒；开启后条件持续成立也会按冷却重复发送') >= 0,
+    'S7.8.3 持续命中重复提醒复选框默认关闭并带说明'
+  );
+
   CM.sync._configure({ available: true });
   window.fetch = () => Promise.resolve(jsonResponse(200, {
     ok: true, enabled: false, feishuConfigured: true, intervalMinutes: 7, cooldownMinutes: 45,
-    pendingCount: 0, rules: []
+    repeatWhileMatched: true, pendingCount: 0, rules: []
   }));
-  const freqSaveRes = await CM.sync.saveAlertPatrol(7, 45);
+  const freqSaveRes = await CM.sync.saveAlertPatrol(7, 45, true);
   const freqUi = CM.sync.getAlertPatrolUi();
   CM.render.renderAll(collapseState, { ruleUi: { busy: false, busyId: '', results: null } });
   const freqHtml = fakePanels['panel-messenger'].innerHTML;
   assert(
     freqSaveRes.ok === true && freqUi.intervalMinutes === 7 && freqUi.cooldownMinutes === 45 &&
+      freqUi.repeatWhileMatched === true &&
       freqHtml.indexOf('id="patrolInterval"') >= 0 && freqHtml.indexOf('id="patrolCooldown"') >= 0 &&
       freqHtml.indexOf('id="patrolConfigBtn"') >= 0 &&
       freqHtml.indexOf('value="7"') >= 0 && freqHtml.indexOf('value="45"') >= 0 &&
       freqHtml.indexOf('min="1"') >= 0 && freqHtml.indexOf('max="1440"') >= 0 &&
+      freqHtml.indexOf('id="patrolRepeat" checked') >= 0 &&
       freqHtml.indexOf('演示调试可设 1 分钟') >= 0 &&
       freqHtml.indexOf('每 7 分钟由本机 Node 进程巡检一次') >= 0,
     'S7.8.2 保存成功后用服务端返回值刷新频率输入框与说明文案'
+  );
+
+  window.fetch = () => Promise.resolve(jsonResponse(400, { ok: false, error: 'repeatWhileMatched 必须是布尔值' }));
+  const repeatFailRes = await CM.sync.saveAlertPatrol(7, 45, true);
+  assert(
+    repeatFailRes.ok === false && repeatFailRes.status === 400 &&
+      repeatFailRes.error.indexOf('布尔值') >= 0 &&
+      CM.sync.getAlertPatrolUi().repeatWhileMatched === true,
+    'S7.8.3 重复提醒保存失败返回后端错误，不回滚或污染已保存值'
   );
   CM.sync._configure({ available: false });
 

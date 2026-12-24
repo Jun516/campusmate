@@ -1377,3 +1377,59 @@
 1. 频率配置只接受整数分钟，最小 1 分钟；不支持 cron 表达式。
 2. 手动 run-now 绕过的是失败退避，不绕过冷却；冷却期内仍不会重复发送。
 3. 折叠状态只存在当前页面内存，刷新后恢复默认展开。
+
+---
+
+## S7.8.3 持续命中时按冷却重复提醒
+
+### 已实现
+
+1. **运行级开关**：`alert-patrol.json` 新增 `repeatWhileMatched`（默认 `false`）；GET 返回，PUT 支持可选布尔值，非法类型 400 且不部分保存；只传 `enabled` 或只传频率字段的旧调用保持兼容。
+2. **触发语义**：关闭时仍只在新命中边沿发送；开启后持续命中且距 `lastSentAt` 超过 `cooldownMinutes` 时自动 tick 可再次发送。冷却按每条规矩计算，失败不更新 `lastSentAt`，`nextRetryAt` 仍只限制自动 tick；手动 run-now 绕过边沿与失败退避，但不绕过成功冷却。
+3. **静默边界**：普通预警静默期只记录一个 `pendingSince`，即使开启重复提醒也不会逐分钟入队；高优仍立即发送；离开静默沿用 pending 发送；静默期内恢复未命中会丢弃 pending 并重新武装。
+4. **前端**：S7.8 频率设置内新增「持续命中时按冷却重复提醒」复选框与说明；保存复用 PUT，保存中禁用控件，失败显示后端错误并回拉服务端实际值，成功后按返回值刷新。
+5. **持久化与脱敏**：运行文件继续 Git 忽略；GET 状态包含该字段且不含 Webhook / secret / 用户 ID。
+
+### 测试
+
+- `node campusmate/scripts/verify-core.cjs` → **385/385 PASS**（新增：复选框默认关闭与说明、保存成功后勾选刷新、保存失败回显且不污染已保存值）。
+- `node campusmate/scripts/verify-server.cjs` → **322/322 PASS**（新增：默认关闭持续命中不重复、开启且超过冷却再次发送、未超冷却不发送、默认关闭手动仍受冷却、静默期 pending 不堆积且高优立即发送、repeatWhileMatched 布尔校验 / 持久化 / 重启恢复、PUT 与 GET 字段）。
+- 浏览器（390×844，无头 Chrome，未真实请求飞书）：`selfCheck 43/43`；复选框默认不勾选，勾选保存后保持勾选并提示「已开启」；`scrollWidth 375 / innerWidth 390`；console error 0。
+
+### 修改文件（S7.8.3）
+
+- 修改：`campusmate/server/alert-patrol.js`、`campusmate/js/sync.js`、`campusmate/js/render.js`、`campusmate/js/app.js`、`campusmate/css/styles.css`、`campusmate/scripts/verify-core.cjs`、`campusmate/scripts/verify-server.cjs`、`campusmate/README.md`、`PROGRESS.md`、`HANDOFF.md`
+- 未改：`server/index.js`、`server/notify.js`、`server/push-scheduler.js`、`server/briefing.js`、QQ / 微信模块、`SCHEMA_VERSION`、依赖、数据库、`.env`、`server/data/`
+
+### 已知限制
+
+1. 重复提醒仍受冷却与静默策略约束，不会在冷却内连续轰炸。
+2. 默认关闭，用户需显式勾选「持续命中时按冷却重复提醒」。
+3. 开关只影响自动巡检，不影响 S7.1 日报或手动简报。
+
+---
+
+## S7.8.4 修复持续重复提醒绕过首次基线
+
+### 问题与修复
+
+- 问题：`repeatWhileMatched=true` 会绕过「持续命中不重复」拦截，导致本轮的首次基线规则也可能被自动发送；首次启动、新增可触发规则或 `resetDedupe` 后不满足「只建立基线、不补发旧命中」。
+- 修复：`patrol()` 记录本轮新建的 `baselineIds`，自动 tick 对这些规则只记状态、不发送（手动 run-now 不受限）；规则运行态新增仅用于调度的 `baselineAt`（写入 `alert-patrol.json`，Git 忽略，不升级 schema，不写前端 state）。
+- 冷却：基线时就命中的规则用 `baselineAt` 起算冷却，避免 interval=1 / cooldown=30 时下一分钟就重复；基线未命中的规则不带 `baselineAt`，后续穿越立即按新事件发送；基线或发送后恢复未命中会清空 `baselineAt`，新穿越不被长期压制。
+- 保持不变：默认关闭重复提醒、普通预警静默期只保留一个 pending、高优立即发送、失败不更新 `lastSentAt`、手动受成功冷却限制、频率 1–1440 校验。
+
+### 测试
+
+- `node campusmate/scripts/verify-core.cjs` → **385/385 PASS**
+- `node campusmate/scripts/verify-server.cjs` → **328/328 PASS**（新增：repeat 开启时首次命中也只建基线、resetDedupe 后首轮仍只建基线、基线未达冷却不发送、达到冷却才重复、基线后恢复 false 再穿越立即发送、基线规则可手动发送但冷却内二次手动不发送）
+- `git diff --check` → 退出码 0（仅 LF→CRLF 提示，无 EOF 空行）
+
+### 修改文件（S7.8.4）
+
+- 修改：`campusmate/server/alert-patrol.js`、`campusmate/scripts/verify-server.cjs`、`campusmate/README.md`、`PROGRESS.md`、`HANDOFF.md`
+- 未改：`js/*`、`css/*`、`server/index.js`、`server/notify.js`、QQ / 微信、S7.1 调度、`SCHEMA_VERSION`、依赖、数据库、`.env`、`server/data/`
+
+### 已知限制
+
+1. `baselineAt` 只用于冷却起算，不改变「首次基线不发送」的语义。
+2. 手动 run-now 仍受成功冷却、DND 与失败退避限制，不能用于绕过冷却连续轰炸。

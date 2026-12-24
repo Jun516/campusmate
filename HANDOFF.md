@@ -1,25 +1,61 @@
-# 当前交接：S7.8.2 巡检频率可配置、结果折叠与错误分类修复已完成，等待提交
+# 当前交接：S7.8.4 首次基线不被重复提醒绕过（等待提交）
 
 > 每个新 TRAE 对话开始时，先完整阅读 `PROGRESS.md`、本文件和 `campusmate/README.md`。
 
 ## 一句话状态
 
-S1–S7.8.2 已完成；S7.7 已提交为 `a46704e`，S7.8 + S7.8.1 已提交为 `6a83e03`，**S7.8.2 基于 `6a83e03` 改在工作区未提交**。复跑核心 **383/383**、后端 **317/317**、浏览器 `selfCheck` **43/43**（1440×900 与 390×844，无横向溢出，console error 0）。
+S1–S7.8.4 已完成；S7.7 `a46704e`、S7.8 + S7.8.1 `6a83e03`、S7.8.2 `a914350` 已提交，**S7.8.3 + S7.8.4 基于 `a914350` 改在工作区未提交**。复跑核心 **385/385**、后端 **328/328**、浏览器 `selfCheck` **43/43**（1440×900 与 390×844，无横向溢出，console error 0）。
 
 ## 当前基线
 
-- Git 提交基线：`6a83e03`（S7.8 + S7.8.1）；S7.8.2 改动位于工作区，未 `git add` / `commit`；`scripts/qq-listen-openid.cjs` 与各阶段截图仍为未跟踪文件。
-- 存档：单 Key `campusmate_trae_v1_state`，`schemaVersion=6`（S7.8.2 未改 schema / 数据库表 / 依赖；运行态只写 `server/data/alert-patrol.json`，该目录已被 Git 忽略）。
+- Git 提交基线：`a914350`（S7.8.2）；S7.8.3 / S7.8.4 改动位于工作区，未 `git add` / `commit`；`scripts/qq-listen-openid.cjs` 与各阶段截图仍为未跟踪文件。
+- 存档：单 Key `campusmate_trae_v1_state`，`schemaVersion=6`（S7.8.4 未改 schema / 数据库表 / 依赖；运行态只写 `server/data/alert-patrol.json`，该目录已被 Git 忽略）。
 - 并发控制：服务端单调 `revision`（SQLite `state_meta` 表 / JSON 外层），`PUT /api/state` 走 `baseRevision` 乐观锁，旧 revision 返回 **409**；巡检只读 state，不推进 revision。
 - 真实推送渠道：**飞书 / QQ**；S7.1 定时调度、S7.5 简报规矩、S7.5.1/S7.5.2 解锁逻辑未改动。S7.8 自动巡检只接飞书，QQ / 微信不参与。
-- 微信：真实双向能力只通过传令鸟页「微信双向网关（实验）」卡片，默认关闭；S7.8.2 未改微信 / QQ / 飞书协议、账本分类、日记心情。
+- 微信：真实双向能力只通过传令鸟页「微信双向网关（实验）」卡片，默认关闭；S7.8.4 未改微信 / QQ / 飞书协议、账本分类、日记心情。
 - 自动化基线：
-  - `node campusmate/scripts/verify-core.cjs` → **383/383 PASS**
-  - `node campusmate/scripts/verify-server.cjs` → **317/317 PASS**
+  - `node campusmate/scripts/verify-core.cjs` → **385/385 PASS**
+  - `node campusmate/scripts/verify-server.cjs` → **328/328 PASS**
   - 浏览器 `CM.debug.selfCheck()` → **43/43 PASS**（1440×900 与 390×844：390 时 scrollWidth=375、innerWidth=390；console error 0、未捕获异常 0）
-- **`server/alert-patrol.js`、`server/notify.js`、`js/*`、`css/styles.css` 均变更**：必须重启 `node server/index.js`，网页端再强制刷新（Ctrl+F5）。
+- **`server/alert-patrol.js`、`js/*`、`css/styles.css` 均变更**：必须重启 `node server/index.js`，网页端再强制刷新（Ctrl+F5）。
 
-## S7.8.2 已实现内容（待提交）
+## S7.8.4 已实现内容（待提交）
+
+1. **首次基线优先于重复提醒**：`patrol()` 用本轮 `baselineIds` 标记第一次发现的规则（含 `resetDedupe` 后），自动 tick 无论 `repeatWhileMatched` 是否开启都只记状态、不发送；手动 run-now 不受此限制。
+2. **冷却起算**：规则运行态新增 `baselineAt`（仅调度用，写入 `alert-patrol.json`，Git 忽略）。基线时就命中的规则从 `baselineAt` 起算冷却，避免 interval=1 / cooldown=30 时下一分钟就重复；基线未命中的规则不带 `baselineAt`，后续穿越立即按新事件发送。
+3. **重新武装**：基线或发送后条件恢复 false 会清空 `baselineAt`，再次穿越不会被长期压制。
+4. **边界不变**：默认关闭重复提醒、静默期普通预警只保留一个 pending、高优立即发送、失败不更新 `lastSentAt`、手动受成功冷却 / DND / 失败退避约束、频率 1–1440 校验。
+
+## S7.8.4 测试结果
+
+- 核心 **385/385**（未改前端，全部保留）。
+- 后端 **328/328**：新增 repeat 开启时首次命中也只建基线、`resetDedupe` 后首轮仍只建基线、基线未达冷却不发送、达到冷却才重复、基线后恢复 false 再穿越立即发送、基线规则可手动发送但冷却内二次手动不发送。
+- `git diff --check` → 退出码 0（仅 LF→CRLF 提示，无 EOF 空行）。
+
+## S7.8.4 修改文件清单
+
+- 修改：`campusmate/server/alert-patrol.js`、`campusmate/scripts/verify-server.cjs`、`campusmate/README.md`、`PROGRESS.md`、`HANDOFF.md`
+- 未改：`js/*`、`css/*`、`server/index.js`、`server/notify.js`、QQ / 微信、S7.1 调度、`SCHEMA_VERSION`、依赖、数据库、`.env`、`server/data/`
+
+## S7.8.3 已实现内容（待提交）
+
+1. **开关语义**：新增运行级 `repeatWhileMatched`（默认 `false`）。关闭时保持「仅 false→true 新命中提醒」；开启后持续命中且距该规矩 `lastSentAt` 超过 `cooldownMinutes` 时，自动 tick 可再次发送。
+2. **接口与持久化**：`alert-patrol.json` 保存该布尔值；GET 返回、PUT 支持可选布尔值；非法类型 400 且不部分保存；只传 `enabled` 或频率字段的旧调用不覆盖。
+3. **边界不变**：冷却按每条规矩计算；发送失败不更新 `lastSentAt`；`nextRetryAt` 只限制自动 tick，手动 run-now 可绕退避但不绕冷却；静默期普通预警只保留一个 pending，高优仍立即发送，恢复未命中会清 pending 并重新武装。
+4. **前端**：频率设置内新增「持续命中时按冷却重复提醒」复选框与说明；保存复用 PUT，保存中禁用，失败展示后端错误并回拉服务端实际值，成功后按返回值刷新。
+
+## S7.8.3 测试结果
+
+- 核心 **385/385**：复选框默认关闭与说明、保存成功后勾选刷新、保存失败回显且不污染已保存值；S7.8.2 折叠 / 频率 / 本地时间断言保留。
+- 后端 **322/322**：默认关闭持续命中不重复、开启且超过冷却再次发送、未超冷却不发送、默认关闭手动仍受冷却、静默期 pending 不堆积且高优立即发送、布尔校验 / 持久化 / 重启恢复、PUT 与 GET 字段。
+- 浏览器 **43/43**：390×844 复选框默认不勾选，勾选保存后保持并提示「已开启」；375/390 无横向溢出；console error 0。
+
+## S7.8.3 修改文件清单
+
+- 修改：`campusmate/server/alert-patrol.js`、`campusmate/js/sync.js`、`campusmate/js/render.js`、`campusmate/js/app.js`、`campusmate/css/styles.css`、`campusmate/scripts/verify-core.cjs`、`campusmate/scripts/verify-server.cjs`、`campusmate/README.md`、`PROGRESS.md`、`HANDOFF.md`
+- 未改：`server/index.js`、`server/notify.js`、`server/push-scheduler.js`、`server/briefing.js`、QQ / 微信模块、`SCHEMA_VERSION`、依赖、数据库、`.env`、`server/data/`
+
+## S7.8.2 已实现内容（已提交 `a914350`）
 
 1. **频率可配置**：`alert-patrol.json` 新增 `intervalMinutes`（默认 5）/ `cooldownMinutes`（默认 30）；GET/PUT 返回并接受 1–1440 整数分钟；非法值 400 且不部分保存；非法持久化值回退默认并提示「运行配置已回退」；间隔变更平滑重建定时器且不立即巡检，原有去重与 lastSentAt 保留。
 2. **前端频率设置**：S7.8 区域新增两个数字输入（min=1 / max=1440 / step=1）与「保存频率设置」按钮，推荐文案「演示调试可设 1 分钟；日常建议 5–30 分钟巡检、30–180 分钟冷却」；前端先拦截非法值，服务端 400 原样展示；保存后用服务端返回值刷新输入与「每 N 分钟」文案。
@@ -71,7 +107,7 @@ S1–S7.8.2 已完成；S7.7 已提交为 `a46704e`，S7.8 + S7.8.1 已提交为
 2. 未配置飞书时打开开关应被拒绝并提示填写 `CAMPUSMATE_FEISHU_WEBHOOK`；配置后开启开关。
 3. 新增一条可触发规矩（如「本月生活费余额低于 300 元时高优提醒」）。自动 tick 第一次发现该规矩时**只建立基线**，不会把已命中的旧条件立刻推送。
 4. 「立即巡检并推送」是**手动操作**：会绕过「false→true 边沿」限制，但仍受冷却、DND 与发送失败退避约束。因此「重置巡检状态 → 立即巡检」不需要机械地点两次：重置后当前条件命中且不在冷却中时，手动巡检会直接尝试发送；发送失败会显示后端错误与「巡检失败（未影响本地账目）」，不会显示绿色成功提示。S7.8.2 起手动巡检可绕过失败退避立即重试，但成功后仍受冷却限制。
-5. 在「巡检间隔 / 预警冷却」中保存 1–1440 的整数分钟（演示可设 1 分钟），保存后输入框与「每 N 分钟」说明刷新；只点「开启自动巡检」不会覆盖已保存频率。
+5. 在「巡检间隔 / 预警冷却」中保存 1–1440 的整数分钟（演示可设 1 分钟），保存后输入框与「每 N 分钟」说明刷新；只点「开启自动巡检」不会覆盖已保存频率。需要持续提醒时勾选「持续命中时按冷却重复提醒」（默认关闭），保存后按服务端返回刷新。
 6. 点「手动检查可触发条件」后可用「收起结果 ▲ / 展开结果 ▼」折叠；重新检查或增删规矩后保留折叠选择。巡检时间按本机本地时区显示。
 7. 飞书 Webhook token 无效 / 签名错误时应显示「错误类型：config」与「飞书 Webhook 或签名配置无效，请检查 .env 后重启服务」，不再是 network。
 8. 把静默时段设为当前时间，普通预警应只记 pending；高优预警仍立即发送；离开静默后仍命中才补发。巡检使用**本机本地时间**判断 DND（与页面一致，不是 UTC）。

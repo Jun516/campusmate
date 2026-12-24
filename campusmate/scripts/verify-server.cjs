@@ -2889,14 +2889,18 @@ async function main() {
       'S7.8 立即巡检与重置去重都要求 confirm:true，成功后可清空去重状态'
     );
 
-    const putFreqC = await request(serverC.port, 'PUT', '/api/alerts/patrol', { intervalMinutes: 15, cooldownMinutes: 20 });
+    const putFreqC = await request(serverC.port, 'PUT', '/api/alerts/patrol', { intervalMinutes: 15, cooldownMinutes: 20, repeatWhileMatched: true });
     const putFreqBadC = await request(serverC.port, 'PUT', '/api/alerts/patrol', { intervalMinutes: 0 });
+    const putRepeatBadC = await request(serverC.port, 'PUT', '/api/alerts/patrol', { repeatWhileMatched: 'yes' });
     const statusFreqC = JSON.parse((await request(serverC.port, 'GET', '/api/alerts/patrol')).text);
     ok(
       putFreqC.status === 200 && JSON.parse(putFreqC.text).intervalMinutes === 15 &&
         JSON.parse(putFreqC.text).cooldownMinutes === 20 &&
+        JSON.parse(putFreqC.text).repeatWhileMatched === true &&
         putFreqBadC.status === 400 && JSON.parse(putFreqBadC.text).error.indexOf('1–1440') >= 0 &&
-        statusFreqC.intervalMinutes === 15 && statusFreqC.cooldownMinutes === 20,
+        putRepeatBadC.status === 400 &&
+        statusFreqC.intervalMinutes === 15 && statusFreqC.cooldownMinutes === 20 &&
+        statusFreqC.repeatWhileMatched === true,
       'S7.8.2 PUT 支持频率字段，非法值返回 400 且不覆盖已保存配置'
     );
 
@@ -2926,6 +2930,7 @@ async function main() {
     const badFreqMulti = freqPatrol.configure({ intervalMinutes: 3, cooldownMinutes: -1 });
     ok(
       freqDefault.intervalMinutes === 5 && freqDefault.cooldownMinutes === 30 &&
+        freqDefault.repeatWhileMatched === false &&
         badFreqZero.status === 400 && badFreqFloat.status === 400 &&
         badFreqString.status === 400 && badFreqBig.status === 400 &&
         badFreqMulti.status === 400 &&
@@ -2947,6 +2952,137 @@ async function main() {
     ok(
       onlyEnabled.status === 200 && onlyEnabled.data.intervalMinutes === 2 && onlyEnabled.data.cooldownMinutes === 10,
       'S7.8.2 只传 enabled 的旧调用不会覆盖已保存的频率'
+    );
+
+    /* ---------- S7.8.3 持续命中按冷却重复提醒 ---------- */
+    const badRepeat = freqPatrol.configure({ repeatWhileMatched: 'yes' });
+    const repeatSaved = freqPatrol.configure({ repeatWhileMatched: true });
+    const repeatReload = createAlertPatrol({ cfg: patrolCfg, store: patrolStore, send: patrolSendOk, now: () => patrolClock, dataFile: freqFile });
+    ok(
+      badRepeat.status === 400 && badRepeat.data.error.indexOf('布尔值') >= 0 &&
+        repeatSaved.status === 200 && repeatSaved.data.repeatWhileMatched === true &&
+        repeatReload.status().repeatWhileMatched === true &&
+        repeatReload.status().intervalMinutes === 2,
+      'S7.8.3 repeatWhileMatched 校验布尔值、持久化并在重启后恢复'
+    );
+
+    let repeatSends = 0;
+    const repeatPatrol = createAlertPatrol({
+      cfg: patrolCfg, store: patrolStore, now: () => patrolClock, cooldownMs: 60 * 1000,
+      dataFile: path.join(patrolDir, 'alert-patrol-repeat.json'),
+      send: () => { repeatSends += 1; return Promise.resolve({ status: 200, data: { ok: true } }); }
+    });
+    repeatPatrol.configure({ enabled: true, repeatWhileMatched: true });
+    patrolClock = new Date(2026, 4, 22, 9, 0).getTime();
+    patrolState.messenger.dnd = { start: '00:00', end: '00:00' };
+    patrolState.messenger.rules[0].condition = { metric: 'month_spent', operator: 'gt', threshold: 99999999, unit: 'cent', severity: 'normal', summary: '' };
+    await repeatPatrol.tick();
+    patrolState.messenger.rules[0].condition = { metric: 'month_spent', operator: 'gt', threshold: 100, unit: 'cent', severity: 'normal', summary: '' };
+    await repeatPatrol.tick();
+    patrolClock += 30 * 1000;
+    await repeatPatrol.tick();
+    ok(
+      repeatSends === 1 && repeatPatrol.status().lastSentAt !== '',
+      'S7.8.3 开启重复提醒后，未超过冷却仍不重复发送'
+    );
+
+    patrolClock += 40 * 1000;
+    await repeatPatrol.tick();
+    ok(repeatSends === 2, 'S7.8.3 开启重复提醒后，持续命中且超过冷却会再次发送');
+
+    const noRepeatPatrol = createAlertPatrol({
+      cfg: patrolCfg, store: patrolStore, now: () => patrolClock, cooldownMs: 60 * 1000,
+      dataFile: path.join(patrolDir, 'alert-patrol-norepeat.json'),
+      send: () => { repeatSends += 1; return Promise.resolve({ status: 200, data: { ok: true } }); }
+    });
+    noRepeatPatrol.configure({ enabled: true });
+    patrolState.messenger.rules[0].condition = { metric: 'month_spent', operator: 'gt', threshold: 99999999, unit: 'cent', severity: 'normal', summary: '' };
+    await noRepeatPatrol.tick();
+    patrolState.messenger.rules[0].condition = { metric: 'month_spent', operator: 'gt', threshold: 100, unit: 'cent', severity: 'normal', summary: '' };
+    await noRepeatPatrol.tick();
+    const sendsBeforeDefault = repeatSends;
+    const defaultManual = await noRepeatPatrol.runNow();
+    patrolClock += 5 * 60 * 1000;
+    await noRepeatPatrol.tick();
+    ok(
+      repeatSends === sendsBeforeDefault && defaultManual.counts.sent === 0,
+      'S7.8.3 默认关闭时持续命中超过冷却不重复发送，手动仍受成功冷却限制'
+    );
+
+    patrolState.messenger.dnd = { start: '10:00', end: '11:00' };
+    patrolClock = new Date(2026, 4, 22, 10, 10).getTime();
+    patrolState.messenger.rules[0].condition = { metric: 'month_spent', operator: 'gt', threshold: 99999999, unit: 'cent', severity: 'normal', summary: '' };
+    await repeatPatrol.tick();
+    patrolState.messenger.rules[0].condition = { metric: 'month_spent', operator: 'gt', threshold: 100, unit: 'cent', severity: 'normal', summary: '' };
+    await repeatPatrol.tick();
+    patrolClock += 30 * 1000;
+    await repeatPatrol.tick();
+    const dndPendingStatus = repeatPatrol.status();
+    patrolClock += 40 * 1000;
+    patrolState.messenger.rules[0].condition = { metric: 'month_spent', operator: 'gt', threshold: 100, unit: 'cent', severity: 'high', summary: '' };
+    const highRepeat = await repeatPatrol.tick();
+    ok(
+      dndPendingStatus.pendingCount === 1 && highRepeat.counts.sent === 1,
+      'S7.8.3 普通预警静默期只记一个 pending 不重复堆积，高优仍立即发送'
+    );
+
+    /* ---------- S7.8.4 首次基线不被重复提醒绕过 ---------- */
+    let baselineSends = 0;
+    const baselineSend = () => { baselineSends += 1; return Promise.resolve({ status: 200, data: { ok: true } }); };
+    const baselinePatrol = createAlertPatrol({
+      cfg: patrolCfg, store: patrolStore, now: () => patrolClock, cooldownMs: 2 * 60000,
+      dataFile: path.join(patrolDir, 'alert-patrol-baseline.json'), send: baselineSend
+    });
+    baselinePatrol.configure({ enabled: true, repeatWhileMatched: true });
+    patrolClock = new Date(2026, 4, 23, 9, 0).getTime();
+    patrolState.messenger.dnd = { start: '00:00', end: '00:00' };
+    patrolState.messenger.rules[0].condition = { metric: 'month_spent', operator: 'gt', threshold: 100, unit: 'cent', severity: 'normal', summary: '' };
+    const firstBaseline = await baselinePatrol.tick();
+    ok(
+      baselineSends === 0 && firstBaseline.baseline === true && firstBaseline.counts.sent === 0,
+      'S7.8.4 repeatWhileMatched 开启时，首次命中也只建立基线不发送'
+    );
+
+    baselinePatrol.resetDedupe();
+    const resetBaseline = await baselinePatrol.tick();
+    ok(
+      baselineSends === 0 && resetBaseline.baseline === true,
+      'S7.8.4 resetDedupe 后第一次自动 tick 仍只建立基线'
+    );
+
+    patrolClock += 60 * 1000;
+    await baselinePatrol.tick();
+    ok(baselineSends === 0, 'S7.8.4 基线规则未达到冷却时间不重复发送');
+
+    patrolClock += 60 * 1000;
+    const afterBaselineCooldown = await baselinePatrol.tick();
+    ok(
+      baselineSends === 1 && afterBaselineCooldown.counts.sent === 1,
+      'S7.8.4 基线规则达到冷却且持续命中后才会按冷却重复发送'
+    );
+
+    patrolClock += 3 * 60 * 1000;
+    patrolState.messenger.rules[0].condition = { metric: 'month_spent', operator: 'gt', threshold: 99999999, unit: 'cent', severity: 'normal', summary: '' };
+    await baselinePatrol.tick();
+    patrolState.messenger.rules[0].condition = { metric: 'month_spent', operator: 'gt', threshold: 100, unit: 'cent', severity: 'normal', summary: '' };
+    await baselinePatrol.tick();
+    ok(baselineSends === 2, 'S7.8.4 基线后先恢复 false 再穿越，仍按新事件发送');
+
+    let manualBaselineSends = 0;
+    const manualBaselinePatrol = createAlertPatrol({
+      cfg: patrolCfg, store: patrolStore, now: () => patrolClock, cooldownMs: 5 * 60000,
+      dataFile: path.join(patrolDir, 'alert-patrol-baseline-manual.json'),
+      send: () => { manualBaselineSends += 1; return Promise.resolve({ status: 200, data: { ok: true } }); }
+    });
+    manualBaselinePatrol.configure({ enabled: true, repeatWhileMatched: true });
+    patrolClock = new Date(2026, 4, 23, 11, 0).getTime();
+    await manualBaselinePatrol.tick();
+    const manualBaselineFirst = await manualBaselinePatrol.runNow();
+    const manualBaselineSecond = await manualBaselinePatrol.runNow();
+    ok(
+      manualBaselineFirst.counts.sent === 1 && manualBaselineSecond.counts.sent === 0 &&
+        manualBaselineSends === 1,
+      'S7.8.4 基线规则可手动立即发送，但冷却内再次手动不发送'
     );
 
     const corruptFile = path.join(patrolDir, 'alert-patrol-corrupt.json');

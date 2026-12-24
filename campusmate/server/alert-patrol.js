@@ -53,6 +53,7 @@ function emptyData() {
     enabled: false,
     intervalMinutes: 5,
     cooldownMinutes: 30,
+    repeatWhileMatched: false,
     lastRunAt: "",
     lastSentAt: "",
     lastErrorKind: "",
@@ -121,7 +122,8 @@ function createAlertPatrol(options) {
       output[id] = {
         lastMatched: item.lastMatched === true,
         lastSentAt: String(item.lastSentAt || "").slice(0, 40),
-        pendingSince: String(item.pendingSince || "").slice(0, 40)
+        pendingSince: String(item.pendingSince || "").slice(0, 40),
+        baselineAt: String(item.baselineAt || "").slice(0, 40)
       };
     });
     return output;
@@ -142,6 +144,7 @@ function createAlertPatrol(options) {
         enabled: parsed.enabled === true,
         intervalMinutes: interval === null ? 5 : interval,
         cooldownMinutes: cooldown === null ? 30 : cooldown,
+        repeatWhileMatched: parsed.repeatWhileMatched === true,
         lastRunAt: String(parsed.lastRunAt || "").slice(0, 40),
         lastSentAt: String(parsed.lastSentAt || "").slice(0, 40),
         lastErrorKind: String(parsed.lastErrorKind || ""),
@@ -171,6 +174,7 @@ function createAlertPatrol(options) {
         enabled: data.enabled,
         intervalMinutes: data.intervalMinutes,
         cooldownMinutes: data.cooldownMinutes,
+        repeatWhileMatched: data.repeatWhileMatched,
         lastRunAt: data.lastRunAt,
         lastSentAt: data.lastSentAt,
         lastErrorKind: data.lastErrorKind,
@@ -228,6 +232,7 @@ function createAlertPatrol(options) {
       serverTime: iso(now.getTime()),
       intervalMinutes: data.intervalMinutes,
       cooldownMinutes: data.cooldownMinutes,
+      repeatWhileMatched: data.repeatWhileMatched,
       lastRunAt: data.lastRunAt,
       lastSentAt: data.lastSentAt,
       lastErrorKind: configFallback && !data.lastErrorKind ? "config-fallback" : data.lastErrorKind,
@@ -257,6 +262,7 @@ function createAlertPatrol(options) {
     }
     const hasInterval = Object.prototype.hasOwnProperty.call(input, "intervalMinutes");
     const hasCooldown = Object.prototype.hasOwnProperty.call(input, "cooldownMinutes");
+    const hasRepeat = Object.prototype.hasOwnProperty.call(input, "repeatWhileMatched");
     const interval = hasInterval ? parseMinutes(input.intervalMinutes) : null;
     const cooldown = hasCooldown ? parseMinutes(input.cooldownMinutes) : null;
     if (hasInterval && interval === null) {
@@ -264,6 +270,9 @@ function createAlertPatrol(options) {
     }
     if (hasCooldown && cooldown === null) {
       return { status: 400, data: { ok: false, error: "预警冷却必须是 1–1440 之间的整数分钟" } };
+    }
+    if (hasRepeat && typeof input.repeatWhileMatched !== "boolean") {
+      return { status: 400, data: { ok: false, error: "repeatWhileMatched 必须是布尔值" } };
     }
     const nextEnabled = typeof input.enabled === "boolean" ? input.enabled : data.enabled;
     if (nextEnabled && !feishuConfigured()) {
@@ -280,6 +289,7 @@ function createAlertPatrol(options) {
     data.enabled = nextEnabled;
     if (hasInterval) data.intervalMinutes = interval;
     if (hasCooldown) data.cooldownMinutes = cooldown;
+    if (hasRepeat) data.repeatWhileMatched = input.repeatWhileMatched;
     configFallback = false;
     if (!persist()) {
       return {
@@ -387,16 +397,20 @@ function createAlertPatrol(options) {
     const ruleById = {};
     rules.forEach((rule) => { ruleById[rule.id] = rule; });
 
-    // 第一次看到某条规矩时只建立基线，避免启动即轰炸。
+    // 第一次看到某条规矩时只建立基线，避免启动即轰炸（repeatWhileMatched 也不能绕过）。
     let baselineOnly = false;
+    const baselineIds = {};
     candidateIds.forEach((id) => {
       if (data.rules[id]) return;
       const result = resultById[id];
       data.rules[id] = {
         lastMatched: Boolean(result && result.matched),
         lastSentAt: "",
-        pendingSince: ""
+        pendingSince: "",
+        // 只有基线时就命中的规则需要从基线开始算冷却；基线未命中时后续穿越属于新事件。
+        baselineAt: result && result.matched ? iso(nowValue) : ""
       };
+      baselineIds[id] = true;
       baselineOnly = true;
     });
 
@@ -411,23 +425,34 @@ function createAlertPatrol(options) {
       const result = resultById[id];
       const tracker = data.rules[id];
       const matched = Boolean(result && result.matched);
+      // 本轮刚建立的基线：自动 tick 无论是否开启重复提醒都只记状态，不发送。
+      if (baselineIds[id] && !manual) {
+        counts.skipped += 1;
+        if (matched) counts.matched += 1;
+        return;
+      }
       if (!matched) {
-        // 恢复未命中：清 pending 并重新武装；保留 lastSentAt 让冷却继续生效，避免阈值边缘来回横跳轰炸。
+        // 恢复未命中：清 pending 并重新武装；首次基线未发送时清掉 baselineAt，让新穿越按新事件处理。
         tracker.lastMatched = false;
         tracker.pendingSince = "";
+        if (!tracker.lastSentAt) tracker.baselineAt = "";
         counts.skipped += 1;
         return;
       }
       counts.matched += 1;
       const high = condition.severity === "high";
       const lastSentMs = tracker.lastSentAt ? Date.parse(tracker.lastSentAt) : 0;
-      const cooldownOk = !lastSentMs || !Number.isFinite(lastSentMs) || nowValue - lastSentMs >= cooldownValueMs();
+      const baselineMs = tracker.baselineAt ? Date.parse(tracker.baselineAt) : 0;
+      // 自动 tick 对「从未发送过」的基线规则从 baselineAt 开始算冷却；手动只认 lastSentAt，保证基线规则可立即手测。
+      const readySince = manual ? lastSentMs : lastSentMs || baselineMs;
+      const cooldownOk = !readySince || !Number.isFinite(readySince) || nowValue - readySince >= cooldownValueMs();
       const edge = !tracker.lastMatched || Boolean(tracker.pendingSince);
       if (!cooldownOk) {
         counts.cooldown += 1;
         return;
       }
-      if (!manual && !edge) {
+      // S7.8.3：开启 repeatWhileMatched 后，持续命中且已过冷却也允许自动重复提醒。
+      if (!manual && !edge && !data.repeatWhileMatched) {
         counts.skipped += 1;
         return;
       }
@@ -458,6 +483,7 @@ function createAlertPatrol(options) {
           tracker.lastSentAt = iso(nowValue);
           tracker.lastMatched = true;
           tracker.pendingSince = "";
+          tracker.baselineAt = "";
         });
         data.lastSentAt = iso(nowValue);
         data.lastErrorKind = "";
@@ -535,6 +561,7 @@ function createAlertPatrol(options) {
         enabled: data.enabled,
         intervalMinutes: data.intervalMinutes,
         cooldownMinutes: data.cooldownMinutes,
+        repeatWhileMatched: data.repeatWhileMatched,
         lastRunAt: data.lastRunAt,
         lastSentAt: data.lastSentAt,
         lastErrorKind: data.lastErrorKind,

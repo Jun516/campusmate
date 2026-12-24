@@ -1802,6 +1802,7 @@
     if (!CM.sync || typeof CM.sync.saveAlertPatrol !== "function") return;
     var intervalInput = form && form.querySelector ? form.querySelector("#patrolInterval") : null;
     var cooldownInput = form && form.querySelector ? form.querySelector("#patrolCooldown") : null;
+    var repeatInput = form && form.querySelector ? form.querySelector("#patrolRepeat") : null;
     var interval = CM.model.parsePatrolMinutes(intervalInput ? intervalInput.value : "");
     var cooldown = CM.model.parsePatrolMinutes(cooldownInput ? cooldownInput.value : "");
     if (interval === null || cooldown === null) {
@@ -1810,16 +1811,19 @@
       render();
       return;
     }
-    CM.sync.saveAlertPatrol(interval, cooldown).then(function (res) {
+    CM.sync.saveAlertPatrol(interval, cooldown, Boolean(repeatInput && repeatInput.checked)).then(function (res) {
       if (!res.ok) {
         CM.sync.setAlertPatrolNotice("频率设置未保存：" + res.error, "error");
         toast("频率设置保存失败");
+        // 失败后拉取服务端实际值，避免页面停留在用户刚输入的未保存值。
+        loadAlertPatrol();
         render();
         return;
       }
       var ui = CM.sync.getAlertPatrolUi();
       CM.sync.setAlertPatrolNotice(
-        "已保存：每 " + ui.intervalMinutes + " 分钟巡检、冷却 " + ui.cooldownMinutes + " 分钟。",
+        "已保存：每 " + ui.intervalMinutes + " 分钟巡检、冷却 " + ui.cooldownMinutes + " 分钟" +
+          (ui.repeatWhileMatched ? "、持续命中重复提醒已开启。" : "、持续命中不重复提醒。"),
         "ok"
       );
       toast("频率设置已保存");
