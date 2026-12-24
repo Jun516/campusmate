@@ -2816,6 +2816,44 @@ assert(
   );
   CM.sync._configure({ available: false });
 
+  /* ---------- S7.8.5 新增可触发规则后的巡检提示 ---------- */
+  const hintUiReady = { available: true, enabled: true, feishuConfigured: true, repeatWhileMatched: false };
+  const hintReadyText = CM.render.newRulePatrolHint(hintUiReady, 'ready');
+  const hintRepeatText = CM.render.newRulePatrolHint(
+    { available: true, enabled: true, feishuConfigured: true, repeatWhileMatched: true }, 'ready'
+  );
+  assert(
+    hintReadyText.indexOf('新规则会在下一次自动巡检时建立基线') >= 0 &&
+      hintReadyText.indexOf('立即巡检并推送') >= 0 &&
+      hintReadyText.indexOf('持续命中重复提醒') < 0 &&
+      hintRepeatText.indexOf('持续命中重复提醒开启时，达到冷却后也会自动提醒') >= 0 &&
+      CM.render.newRulePatrolHint(hintUiReady, 'note') === '' &&
+      CM.render.newRulePatrolHint(hintUiReady, 'failed') === '' &&
+      CM.render.newRulePatrolHint({ available: false, enabled: true, feishuConfigured: true }, 'ready') === '' &&
+      CM.render.newRulePatrolHint({ available: true, enabled: false, feishuConfigured: true }, 'ready') === '' &&
+      CM.render.newRulePatrolHint({ available: true, enabled: true, feishuConfigured: false }, 'ready') === '',
+    'S7.8.5 只有巡检开启、飞书已配置且规则 ready 时才生成一次性提示'
+  );
+
+  CM.render.renderAll(collapseState, {
+    ruleUi: { busy: false, busyId: '', results: null, patrolHint: hintRepeatText }
+  });
+  const hintHtml = fakePanels['panel-messenger'].innerHTML;
+  CM.render.renderAll(collapseState, {
+    ruleUi: { busy: false, busyId: '', results: null, patrolHint: '' }
+  });
+  const hintDismissedHtml = fakePanels['panel-messenger'].innerHTML;
+  assert(
+    hintHtml.indexOf('id="patrolNewRuleHint"') >= 0 &&
+      hintHtml.indexOf('id="patrolHintDismiss"') >= 0 &&
+      hintHtml.indexOf('知道了') >= 0 &&
+      hintHtml.indexOf('新规则会在下一次自动巡检时建立基线') >= 0 &&
+      hintHtml.indexOf('id="ruleForm"') < hintHtml.indexOf('id="patrolNewRuleHint"') &&
+      hintHtml.indexOf('id="patrolNewRuleHint"') < hintHtml.indexOf('class="rule-list"') &&
+      hintDismissedHtml.indexOf('id="patrolNewRuleHint"') < 0,
+    'S7.8.5 提示位于规矩表单之后、列表之前，关闭后重新 render 不复活'
+  );
+
   console.log(`\n${passed} assertions passed`);
 })().catch((err) => {
   console.error('FAILED', err && err.stack ? err.stack : err);

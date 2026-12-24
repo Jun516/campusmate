@@ -1,25 +1,49 @@
-# 当前交接：S7.8.4 首次基线不被重复提醒绕过（等待提交）
+# 当前交接：S7.8.5.1 新规则巡检提示位置调整（等待提交）
 
 > 每个新 TRAE 对话开始时，先完整阅读 `PROGRESS.md`、本文件和 `campusmate/README.md`。
 
 ## 一句话状态
 
-S1–S7.8.4 已完成；S7.7 `a46704e`、S7.8 + S7.8.1 `6a83e03`、S7.8.2 `a914350` 已提交，**S7.8.3 + S7.8.4 基于 `a914350` 改在工作区未提交**。复跑核心 **385/385**、后端 **328/328**、浏览器 `selfCheck` **43/43**（1440×900 与 390×844，无横向溢出，console error 0）。
+S1–S7.8.5.1 已完成；S7.7 `a46704e`、S7.8 + S7.8.1 `6a83e03`、S7.8.2 `a914350`、S7.8.4 `13f95e2` 已提交，**S7.8.5 + S7.8.5.1 基于 `13f95e2` 改在工作区未提交**。复跑核心 **387/387**、后端 **328/328**、浏览器 `selfCheck` **43/43**（390×844，无横向溢出，console error 0）。
 
 ## 当前基线
 
-- Git 提交基线：`a914350`（S7.8.2）；S7.8.3 / S7.8.4 改动位于工作区，未 `git add` / `commit`；`scripts/qq-listen-openid.cjs` 与各阶段截图仍为未跟踪文件。
-- 存档：单 Key `campusmate_trae_v1_state`，`schemaVersion=6`（S7.8.4 未改 schema / 数据库表 / 依赖；运行态只写 `server/data/alert-patrol.json`，该目录已被 Git 忽略）。
+- Git 提交基线：`13f95e2`（S7.8.4）；S7.8.5 改动位于工作区，未 `git add` / `commit`；`scripts/qq-listen-openid.cjs` 与各阶段截图仍为未跟踪文件。
+- 存档：单 Key `campusmate_trae_v1_state`，`schemaVersion=6`（S7.8.5 只加前端内存提示，未改 schema / 数据库表 / 依赖）。
 - 并发控制：服务端单调 `revision`（SQLite `state_meta` 表 / JSON 外层），`PUT /api/state` 走 `baseRevision` 乐观锁，旧 revision 返回 **409**；巡检只读 state，不推进 revision。
 - 真实推送渠道：**飞书 / QQ**；S7.1 定时调度、S7.5 简报规矩、S7.5.1/S7.5.2 解锁逻辑未改动。S7.8 自动巡检只接飞书，QQ / 微信不参与。
-- 微信：真实双向能力只通过传令鸟页「微信双向网关（实验）」卡片，默认关闭；S7.8.4 未改微信 / QQ / 飞书协议、账本分类、日记心情。
+- 微信：真实双向能力只通过传令鸟页「微信双向网关（实验）」卡片，默认关闭；S7.8.5 未改微信 / QQ / 飞书协议、账本分类、日记心情。
 - 自动化基线：
-  - `node campusmate/scripts/verify-core.cjs` → **385/385 PASS**
+  - `node campusmate/scripts/verify-core.cjs` → **387/387 PASS**
   - `node campusmate/scripts/verify-server.cjs` → **328/328 PASS**
-  - 浏览器 `CM.debug.selfCheck()` → **43/43 PASS**（1440×900 与 390×844：390 时 scrollWidth=375、innerWidth=390；console error 0、未捕获异常 0）
-- **`server/alert-patrol.js`、`js/*`、`css/styles.css` 均变更**：必须重启 `node server/index.js`，网页端再强制刷新（Ctrl+F5）。
+  - 浏览器 `CM.debug.selfCheck()` → **43/43 PASS**（390 时 scrollWidth=375、innerWidth=390；console error 0、未捕获异常 0）
+- **`js/render.js`、`js/app.js`、`css/styles.css` 变更**：刷新网页（Ctrl+F5）即可；若本机 Node 服务未重启过 S7.8.4，需先重启 `node server/index.js`。
 
-## S7.8.4 已实现内容（待提交）
+## S7.8.5 已实现内容（待提交）
+
+1. **一次性提示**：巡检 `available && enabled`、飞书已配置、新增规矩识别为 `ready` 时，在规矩表单下方、规矩列表上方显示「新规则会在下一次自动巡检时建立基线；若想立即验证，可点击下方‘立即巡检并推送’。」；`repeatWhileMatched` 开启时追加冷却提醒说明。S7.8.5.1 将提示从自动巡检卡片内移出，避免规则多或结果展开时不在视口。
+2. **关闭与状态**：只有「知道了」按钮，点击清空内存 `app.rules.patrolHint` 并重新 render；不写 localStorage、不升级 schema，刷新不恢复。
+3. **边界**：巡检关闭 / 飞书未配置 / note / failed 均不显示；不新增接口、不调用 resetDedupe、不自动发送、不改变「立即巡检并推送」位置与行为。
+
+## S7.8.5 测试结果
+
+- 核心 **387/387**：提示生成条件、repeat 追加句、note/failed/未启用/未配置/后端不可用不生成、渲染「知道了」、关闭后 render 不复活。
+- 后端 **328/328**（未改服务端）。
+- 浏览器 390×844：开启巡检后新增 ready 规矩出现提示，点击「知道了」消失；`selfCheck 43/43`、console error 0、375/390 无横向溢出。
+- `git diff --check` → 退出码 0。
+
+### S7.8.5.1 位置调整
+
+- 仅改 `js/render.js`：`#patrolNewRuleHint` 从 S7.8 巡检卡片内移到 `#ruleForm` 之后、`.rule-list` 之前；文案、`role="status"`、「知道了」关闭、内存态与显示条件不变，关闭仍复用 `app.js` 事件委托。
+- `css/styles.css` 仅把 `.patrol-newhint` 外边距调整为 `6px 0 8px`。
+- `verify-core.cjs` 增加渲染顺序断言；核心 **387/387**、后端 **328/328**。
+
+## S7.8.5 修改文件清单
+
+- 修改：`campusmate/js/render.js`、`campusmate/js/app.js`、`campusmate/css/styles.css`、`campusmate/scripts/verify-core.cjs`、`campusmate/README.md`、`PROGRESS.md`、`HANDOFF.md`
+- 未改：服务端巡检逻辑、`server/data/`、QQ / 微信、S7.1 调度、`SCHEMA_VERSION`、依赖、数据库、`.env`
+
+## S7.8.4 已实现内容（已提交 `13f95e2`）
 
 1. **首次基线优先于重复提醒**：`patrol()` 用本轮 `baselineIds` 标记第一次发现的规则（含 `resetDedupe` 后），自动 tick 无论 `repeatWhileMatched` 是否开启都只记状态、不发送；手动 run-now 不受此限制。
 2. **冷却起算**：规则运行态新增 `baselineAt`（仅调度用，写入 `alert-patrol.json`，Git 忽略）。基线时就命中的规则从 `baselineAt` 起算冷却，避免 interval=1 / cooldown=30 时下一分钟就重复；基线未命中的规则不带 `baselineAt`，后续穿越立即按新事件发送。

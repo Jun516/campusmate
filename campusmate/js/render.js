@@ -967,6 +967,8 @@
     var ruleResults = Array.isArray(ruleUi.results) ? ruleUi.results : null;
     // S7.8.2：手动检查结果折叠只存在前端内存。
     var resultsCollapsed = Boolean(ruleUi.resultsCollapsed);
+    // S7.8.5：新增可触发规矩后的一次性巡检提示（仅当前页面内存）。
+    var patrolNewHint = ruleUi.patrolHint ? String(ruleUi.patrolHint) : "";
     // S7.8：自动巡检只展示脱敏运行态（不含 Webhook / 密钥）。
     var patrolUi = CM.sync && CM.sync.getAlertPatrolUi ? CM.sync.getAlertPatrolUi() : {
       available: false, loaded: false, enabled: false, feishuConfigured: false,
@@ -1144,6 +1146,12 @@
           '<button type="submit" class="px-btn" id="ruleAddBtn"' + (ruleBusy ? " disabled" : "") + ">" +
             (ruleBusy ? "识别中…" : "添加") + "</button>" +
         "</form>" +
+        (patrolNewHint
+          ? '<div class="patrol-newhint" id="patrolNewRuleHint" role="status">' +
+            "<span>" + esc(patrolNewHint) + "</span>" +
+            '<button type="button" class="mini-btn" id="patrolHintDismiss" aria-label="关闭新规则巡检提示">知道了</button>' +
+            "</div>"
+          : "") +
         '<ul class="rule-list" data-scroll-key="rules">' + (ruleRows || '<li class="empty-note">暂无规矩</li>') + "</ul>" +
         '<div class="alert-actions"><button type="button" class="px-btn" id="alertCheckBtn">手动检查可触发条件</button>' +
           (ruleResults
@@ -1697,6 +1705,15 @@
       " " + pad(d.getHours()) + ":" + pad(d.getMinutes());
   }
 
+  // S7.8.5：新增 ready 规则且自动巡检可用时，显示一次性巡检提示文案。
+  function newRulePatrolHint(ui, parseStatus) {
+    if (!ui || !ui.available || !ui.enabled || !ui.feishuConfigured) return "";
+    if (parseStatus !== "ready") return "";
+    var text = "新规则会在下一次自动巡检时建立基线；若想立即验证，可点击下方‘立即巡检并推送’。";
+    if (ui.repeatWhileMatched) text += " 持续命中重复提醒开启时，达到冷却后也会自动提醒。";
+    return text;
+  }
+
   CM.render = {
     renderAll: renderAll,
     syncErrorView: syncErrorView,
@@ -1706,6 +1723,7 @@
     briefLines: briefLines,
     briefRuleLines: briefRuleLines,
     formatLocalMinute: formatLocalMinute,
+    newRulePatrolHint: newRulePatrolHint,
     WECHAT_CARD_NOTE: WECHAT_CARD_NOTE,
     wechatPhaseLabel: wechatPhaseLabel,
     wechatHintText: wechatHintText,

@@ -3148,3 +3148,23 @@ ul { margin: 0; padding: 0; list-style: none; }
   .patrol-repeat { width: 100%; }
   .patrol-repeat span { word-break: break-word; }
 }
+
+/* ---------- S7.8.5 新规则巡检提示 ---------- */
+.patrol-newhint {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  justify-content: space-between;
+  margin: 6px 0 8px;
+  padding: 8px 10px;
+  border: 1px dashed rgba(126, 224, 176, 0.45);
+  border-radius: 8px;
+  font-size: 12px;
+  line-height: 1.55;
+}
+.patrol-newhint span { flex: 1 1 240px; min-width: 0; word-break: break-word; }
+@media (max-width: 560px) {
+  .patrol-newhint { flex-direction: column; align-items: stretch; }
+  .patrol-newhint .mini-btn { align-self: flex-end; }
+}

@@ -1433,3 +1433,39 @@
 
 1. `baselineAt` 只用于冷却起算，不改变「首次基线不发送」的语义。
 2. 手动 run-now 仍受成功冷却、DND 与失败退避限制，不能用于绕过冷却连续轰炸。
+
+---
+
+## S7.8.5 新增可触发规则后的巡检提示
+
+### 已实现
+
+1. **一次性提示**：`CM.render.newRulePatrolHint(ui, parseStatus)` 仅在自动巡检 `available && enabled`、`feishuConfigured` 且新增规矩 `parseStatus="ready"` 时返回文案；开启 `repeatWhileMatched` 时追加「持续命中重复提醒开启时，达到冷却后也会自动提醒。」
+2. **前端展示**：提示渲染在规矩表单与列表之间（`#patrolNewRuleHint`，S7.8.5.1 从巡检卡片内移出），只有「知道了」关闭入口；关闭仅清空内存 `app.rules.patrolHint`，重新 render 不复活，刷新不恢复。
+3. **边界**：巡检关闭、飞书未配置或规则为 `note` / `failed` 时不显示；不新增接口、不调用 `resetDedupe`、不自动发送飞书、不改变「立即巡检并推送」按钮位置与行为，不写 localStorage、不升级 `SCHEMA_VERSION`。
+
+### 测试
+
+- `node campusmate/scripts/verify-core.cjs` → **387/387 PASS**（新增：ready + 巡检可用才生成提示、repeat 追加句、note / failed / 未启用 / 未配置 / 后端不可用均不生成、渲染含「知道了」、关闭后重新 render 不复活）。
+- `node campusmate/scripts/verify-server.cjs` → **328/328 PASS**（本轮未改服务端）。
+- 浏览器（390×844，无头 Chrome，未真实请求飞书）：开启巡检后新增 ready 规矩出现提示与「知道了」，点击后消失；`selfCheck 43/43`、console error 0、`scrollWidth 375 / innerWidth 390`。
+- `git diff --check` → 退出码 0（仅 LF→CRLF 提示，无 EOF 空行）。
+
+### 修改文件（S7.8.5）
+
+- 修改：`campusmate/js/render.js`、`campusmate/js/app.js`、`campusmate/css/styles.css`、`campusmate/scripts/verify-core.cjs`、`campusmate/README.md`、`PROGRESS.md`、`HANDOFF.md`
+- 未改：服务端巡检逻辑、`server/data/`、QQ / 微信、S7.1 调度、`SCHEMA_VERSION`、依赖、数据库、`.env`
+
+### 已知限制
+
+1. 提示只在当前页面内存，刷新或关闭标签页后不恢复。
+2. 提示不自动触发巡检，也不替代「立即巡检并推送」的手动操作。
+
+---
+
+## S7.8.5.1 调整新规则巡检提示位置
+
+- 只改 `js/render.js` 的挂载位置：`#patrolNewRuleHint` 从 S7.8 自动巡检卡片内移出，放到 `#ruleForm` 之后、`.rule-list` 之前，规则多或手动检查结果展开时新增后也能立即看到。
+- 文案、`role="status"`、`#patrolHintDismiss`、「知道了」关闭、内存态与显示条件均不变；关闭仍复用 `app.js` 事件委托，不新增按钮、不改服务端。
+- 样式复用 `.patrol-newhint`，仅把外边距调整为表单下方（`margin: 6px 0 8px`）。
+- 测试：`verify-core.cjs` 增加渲染顺序断言（`#ruleForm` < `#patrolNewRuleHint` < `.rule-list`），关闭后仍不复活；核心 **387/387**、后端 **328/328**、`git diff --check` 通过。

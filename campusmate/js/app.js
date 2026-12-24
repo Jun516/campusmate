@@ -13,7 +13,7 @@
     // S7.3：账本月份浏览（null 表示跟随真实当前月），只存在前端会话内存。
     ledgerMonth: null,
     // S7.7：规矩识别中状态与手动检查结果，只存在前端会话内存，不写入存档。
-    rules: { busy: false, busyId: "", results: null, resultsCollapsed: false }
+    rules: { busy: false, busyId: "", results: null, resultsCollapsed: false, patrolHint: "" }
   };
 
   // S7.3：任务折叠状态只保存在前端会话内存，不写入存档，刷新后默认展开。
@@ -1634,6 +1634,8 @@
         var suffix = fields.parseStatus === "ready"
           ? "，已识别为可触发条件"
           : fields.parseStatus === "failed" ? "，识别失败已先保存为备注" : "，已作为备注保存";
+        // S7.8.5：新增可触发规则后的一次性提示（仅内存，刷新不恢复）。
+        app.rules.patrolHint = CM.render.newRulePatrolHint(CM.sync.getAlertPatrolUi(), fields.parseStatus);
         commitWrite({
           undo: { label: "规矩 · 新增", ops: [{ kind: "rule-remove", id: result.rule.id }] },
           revealInList: "rules",
@@ -4604,6 +4606,13 @@
         if (target.closest("#alertResultsToggle")) {
           event.preventDefault();
           onAlertResultsToggle();
+          return;
+        }
+
+        if (target.closest("#patrolHintDismiss")) {
+          event.preventDefault();
+          app.rules.patrolHint = "";
+          render();
           return;
         }
 
