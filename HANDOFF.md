@@ -1,25 +1,62 @@
-# 当前交接：S7.5 启用规矩进入每日简报已完成，等待复验提交
+# 当前交接：S7.5.1 今日定时锁提示与测试解锁已完成，等待提交
 
 > 每个新 TRAE 对话开始时，先完整阅读 `PROGRESS.md`、本文件和 `campusmate/README.md`。
 
 ## 一句话状态
 
-S1–S7.5 已完成；S6.4 `1f0b46a`、S6.5 `822437f`、S6.6 + S6.6.1 `bdb26d4`、S6.6.3 `4f53ee3`、S7.1 `1a3c581`、S7.3 `67b170a`、S7.4 `0acb7e4`、S7.4.1 `bf29dd7` 已提交；S7.5 基于 `bf29dd7` 改在工作区未提交。S7.5 复跑核心 **334/334**、后端 **255/255**、浏览器自检 **43/43**（390×844 与 1440×900，无横向溢出，console error 0）。2026-12-24 13:17 手动飞书测试/简报成功，13:20:26 本机定时发送成功。
+S1–S7.5.1 已完成；S6.4 `1f0b46a`、S6.5 `822437f`、S6.6 + S6.6.1 `bdb26d4`、S6.6.3 `4f53ee3`、S7.1 `1a3c581`、S7.3 `67b170a`、S7.4 `0acb7e4`、S7.4.1 `bf29dd7`、S7.5 `0632a09` 已提交；S7.5.1 基于 `0632a09` 改在工作区未提交。复跑核心 **343/343**、后端 **270/270**、浏览器自检 **43/43**（1440×900 与 390×844，无横向溢出，console error 0）。
 
 ## 当前基线
 
-- Git 父提交：`bf29dd7`（S7.4.1）；S7.5 改动位于工作区，未 `git add` / `commit`；`scripts/qq-listen-openid.cjs` 与各阶段截图仍为未跟踪文件。
-- 存档：单 Key `campusmate_trae_v1_state`，`schemaVersion=6`（S7.5 未改 schema 与字段，只改简报正文与页面文案）。
-- 并发控制：服务端单调 `revision`（SQLite `state_meta` 表 / JSON 外层），`PUT /api/state` 走 `baseRevision` 乐观锁，旧 revision 返回 **409**；S7.5 未触碰。
-- 真实推送渠道：**飞书 / QQ**；S7.1 的飞书本机定时调度逻辑（时间、当天去重、失败退避、run-now 语义）未改动，QQ 仍手动。
-- 微信：真实双向能力只通过传令鸟页「微信双向网关（实验）」卡片，默认关闭；S7.5 未改微信 / QQ / 飞书协议、账本分类、日记心情、任务折叠。
+- Git 父提交：`0632a09`（S7.5）；S7.5.1 改动位于工作区，未 `git add` / `commit`；`scripts/qq-listen-openid.cjs` 与各阶段截图仍为未跟踪文件。
+- 存档：单 Key `campusmate_trae_v1_state`，`schemaVersion=6`（S7.5.1 未改 schema、字段、数据库表，未加 npm 依赖）。
+- 并发控制：服务端单调 `revision`（SQLite `state_meta` 表 / JSON 外层），`PUT /api/state` 走 `baseRevision` 乐观锁，旧 revision 返回 **409**；S7.5.1 未触碰。
+- 真实推送渠道：**飞书 / QQ**；S7.1 的飞书本机定时调度（时间、当天去重、失败退避、run-now 语义）未改动，S7.5.1 只增加状态解释与显式解锁。QQ 仍手动。
+- 微信：真实双向能力只通过传令鸟页「微信双向网关（实验）」卡片，默认关闭；S7.5.1 未改微信 / QQ / 飞书协议、账本分类、日记心情、S7.6 预警解析。
 - 自动化基线：
-  - `node campusmate/scripts/verify-core.cjs` → **334/334 PASS**
-  - `node campusmate/scripts/verify-server.cjs` → **255/255 PASS**
-  - 浏览器 `CM.debug.selfCheck()` → **43/43 PASS**（390×844：scrollWidth=375、innerWidth=390；1440×900：无横向溢出，console error 0）
-- **`js/render.js` 已变更，且服务端通过 vm 加载它**：必须重启 `node server/index.js` 后，定时推送 / 「立即发送」才会使用带「我的关注」的新简报；网页端强制刷新（Ctrl+F5）即可。
+  - `node campusmate/scripts/verify-core.cjs` → **343/343 PASS**
+  - `node campusmate/scripts/verify-server.cjs` → **270/270 PASS**
+  - 浏览器 `CM.debug.selfCheck()` → **43/43 PASS**（1440×900 与 390×844：390 时 scrollWidth=375、innerWidth=390；console error 0、未捕获异常 0）
+- **`js/render.js` 与 `server/push-scheduler.js`、`server/index.js` 已变更，且服务端通过 vm 加载 `js/render.js`**：必须重启 `node server/index.js`，网页端再强制刷新（Ctrl+F5）。
 
-## S7.5 已实现内容（待提交）
+## S7.5.1 已实现内容（待提交）
+
+1. **状态字段**：`scheduler.status()` 新增脱敏 `lastSuccessDate`、`todaySent`、`canResetToday`（今天已成功，或今天仍有失败尝试 / 退避状态）；不返回 Webhook、secret、绝对路径、用户 ID。
+2. **`resetToday(reference)`**：只清 `lastSuccessDate / attemptsToday / attemptsDate / nextRetryAt / lastErrorKind / lastErrorMessage`，保留 `lastSuccessAt / lastAttemptAt / lastManualAt / lastManualOk`；必须 `persist()`，失败返回 500 且不假装成功；不发消息、不写账本、不改 `/api/state`；未开启或飞书未配置返回 400「请先开启并完成飞书配置，再重置今日调度状态」。
+3. **不补发**：设定时间今天已过时，重置返回 warning「当前设定时间今天已经过去，重置后也不会补发；请把推送时间改成未来 1–2 分钟后再保存。」；内部写入 `holdDate`（YYYY-MM-DD），`tick` 首行命中返回 `{skipped:"hold-today"}`，今天不会被立即触发；成功发送时清空；`nextRunAt` 指向明天的设定时间。时间未到时 `warning=""`，`nextRunAt` 指向今天设定时间。
+4. **新接口**：`POST /api/notify/schedule/reset-today`，只接受 POST（其他方法 405），请求体必须 `{ confirm: true }`（否则 400 且不改状态）；成功返回 `scheduler.status()` + `reset: true` + 可选 `warning`；复用 run-now 的 body 限制与脱敏错误处理；不允许改 time / enabled；GET / PUT / run-now 行为不变，`runNow()` 仍不写 `lastSuccessDate`、不增加定时 `attemptsToday`。
+5. **前端同步层**：`scheduleUi` / `applyNotifySchedule()` / `getNotifyScheduleUi()` 增加三个字段；新增 `resetNotifyScheduleToday()`（POST `{confirm:true}`，复用 busy / 错误归一化 / apply / notice，不保存任何密钥）；新增纯函数 `CM.sync.scheduleResetPlan(ui, enabled, time)` 判断是否需要先保存草稿。
+6. **页面**：定时卡片在「今天已发送」时展示「今天的定时简报已成功发送。修改推送时间不会在今天自动重发，新时间默认从下一次到期开始生效；如需立即验证内容，请点「立即发送今日简报」。」，`nextRunAt` 为明天时追加「下次自动运行：明天设定时间。」（`#scheduleSentNote`）。「立即发送今日简报」旁新增次级按钮 `#scheduleResetBtn`「解锁今日定时（测试）」，仅在 后端可用 + `loaded` + `enabled` + `feishuConfigured` + `canResetToday` + 非 busy 时可见可用，其余状态 `hidden disabled`。
+7. **解锁流程**：读取当前开关与时间 → 与已保存状态不同则先 `saveNotifySchedule()`（失败中止、不调重置接口）→ `askConfirm({ mandatory: true })` 二次确认（正文三段：清除今日成功/失败计数、请确认时间是未来 1–2 分钟否则今天不补发、不删账目日记与历史发送时间；确认按钮「解锁并等待定时发送」，取消按钮「取消」）→ 取消不发请求 → 确认后 `resetNotifyScheduleToday()` → 成功提示「今日定时锁已重置。请保持服务运行并等待到点自动发送；历史发送时间仍保留。」并附带 warning；失败提示「重置失败：…（本地账目未受影响）」。
+8. **文案边界**：定时只由本机 Node 后端执行；关闭终端 / 休眠 / 退出服务 / 错过时间不补发；手动「立即发送」不影响当天定时去重；长期规矩不是 cron；本轮不扩展 QQ / 微信定时主动推送。
+
+## S7.5.1 修改文件清单
+
+- 修改：`campusmate/server/push-scheduler.js`、`campusmate/server/index.js`、`campusmate/js/sync.js`、`campusmate/js/render.js`、`campusmate/js/app.js`、`campusmate/css/styles.css`、`campusmate/scripts/verify-core.cjs`、`campusmate/scripts/verify-server.cjs`、`campusmate/README.md`、`PROGRESS.md`、`HANDOFF.md`
+- 新增持久化字段：`push-schedule.json` 的 `holdDate`（运行时状态文件，**不能提交**）
+- 未改：微信 / QQ / 飞书协议、账本分类、日记心情、S7.6 预警解析、`.env`、`server/data/`、SQLite、`SCHEMA_VERSION`（仍 6）、`screenshots/`、`scripts/qq-listen-openid.cjs`
+
+## S7.5.1 测试结果
+
+- 核心 **343/343**：新增 9 项（同步层字段与重置接口、已发送时渲染按钮与说明、未开启 / 飞书未配置 / 无调度锁 / 后端不可用四组隐藏、草稿差异决定先保存、仅渲染或取消确认不调用重置接口、`confirm:true` 请求并应用新状态与过去时间 warning）；S7.5 简报与 S7.1 调度卡片旧断言全部保留。
+- 后端 **270/270**：新增 15 项（成功后 `todaySent` / `canResetToday`、改时间仍 `already-sent-today`、`resetToday` 清锁并保留历史时间、`nextRunAt` 指向今天设定时间、持久化后重建仍为空、重置后 09:00 可再次真实发送并重新记录、过去时间 warning + `hold-today` 不补发、未开启 400、HTTP 缺 confirm 400 状态不变、confirm 非 true 400、confirm:true 200 + reset + 新字段、响应脱敏、非 POST 405、未配置飞书 400）。
+- 浏览器 **43/43**：预置「今天已发送」后 1440 显示说明与「下次自动运行：明天设定时间。」、解锁按钮可见；点按钮弹确认且文案/按钮符合要求，取消后 `todaySent/canResetToday` 不变；再次确认后按钮隐藏，提示成功并附过去时间 warning；390 无横向溢出（375/390），按钮可见，console error 0、未捕获异常 0。
+- 截图（未跟踪、不提交）：`screenshots/s7.5.1-schedule-reset-1440.png`、`s7.5.1-schedule-reset-1440-after.png`、`screenshots/s7.5.1-schedule-reset-390.png`。
+
+## S7.5.1 真机验证步骤
+
+1. `Ctrl+C` 停掉旧服务，再重启 `node server/index.js`（`server/*.js` 与 `js/render.js` 均已变更），浏览器 Ctrl+F5。
+2. 先点「立即发送今日简报」验证内容（可看到 S7.5 的「📌 我的关注」），确认发送链路正常；此时页面会出现「今天已发送」说明。
+3. 把推送时间改成未来 1–2 分钟并保存，再点「解锁今日定时（测试）」→ 在确认弹窗点「解锁并等待定时发送」。
+4. 保持服务运行并等待到点：`nextRunAt` 到点后应真实发送一次飞书简报，`lastSuccessDate` 回到今天，解锁按钮重新隐藏。
+
+## S7.5.1 仍存在的限制
+
+1. 重置不校验时间是否在未来，只给 warning；用户需自行把时间改到未来 1–2 分钟。
+2. `holdDate` 只是当天日期字符串，跨天自动失效，不做额外清理。
+3. `canResetToday` 仅表示「今天有锁可解」，不保证下次发送一定成功（飞书配置或网络仍可能失败）。
+
+## S7.5 已实现内容（已提交 `0632a09`）
 
 1. **`briefRuleLines(state)`**：只收集 `messenger.rules` 中 `enabled === true` 且 `text.trim()` 非空的规矩，按数组原顺序输出；`briefLines(state)` 在原有 5 行后追加。
 2. **格式**：有规矩时输出「📌 我的关注」+「- 规矩内容」；最多 5 条，超过追加「……等 N 条，可在 CampusMate 查看全部」；无规矩时保持原 5 行、不输出空标题。
@@ -27,33 +64,6 @@ S1–S7.5 已完成；S6.4 `1f0b46a`、S6.5 `822437f`、S6.6 + S6.6.1 `bdb26d4`�
 4. **服务端复用**：`server/briefing.js` 未改，继续调用 `render.briefLines(state)`；浏览器预览、定时推送与 run-now 口径完全一致。
 5. **页面文案**：传令鸟页新增「启用中的规矩会作为「我的关注」附在每日飞书简报末尾；它仍是备注，不会自动判断是否完成。」，保留「不会被解析成自动条件」与「当前不读取 messenger.dnd」边界。
 6. **边界**：简报只读 state，不改账本 / 任务 / 订阅 / 学习数据，不改变推送时间；静默时段仍不拦截 S7.1 定时推送。
-
-## S7.5 修改文件清单
-
-- 修改：`campusmate/js/render.js`、`campusmate/scripts/verify-core.cjs`、`campusmate/scripts/verify-server.cjs`、`campusmate/README.md`、`PROGRESS.md`、`HANDOFF.md`
-- 新增函数：`CM.render.briefRuleLines(state)`（`BRIEF_RULE_LIMIT = 5`）
-- 未改：`server/briefing.js`、S7.1 调度器、微信 / QQ / 飞书协议、账本分类、日记心情、任务折叠、`.env`、`server/data/`、SQLite、`SCHEMA_VERSION`、`screenshots/`、`scripts/qq-listen-openid.cjs`
-
-## S7.5 测试结果
-
-- 核心 **334/334**：原「简报恰好 5 行」用例改为「无启用规矩」状态继续保留；新增 6 项（无规矩 5 行且无「我的关注」、启用 2 + 停用 1 按序展示、换行/连续空格折叠且空白文本不出条目、超过 5 条截断并提示总数、前 5 行统计口径与无规矩状态一致、传令鸟文案）。
-- 后端 **255/255**：新增 3 项（`briefing.build` 含启用规矩与标题、停用规矩不进入简报、定时发送请求体含启用规矩且不含停用规矩）；原有发送次数 / revision 不变 / run-now 不写 `lastSuccessDate` 断言未削弱。
-- 浏览器 **43/43**：1440 默认 3 条启用规矩 → 预览 9 行；新增规矩确认后预览出现；停用确认后预览不再出现；390 `scrollWidth 375 / innerWidth 390`，console error 0。
-- 截图（未跟踪、不提交）：`screenshots/s7.5-messenger-1440.png`、`screenshots/s7.5-messenger-390.png`。
-
-## S7.5 手动验收步骤
-
-1. 重启 `node server/index.js`（`js/render.js` 已变更），浏览器强制刷新。
-2. 传令鸟页查看「早报预览」：默认启用的 3 条规矩前应出现「📌 我的关注」。
-3. 新增一条规矩并确认 → 预览末尾出现该条；点「停用」并确认 → 该条从预览消失。
-4. 点「立即发送今日简报」（需配置飞书）→ 飞书消息末尾应包含「我的关注」与启用规矩。
-5. 停用全部规矩 → 预览恢复为原 5 行，无空标题。
-
-## S7.5 仍存在的限制
-
-1. 规矩只是文本展示，不做条件解析、阈值预警或完成判断。
-2. 超过 5 条只显示前 5 条 + 总数提示，不提供分页或详情链接。
-3. 静默时段仍不拦截 S7.1 定时推送；QQ / 微信没有定时主动推送。
 
 ## S7.4 已实现内容（待提交）
 

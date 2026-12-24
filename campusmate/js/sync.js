@@ -95,6 +95,9 @@
     feishuConfigured: false,
     nextRunAt: "",
     serverTime: "",
+    lastSuccessDate: "",
+    todaySent: false,
+    canResetToday: false,
     lastSuccessAt: "",
     lastAttemptAt: "",
     lastErrorKind: "",
@@ -1221,6 +1224,10 @@
     if (typeof d.feishuConfigured === "boolean") scheduleUi.feishuConfigured = d.feishuConfigured;
     if (typeof d.nextRunAt === "string") scheduleUi.nextRunAt = d.nextRunAt;
     if (typeof d.serverTime === "string") scheduleUi.serverTime = d.serverTime;
+    // S7.5.1：今天是否已发送 / 是否可解锁今日调度锁。
+    if (typeof d.lastSuccessDate === "string") scheduleUi.lastSuccessDate = d.lastSuccessDate;
+    if (typeof d.todaySent === "boolean") scheduleUi.todaySent = d.todaySent;
+    if (typeof d.canResetToday === "boolean") scheduleUi.canResetToday = d.canResetToday;
     if (typeof d.lastSuccessAt === "string") scheduleUi.lastSuccessAt = d.lastSuccessAt;
     if (typeof d.lastAttemptAt === "string") scheduleUi.lastAttemptAt = d.lastAttemptAt;
     if (typeof d.lastErrorKind === "string") scheduleUi.lastErrorKind = d.lastErrorKind;
@@ -1243,6 +1250,9 @@
       feishuConfigured: scheduleUi.feishuConfigured,
       nextRunAt: scheduleUi.nextRunAt,
       serverTime: scheduleUi.serverTime,
+      lastSuccessDate: scheduleUi.lastSuccessDate,
+      todaySent: scheduleUi.todaySent,
+      canResetToday: scheduleUi.canResetToday,
       lastSuccessAt: scheduleUi.lastSuccessAt,
       lastAttemptAt: scheduleUi.lastAttemptAt,
       lastErrorKind: scheduleUi.lastErrorKind,
@@ -1353,6 +1363,52 @@
     });
   }
 
+  // S7.5.1：解锁今日定时的前置判断（纯函数，便于自检与测试）。
+  function scheduleResetPlan(ui, enabled, time) {
+    var s = ui || {};
+    if (!s.available) return { allowed: false, reason: "本地后端不可用" };
+    if (!s.enabled || !s.feishuConfigured) return { allowed: false, reason: "请先开启并完成飞书配置" };
+    var nextEnabled = enabled === true;
+    var nextTime = String(time == null ? "" : time);
+    var saveFirst = nextEnabled !== Boolean(s.enabled) || nextTime !== String(s.time || "");
+    return { allowed: true, saveFirst: saveFirst, enabled: nextEnabled, time: nextTime };
+  }
+
+  // S7.5.1：显式确认后解锁今日定时（只清调度锁，不发消息、不改账本）。
+  function resetNotifyScheduleToday() {
+    if (!info.available) {
+      return Promise.resolve({
+        ok: false,
+        available: false,
+        status: 0,
+        error: info.lastError || "本地后端不可用：无法重置今日调度状态",
+        data: null
+      });
+    }
+    scheduleUi.busy = true;
+    return request("POST", "/api/notify/schedule/reset-today", { confirm: true }, TIMEOUT_SCHEDULE).then(function (data) {
+      scheduleUi.busy = false;
+      applyNotifySchedule(data);
+      return {
+        ok: true,
+        available: true,
+        reset: Boolean(data && data.reset),
+        warning: data && typeof data.warning === "string" ? data.warning : "",
+        data: data
+      };
+    }).catch(function (err) {
+      scheduleUi.busy = false;
+      if (err && err.data && typeof err.data === "object") applyNotifySchedule(err.data);
+      return {
+        ok: false,
+        available: true,
+        error: describeError(err),
+        status: err.status || 0,
+        data: err.data || null
+      };
+    });
+  }
+
   function getInfo() {
     return {
       supported: info.supported,
@@ -1450,6 +1506,8 @@
     getNotifySchedule: getNotifySchedule,
     saveNotifySchedule: saveNotifySchedule,
     runNotifySchedule: runNotifySchedule,
+    resetNotifyScheduleToday: resetNotifyScheduleToday,
+    scheduleResetPlan: scheduleResetPlan,
     getNotifyScheduleUi: getNotifyScheduleUi,
     setNotifyScheduleNotice: setNotifyScheduleNotice,
     setNotifyScheduleDraft: setNotifyScheduleDraft,

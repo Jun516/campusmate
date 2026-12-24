@@ -2777,6 +2777,24 @@ ul { margin: 0; padding: 0; list-style: none; }
   }
 }
 
+/* ---------- S7.5.1 今日定时已发送提示与测试解锁按钮 ---------- */
+
+.schedule-sent-note {
+  margin: 6px 0;
+  padding: 5px 7px;
+  font-size: 10.5px;
+  line-height: 1.5;
+  color: var(--warn-ink);
+  background: var(--warn-bg);
+  border: 1.5px solid var(--warn-border);
+  border-radius: 4px;
+}
+
+#scheduleResetBtn[hidden] {
+  display: none;
+}
+
+
 
 /* ---------- S7.3 补记日期 / 月份浏览 / 自定义分类 / 任务折叠 / NOW 星标 ---------- */
 

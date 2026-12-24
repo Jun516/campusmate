@@ -2129,6 +2129,82 @@ async function main() {
       'S7.1 错过当天后下次运行时间顺延到次日设定时间'
     );
 
+    // ---------- S7.5.1 今日调度锁：状态解释与显式解锁 ----------
+    const clockF = { value: new Date(2026, 11, 24, 8, 30, 10).getTime() };
+    const dirF = schedulerDir('f');
+    const schedF = makeScheduler(dirF, clockF);
+    schedF.configure({ enabled: true, time: '08:30' });
+    scheduleSendResult = { status: 200, data: { ok: true, channel: 'feishu' } };
+    const sendsBeforeF = scheduleSends.length;
+    const tickF = await schedF.tick(new Date(clockF.value));
+    await schedF.runNow();
+    const statusF = schedF.status();
+    ok(
+      tickF.ok === true && statusF.lastSuccessDate === '2026-12-24' && statusF.todaySent === true &&
+        statusF.canResetToday === true && scheduleSends.length === sendsBeforeF + 2,
+      'S7.5.1 定时成功后 status 返回 lastSuccessDate / todaySent / canResetToday'
+    );
+
+    schedF.configure({ enabled: true, time: '09:00' });
+    const sendsBeforeChange = scheduleSends.length;
+    const changedTimeTick = await schedF.tick(new Date(clockF.value));
+    ok(
+      changedTimeTick.skipped === 'already-sent-today' && scheduleSends.length === sendsBeforeChange,
+      'S7.5.1 未重置时修改推送时间，今天仍不会重复发送'
+    );
+
+    const resetF = schedF.resetToday(new Date(clockF.value));
+    const resetFDebug = schedF._debug();
+    ok(
+      resetF.status === 200 && resetF.data.reset === true && resetF.data.warning === '' &&
+        resetF.data.lastSuccessDate === '' && resetF.data.todaySent === false &&
+        resetF.data.canResetToday === false && resetFDebug.attemptsToday === 0 &&
+        resetFDebug.attemptsDate === '' && resetFDebug.nextRetryAt === '' &&
+        resetFDebug.holdDate === '' && Boolean(resetFDebug.lastManualAt),
+      'S7.5.1 resetToday 清除调度锁，保留最近成功 / 尝试 / 手动时间'
+    );
+    ok(
+      Boolean(resetF.data.lastSuccessAt) && Boolean(resetF.data.lastAttemptAt) &&
+        new Date(resetF.data.nextRunAt).getDate() === 24 && new Date(resetF.data.nextRunAt).getHours() === 9,
+      'S7.5.1 重置后 nextRunAt 指向今天的设定时间'
+    );
+
+    const schedF2 = makeScheduler(dirF, clockF);
+    ok(
+      schedF2.status().lastSuccessDate === '' && schedF2.status().todaySent === false &&
+        schedF2._debug().attemptsToday === 0 && schedF2._debug().holdDate === '',
+      'S7.5.1 重置结果写入 push-schedule.json，重建调度器后仍为空'
+    );
+
+    clockF.value = new Date(2026, 11, 24, 9, 0, 5).getTime();
+    const sendsAfterReset = scheduleSends.length;
+    const retickF = await schedF.tick(new Date(clockF.value));
+    ok(
+      retickF.ok === true && scheduleSends.length === sendsAfterReset + 1 &&
+        schedF._debug().lastSuccessDate === '2026-12-24',
+      'S7.5.1 重置后到点可再次真实发送并重新记录当天成功'
+    );
+
+    const clockG = { value: new Date(2026, 11, 24, 15, 0, 0).getTime() };
+    const schedG = makeScheduler(schedulerDir('g'), clockG);
+    schedG.configure({ enabled: true, time: '08:30' });
+    const pastReset = schedG.resetToday(new Date(clockG.value));
+    const sendsBeforePast = scheduleSends.length;
+    const pastTick = await schedG.tick(new Date(clockG.value + 30 * 1000));
+    ok(
+      pastReset.status === 200 && /已经过去/.test(pastReset.data.warning) &&
+        pastTick.skipped === 'hold-today' && scheduleSends.length === sendsBeforePast &&
+        new Date(pastReset.data.nextRunAt).getDate() === 25,
+      'S7.5.1 设定时间已过时重置返回 warning，不补发也不立即发送'
+    );
+
+    const schedH = makeScheduler(schedulerDir('h'), { value: clockG.value });
+    const disabledReset = schedH.resetToday();
+    ok(
+      disabledReset.status === 400 && String(disabledReset.data.error).indexOf('请先开启') >= 0,
+      'S7.5.1 未开启定时推送时 resetToday 返回 400'
+    );
+
     // run-now 走真实 notify.send + mock fetch：确认服务端简报入 payload 且不改状态
     const scheduleStateBefore = JSON.parse((await request(serverC.port, 'GET', '/api/state')).text);
     if (!scheduleStateBefore.hasState) {
@@ -2200,6 +2276,50 @@ async function main() {
     ok(
       res.status === 503 && JSON.parse(res.text).ok === false,
       'S7.1 未配置飞书时 run-now 返回 503'
+    );
+
+    // ---------- S7.5.1 POST /api/notify/schedule/reset-today ----------
+    res = await request(serverC.port, 'PUT', '/api/notify/schedule', { enabled: true, time: '03:07' });
+    const enableResetStatus = JSON.parse(res.text);
+    ok(
+      res.status === 200 && enableResetStatus.enabled === true,
+      'S7.5.1 测试前先开启定时推送（固定时间 03:07）'
+    );
+    const scheduleLockBefore = JSON.parse((await request(serverC.port, 'GET', '/api/notify/schedule')).text);
+    res = await request(serverC.port, 'POST', '/api/notify/schedule/reset-today', {});
+    const noConfirmReset = JSON.parse(res.text);
+    const scheduleLockAfter = JSON.parse((await request(serverC.port, 'GET', '/api/notify/schedule')).text);
+    ok(
+      res.status === 400 && noConfirmReset.ok === false &&
+        scheduleLockAfter.nextRunAt === scheduleLockBefore.nextRunAt &&
+        scheduleLockAfter.lastSuccessDate === scheduleLockBefore.lastSuccessDate,
+      'S7.5.1 缺少 confirm 时 reset-today 返回 400 且不修改调度状态'
+    );
+    res = await request(serverC.port, 'POST', '/api/notify/schedule/reset-today', { confirm: false });
+    ok(res.status === 400, 'S7.5.1 confirm 不是 true 时 reset-today 返回 400');
+
+    res = await request(serverC.port, 'POST', '/api/notify/schedule/reset-today', { confirm: true });
+    const resetPayload = JSON.parse(res.text);
+    ok(
+      res.status === 200 && resetPayload.reset === true &&
+        typeof resetPayload.todaySent === 'boolean' &&
+        typeof resetPayload.canResetToday === 'boolean' &&
+        typeof resetPayload.lastSuccessDate === 'string' &&
+        Object.prototype.hasOwnProperty.call(resetPayload, 'warning'),
+      'S7.5.1 POST reset-today 带 confirm 返回 reset 与最新脱敏状态'
+    );
+    const resetPayloadText = JSON.stringify(resetPayload);
+    ok(
+      resetPayloadText.indexOf('example.invalid') < 0 && resetPayloadText.indexOf('test-secret') < 0 &&
+        resetPayloadText.indexOf(dataDirC) < 0 && !/authorization|bearer/i.test(resetPayloadText),
+      'S7.5.1 reset-today 响应不泄漏 Webhook、secret 与绝对路径'
+    );
+    res = await request(serverC.port, 'GET', '/api/notify/schedule/reset-today');
+    ok(res.status === 405, 'S7.5.1 reset-today 只接受 POST');
+    res = await request(serverA.port, 'POST', '/api/notify/schedule/reset-today', { confirm: true });
+    ok(
+      res.status === 400 && String(JSON.parse(res.text).error).indexOf('请先开启') >= 0,
+      'S7.5.1 未配置飞书的后端 reset-today 返回 400'
     );
 
     // ---------- S6：健康检查脱敏 ----------

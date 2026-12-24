@@ -2536,6 +2536,71 @@
     });
   }
 
+  // S7.5.1：解锁今日定时——先保存未提交的时间草稿，再二次确认重置调度锁。
+  function onScheduleReset() {
+    var ui = CM.sync && CM.sync.getNotifyScheduleUi ? CM.sync.getNotifyScheduleUi() : null;
+    if (!ui || !ui.available) {
+      scheduleUnavailable();
+      return;
+    }
+    var enabledNode = qs("scheduleEnabled");
+    var timeNode = qs("scheduleTime");
+    var plan = CM.sync.scheduleResetPlan(ui,
+      enabledNode ? enabledNode.checked : ui.draftEnabled,
+      timeNode ? timeNode.value : ui.draftTime);
+    if (!plan.allowed) {
+      CM.sync.setNotifyScheduleNotice(plan.reason + "，再解锁今日定时。", "error");
+      render();
+      return;
+    }
+
+    var ready = Promise.resolve({ ok: true });
+    if (plan.saveFirst) {
+      CM.sync.setNotifyScheduleNotice("正在保存定时设置…", "");
+      render();
+      ready = CM.sync.saveNotifySchedule(plan.enabled, plan.time);
+    }
+
+    ready.then(function (saved) {
+      if (!saved.ok) {
+        CM.sync.setNotifyScheduleNotice("保存失败，已中止解锁：" + (saved.error || "未知错误"), "error");
+        toast("定时设置保存失败");
+        render();
+        return;
+      }
+      askConfirm({
+        mandatory: true,
+        title: "解锁今日定时（测试）",
+        body: "将清除今天的定时成功/失败计数，允许调度器按当前设定时间再真实发送一次飞书简报。\n\n" +
+          "请确认推送时间是未来 1–2 分钟；如果时间已经过去，今天不会补发。\n\n" +
+          "该操作不会删除账目、日记或历史发送时间。",
+        okText: "解锁并等待定时发送"
+      }).then(function (ok) {
+        if (!ok) {
+          render();
+          return;
+        }
+        CM.sync.setNotifyScheduleNotice("正在重置今日调度状态…", "");
+        render();
+        CM.sync.resetNotifyScheduleToday().then(function (res) {
+          var data = res.data || {};
+          if (res.ok && data.reset) {
+            var message = "今日定时锁已重置。请保持服务运行并等待到点自动发送；历史发送时间仍保留。";
+            if (data.warning || res.warning) message += " " + (data.warning || res.warning);
+            CM.sync.setNotifyScheduleNotice(message, "ok");
+            toast(data.warning || res.warning ? "已重置，但今天不会补发" : "今日定时锁已重置");
+            render();
+            return;
+          }
+          CM.sync.setNotifyScheduleNotice("重置失败：" + (data.error || res.error || "未知错误") +
+            "（本地账目未受影响）", "error");
+          toast("重置失败");
+          render();
+        });
+      });
+    });
+  }
+
   function wechatResult(res, successText) {
     if (!res || !res.ok) {
       var message = (res && res.error) || "微信网关请求失败";
@@ -4286,6 +4351,12 @@
         if (target.closest("#scheduleRunBtn")) {
           event.preventDefault();
           onScheduleRunNow();
+          return;
+        }
+
+        if (target.closest("#scheduleResetBtn")) {
+          event.preventDefault();
+          onScheduleReset();
           return;
         }
 

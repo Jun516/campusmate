@@ -2192,6 +2192,133 @@ assert(
     'S7.5 传令鸟文案说明启用规矩进入每日简报，同时保留不自动解析与静默边界'
   );
 
+  /* ---------- S7.5.1 今日定时锁状态解释与测试解锁 ---------- */
+
+  const tomorrowIso751 = (function () {
+    const probe = new Date();
+    probe.setDate(probe.getDate() + 1);
+    probe.setHours(8, 30, 0, 0);
+    return probe.toISOString();
+  })();
+  const sentStatus751 = {
+    ok: true, enabled: true, channel: 'feishu', time: '08:30', feishuConfigured: true,
+    serverTime: new Date().toISOString(), nextRunAt: tomorrowIso751,
+    lastSuccessDate: CM.seed.todayISO(0), todaySent: true, canResetToday: true,
+    lastSuccessAt: new Date().toISOString(), lastAttemptAt: new Date().toISOString(),
+    lastErrorKind: '', lastErrorMessage: '', attemptsToday: 1, nextRetryAt: ''
+  };
+  let scheduleCalls751 = [];
+  function mockSchedule751(payload) {
+    window.fetch = (url, options) => {
+      scheduleCalls751.push({ url: String(url), method: (options && options.method) || 'GET' });
+      return Promise.resolve(jsonResponse(200, payload));
+    };
+  }
+  function resetBtnHidden751(html) {
+    return /id="scheduleResetBtn"[^>]*\shidden/.test(html);
+  }
+
+  mockSchedule751(sentStatus751);
+  CM.sync._configure({ available: true, resetStatus: true });
+  await CM.sync.getNotifySchedule();
+  const scheduleUi751 = CM.sync.getNotifyScheduleUi();
+  assert(
+    scheduleUi751.todaySent === true && scheduleUi751.canResetToday === true &&
+      scheduleUi751.lastSuccessDate === CM.seed.todayISO(0) &&
+      typeof CM.sync.resetNotifyScheduleToday === 'function',
+    'S7.5.1 同步层传递 lastSuccessDate / todaySent / canResetToday 并提供重置接口'
+  );
+
+  CM.render.renderAll(freshState(), {});
+  const messengerHtmlSent751 = fakePanels['panel-messenger'].innerHTML;
+  assert(
+    messengerHtmlSent751.indexOf('id="scheduleResetBtn"') >= 0 &&
+      !resetBtnHidden751(messengerHtmlSent751) &&
+      messengerHtmlSent751.indexOf('修改推送时间不会在今天自动重发') >= 0 &&
+      messengerHtmlSent751.indexOf('下次自动运行：明天设定时间。') >= 0,
+    'S7.5.1 今日已发送时渲染解锁按钮与「不会今天重发」说明'
+  );
+
+  mockSchedule751(Object.assign({}, sentStatus751, { enabled: false, todaySent: false, canResetToday: false }));
+  await CM.sync.getNotifySchedule();
+  CM.render.renderAll(freshState(), {});
+  const messengerHtmlOff751 = fakePanels['panel-messenger'].innerHTML;
+  assert(
+    resetBtnHidden751(messengerHtmlOff751) &&
+      messengerHtmlOff751.indexOf('修改推送时间不会在今天自动重发') < 0,
+    'S7.5.1 未开启定时推送时隐藏解锁按钮与提示'
+  );
+
+  mockSchedule751(Object.assign({}, sentStatus751, { feishuConfigured: false, todaySent: false, canResetToday: false }));
+  await CM.sync.getNotifySchedule();
+  CM.render.renderAll(freshState(), {});
+  assert(
+    resetBtnHidden751(fakePanels['panel-messenger'].innerHTML),
+    'S7.5.1 飞书未配置时隐藏解锁按钮'
+  );
+
+  mockSchedule751(Object.assign({}, sentStatus751, { lastSuccessDate: '', todaySent: false, canResetToday: false }));
+  await CM.sync.getNotifySchedule();
+  CM.render.renderAll(freshState(), {});
+  const messengerHtmlNoLock751 = fakePanels['panel-messenger'].innerHTML;
+  assert(
+    resetBtnHidden751(messengerHtmlNoLock751) &&
+      messengerHtmlNoLock751.indexOf('修改推送时间不会在今天自动重发') < 0,
+    'S7.5.1 今天没有调度锁时隐藏解锁按钮与提示'
+  );
+
+  CM.sync._configure({ available: false });
+  CM.render.renderAll(freshState(), {});
+  assert(
+    resetBtnHidden751(fakePanels['panel-messenger'].innerHTML),
+    'S7.5.1 本地后端不可用时隐藏解锁按钮'
+  );
+  CM.sync._configure({ available: true, resetStatus: true });
+
+  const planDirty751 = CM.sync.scheduleResetPlan(
+    { available: true, enabled: true, feishuConfigured: true, time: '08:30' }, true, '09:10');
+  const planClean751 = CM.sync.scheduleResetPlan(
+    { available: true, enabled: true, feishuConfigured: true, time: '08:30' }, true, '08:30');
+  const planOff751 = CM.sync.scheduleResetPlan(
+    { available: true, enabled: false, feishuConfigured: true, time: '08:30' }, true, '08:30');
+  assert(
+    planDirty751.allowed === true && planDirty751.saveFirst === true &&
+      planClean751.saveFirst === false && planOff751.allowed === false,
+    'S7.5.1 解锁前按草稿差异决定是否先保存，未开启时不允许'
+  );
+
+  mockSchedule751(sentStatus751);
+  scheduleCalls751 = [];
+  await CM.sync.getNotifySchedule();
+  CM.render.renderAll(freshState(), {});
+  assert(
+    scheduleCalls751.filter((call) => call.url.indexOf('reset-today') >= 0).length === 0,
+    'S7.5.1 仅渲染或取消确认时不会调用重置接口'
+  );
+
+  let resetRequest751 = null;
+  window.fetch = (url, options) => {
+    const method = (options && options.method) || 'GET';
+    if (String(url).indexOf('/api/notify/schedule/reset-today') >= 0) {
+      resetRequest751 = { method: method, body: JSON.parse(options.body) };
+      return Promise.resolve(jsonResponse(200, Object.assign({}, sentStatus751, {
+        ok: true, reset: true,
+        warning: '当前设定时间今天已经过去，重置后也不会补发；请把推送时间改成未来 1–2 分钟后再保存。',
+        todaySent: false, canResetToday: false, lastSuccessDate: '', attemptsToday: 0
+      })));
+    }
+    return Promise.resolve(jsonResponse(200, sentStatus751));
+  };
+  const resetResult751 = await CM.sync.resetNotifyScheduleToday();
+  assert(
+    resetRequest751 && resetRequest751.method === 'POST' && resetRequest751.body.confirm === true &&
+      resetResult751.ok === true && resetResult751.reset === true &&
+      resetResult751.warning.indexOf('已经过去') >= 0 &&
+      CM.sync.getNotifyScheduleUi().todaySent === false &&
+      CM.sync.getNotifyScheduleUi().canResetToday === false,
+    'S7.5.1 确认后以 confirm:true 调用重置接口，并应用新状态与过去时间 warning'
+  );
+
   console.log(`\n${passed} assertions passed`);
 })().catch((err) => {
   console.error('FAILED', err && err.stack ? err.stack : err);

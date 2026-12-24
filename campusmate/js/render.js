@@ -915,6 +915,7 @@
     }
     parts.push("定时任务由本机 Node 后端执行：关闭终端、电脑休眠或退出服务后不会发送。");
     parts.push("错过当天时间不会自动补发，可点「立即发送今日简报」手动演示。");
+    parts.push("手动「立即发送」不影响当天定时去重；「解锁今日定时（测试）」只清除今天的调度锁，需要二次确认。");
     parts.push("长期规矩文本仍是规则记录，不等于任意 cron 任务。");
     return parts.join("");
   }
@@ -982,13 +983,27 @@
     // S7.1：定时推送卡片状态只来自本地后端，前端不自行计时（不做浏览器 setInterval）。
     var scheduleUi = CM.sync && CM.sync.getNotifyScheduleUi ? CM.sync.getNotifyScheduleUi() : {
       available: false, loaded: false, enabled: false, time: "08:30", feishuConfigured: false,
-      nextRunAt: "", serverTime: "", lastSuccessAt: "", lastAttemptAt: "",
+      nextRunAt: "", serverTime: "", lastSuccessDate: "", todaySent: false, canResetToday: false,
+      lastSuccessAt: "", lastAttemptAt: "",
       lastErrorKind: "", lastErrorMessage: "", attemptsToday: 0,
       notice: "", noticeTone: "", busy: false, draftEnabled: false, draftTime: "08:30"
     };
     var scheduleReady = Boolean(scheduleUi.available);
     var scheduleDraftEnabled = scheduleUi.loaded ? Boolean(scheduleUi.draftEnabled) : Boolean(scheduleUi.enabled);
     var scheduleDraftTime = scheduleUi.draftTime || scheduleUi.time || "08:30";
+    // S7.5.1：今天已成功 / 可解锁今日调度锁。
+    var scheduleTodaySent = Boolean(scheduleUi.todaySent && scheduleUi.enabled && scheduleUi.feishuConfigured);
+    var scheduleCanReset = Boolean(scheduleReady && scheduleUi.loaded && scheduleUi.enabled &&
+      scheduleUi.feishuConfigured && scheduleUi.canResetToday && !scheduleUi.busy);
+    var scheduleNextDay = "";
+    if (scheduleUi.nextRunAt) {
+      var scheduleNextDate = new Date(scheduleUi.nextRunAt);
+      if (!Number.isNaN(scheduleNextDate.getTime())) {
+        scheduleNextDay = scheduleNextDate.getFullYear() + "-" +
+          pad2(scheduleNextDate.getMonth() + 1) + "-" + pad2(scheduleNextDate.getDate());
+      }
+    }
+    var scheduleNextTomorrow = Boolean(scheduleNextDay && scheduleNextDay > seed.todayISO(0));
     var scheduleNoticeClass = "notify-result" +
       (scheduleUi.noticeTone === "ok" ? " is-ok" : scheduleUi.noticeTone === "error" ? " is-error" : "");
 
@@ -1081,7 +1096,17 @@
           '<button type="button" class="px-btn primary" id="scheduleRunBtn"' +
             (scheduleReady && !scheduleUi.busy && scheduleUi.feishuConfigured ? "" : " disabled") +
             ">立即发送今日简报</button>" +
+          '<button type="button" class="px-btn" id="scheduleResetBtn"' +
+            (scheduleCanReset ? "" : " hidden disabled") +
+            ">解锁今日定时（测试）</button>" +
         "</div>" +
+        (scheduleTodaySent
+          ? '<p class="card-note schedule-sent-note" id="scheduleSentNote">' +
+            "今天的定时简报已成功发送。修改推送时间不会在今天自动重发，新时间默认从下一次到期开始生效；" +
+            "如需立即验证内容，请点「立即发送今日简报」。" +
+            (scheduleNextTomorrow ? " 下次自动运行：明天设定时间。" : "") +
+            "</p>"
+          : "") +
         '<div class="schedule-meta">' +
           '<span class="schedule-meta-item">飞书 ' +
             badge(scheduleUi.feishuConfigured ? "已配置" : "未配置", scheduleUi.feishuConfigured ? "ok" : "muted") + "</span>" +

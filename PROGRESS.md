@@ -1115,3 +1115,40 @@
 1. 规矩只是文本展示，不做条件解析、阈值预警或完成状态判断。
 2. 超过 5 条只显示前 5 条 + 总数提示，不提供分页或详情链接。
 3. 静默时段仍不拦截 S7.1 定时推送；QQ / 微信没有定时主动推送。
+
+---
+
+## S7.5.1 今日定时锁状态解释与测试解锁
+
+- 日期：2026-12-24；基线 `bf29dd7`（S7.4.1）+ S7.5（提交 `0632a09`）；改动前 core 334、server 255
+- 范围：只解决「今天已成功后改时间不重发，用户以为定时坏了」的提示问题，并提供显式二次确认的本机测试解锁入口。**未改变「默认不允许同一天重复定时发送」的产品规则，未改 QQ / 微信 / 账本 / 日记 / 预警相关模块，未升级 `SCHEMA_VERSION`（仍 6），未加依赖或数据库表，未执行任何 Git 写操作。**
+
+### 已实现
+
+1. **状态字段**：`scheduler.status()` 新增脱敏 `lastSuccessDate`、`todaySent`、`canResetToday`（今天已成功，或今天仍有失败尝试 / 退避状态）；不返回 Webhook、secret、绝对路径或用户 ID。
+2. **`resetToday(reference)`**：仅清 `lastSuccessDate / attemptsToday / attemptsDate / nextRetryAt / lastErrorKind / lastErrorMessage`，保留 `lastSuccessAt / lastAttemptAt / lastManualAt / lastManualOk`；必须 `persist()`，失败返回 500 且不假装成功；不发消息、不写账本、不改 `/api/state`；未开启或飞书未配置返回 400。
+3. **不补发**：设定时间今天已过时，重置返回 warning「当前设定时间今天已经过去，重置后也不会补发；请把推送时间改成未来 1–2 分钟后再保存。」，并写入内部 `holdDate` 让 `tick` 返回 `hold-today`，今天不会立即发送；`nextRunAt` 指向明天设定时间。
+4. **新接口**：`POST /api/notify/schedule/reset-today`，只接受 POST（其他方法 405），请求体必须 `{ confirm: true }`（否则 400 且不改状态）；成功返回最新状态 + `reset: true` + 可选 `warning`；复用既有 body 限制与错误处理；GET / PUT / run-now 行为不变，`runNow()` 仍不写 `lastSuccessDate`。
+5. **前端同步层**：`scheduleUi` / `applyNotifySchedule` / `getNotifyScheduleUi` 增加三个字段；新增 `resetNotifyScheduleToday()`（POST `{confirm:true}`，复用 busy / 错误归一化 / apply / notice）；新增纯函数 `scheduleResetPlan(ui, enabled, time)` 判断是否先保存草稿。
+6. **页面**：今天已发送时展示「今天的定时简报已成功发送。修改推送时间不会在今天自动重发……如需立即验证内容，请点「立即发送今日简报」。」，`nextRunAt` 为明天时追加「下次自动运行：明天设定时间。」；新增次级按钮 `#scheduleResetBtn`「解锁今日定时（测试）」，仅在 后端可用 + 已开启 + 飞书已配置 + `canResetToday` + 非 busy 时可见可用；点击后先保存未提交草稿，再用 `askConfirm({ mandatory: true })` 二次确认（文案与按钮「解锁并等待定时发送」完全按要求），取消不发请求，确认后调用重置接口，成功提示并附带 warning。
+7. **文案边界**：定时只由本机 Node 后端执行、关闭/休眠/退出不补发、手动「立即发送」不影响当天去重、长期规矩不是 cron、QQ / 微信无定时推送，均保留。
+
+### 测试
+
+- `node campusmate/scripts/verify-core.cjs` → **343/343 PASS**（新增 9 项：同步层字段与重置接口、已发送时渲染按钮与说明、未开启 / 飞书未配置 / 无调度锁 / 后端不可用时隐藏按钮、草稿差异决定先保存、仅渲染或取消不调用重置接口、confirm:true 请求并应用 warning）。
+- `node campusmate/scripts/verify-server.cjs` → **270/270 PASS**（新增 15 项：成功后 todaySent / canResetToday、改时间不重发、resetToday 清锁保留历史时间、nextRunAt 指向今天设定时间、持久化后重建仍为空、重置后再次真实发送、过去时间 warning 且 tick 不补发、未开启 400、reset-today 缺少 confirm / confirm 非 true / 非 POST / 未配置 400·405 / 脱敏）。
+- 浏览器（无头 Chrome + CDP，1440×900 与 390×844）：`CM.debug.selfCheck()` **43/43 PASS**，console error 0、未捕获异常 0。
+  - 1440：预置「今天已发送」状态后，卡片显示已发送说明 +「下次自动运行：明天设定时间。」+ 解锁按钮；点按钮弹确认（文案与「解锁并等待定时发送」符合要求），取消后 `todaySent/canResetToday` 不变；再次确认后按钮隐藏，提示「今日定时锁已重置……历史发送时间仍保留。」并附带过去时间 warning。
+  - 390：`scrollWidth 375 / innerWidth 390` 无横向溢出，按钮可见可点。
+  - 截图（未跟踪、不提交）：`screenshots/s7.5.1-schedule-reset-1440.png`、`s7.5.1-schedule-reset-1440-after.png`、`s7.5.1-schedule-reset-390.png`。
+
+### 修改文件（S7.5.1）
+
+- 修改：`campusmate/server/push-scheduler.js`、`campusmate/server/index.js`、`campusmate/js/sync.js`、`campusmate/js/render.js`、`campusmate/js/app.js`、`campusmate/css/styles.css`、`campusmate/scripts/verify-core.cjs`、`campusmate/scripts/verify-server.cjs`、`campusmate/README.md`、`PROGRESS.md`、`HANDOFF.md`
+- 未改：QQ / 微信 / 账本分类 / 日记心情 / 预警解析、`.env`、SQLite、`SCHEMA_VERSION`、`screenshots/`、`scripts/qq-listen-openid.cjs`
+
+### 已知限制
+
+1. `holdDate` 只在内存与 `push-schedule.json` 中保存日期字符串；跨天自动失效，不做额外清理。
+2. 重置不校验「设定时间是否在未来」，只给 warning；用户需要自行把时间改到未来 1–2 分钟。
+3. `canResetToday` 仅代表「今天有锁可解」，不保证一定能发送成功（飞书配置或网络仍可能导致失败）。

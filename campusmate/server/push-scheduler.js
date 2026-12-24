@@ -88,6 +88,8 @@ function emptyData() {
     // 内部字段：尝试计数所属日期、下次允许重试时间、手动试发记录。
     attemptsDate: "",
     nextRetryAt: "",
+    // S7.5.1：用户显式「解锁今日定时」且设定时间已过时，记录今天不再触发（不会补发）。
+    holdDate: "",
     lastManualAt: "",
     lastManualOk: false
   };
@@ -148,6 +150,7 @@ function createPushScheduler(options) {
         attemptsToday: Number.isInteger(attempts) && attempts >= 0 && attempts <= MAX_ATTEMPTS_PER_DAY ? attempts : 0,
         attemptsDate: String(parsed.attemptsDate || ""),
         nextRetryAt: String(parsed.nextRetryAt || ""),
+        holdDate: String(parsed.holdDate || ""),
         lastManualAt: String(parsed.lastManualAt || ""),
         lastManualOk: parsed.lastManualOk === true
       };
@@ -182,6 +185,7 @@ function createPushScheduler(options) {
         attemptsToday: data.attemptsToday,
         attemptsDate: data.attemptsDate,
         nextRetryAt: data.nextRetryAt,
+        holdDate: data.holdDate,
         lastManualAt: data.lastManualAt,
         lastManualOk: data.lastManualOk
       };
@@ -252,6 +256,9 @@ function createPushScheduler(options) {
   }
 
   function status(reference) {
+    const now = reference instanceof Date ? reference : new Date(reference === undefined ? nowMs() : reference);
+    const today = dateKey(now);
+    const todaySent = data.lastSuccessDate === today;
     return {
       ok: true,
       enabled: data.enabled,
@@ -259,7 +266,11 @@ function createPushScheduler(options) {
       time: data.time,
       feishuConfigured: feishuConfigured(),
       serverTime: iso(),
-      nextRunAt: nextRunAt(reference),
+      nextRunAt: nextRunAt(now),
+      lastSuccessDate: data.lastSuccessDate,
+      todaySent: todaySent,
+      canResetToday: todaySent ||
+        (data.attemptsDate === today && (data.attemptsToday > 0 || Boolean(data.nextRetryAt))),
       lastSuccessAt: data.lastSuccessAt,
       lastAttemptAt: data.lastAttemptAt,
       lastErrorKind: data.lastErrorKind,
@@ -314,6 +325,55 @@ function createPushScheduler(options) {
       };
     }
     return { status: 200, data: status() };
+  }
+
+  // S7.5.1：用户显式确认后清除「今天是否已发送 / 今天尝试 / 退避 / 最近错误分类」等调度锁。
+  // 只重置调度控制状态，保留 lastSuccessAt / lastAttemptAt / lastManualAt / lastManualOk 供 UI 展示。
+  // 不会发送飞书消息，也不写账本或 /api/state。
+  function resetToday(reference) {
+    if (!data.enabled || !feishuConfigured()) {
+      return {
+        status: 400,
+        data: {
+          ok: false,
+          enabled: data.enabled,
+          feishuConfigured: feishuConfigured(),
+          error: "请先开启并完成飞书配置，再重置今日调度状态"
+        }
+      };
+    }
+
+    const now = reference instanceof Date ? reference : new Date(reference === undefined ? nowMs() : reference);
+    const today = dateKey(now);
+    const target = atLocalTime(now, data.time);
+    const passed = target.getTime() <= now.getTime();
+
+    data.lastSuccessDate = "";
+    data.attemptsToday = 0;
+    data.attemptsDate = "";
+    data.nextRetryAt = "";
+    data.lastErrorKind = "";
+    data.lastErrorMessage = "";
+    // 设定时间已过：记录今天不再触发，避免 tick 在同一分钟立即补发。
+    data.holdDate = passed ? today : "";
+
+    const saved = persist();
+    if (!saved) {
+      return {
+        status: 500,
+        data: {
+          ok: false,
+          error: "今日调度状态已在内存中重置，但本机运行状态保存失败：重启后可能丢失，请稍后重试或查看服务端日志"
+        }
+      };
+    }
+
+    const payload = status(now);
+    payload.reset = true;
+    payload.warning = passed
+      ? "当前设定时间今天已经过去，重置后也不会补发；请把推送时间改成未来 1–2 分钟后再保存。"
+      : "";
+    return { status: 200, data: payload };
   }
 
   function classifyFailure(result) {
@@ -394,6 +454,7 @@ function createPushScheduler(options) {
       data.lastErrorKind = "";
       data.lastErrorMessage = "";
       data.nextRetryAt = "";
+      data.holdDate = "";
       summary = { ok: true, skipped: "", attemptsToday: data.attemptsToday, lines: sent.built.lines.length };
     } else {
       const classified = classifyFailure(sent.result);
@@ -427,6 +488,8 @@ function createPushScheduler(options) {
 
     const today = dateKey(now);
     const nowValue = now.getTime();
+    // S7.5.1：解锁时设定时间已过 → 今天不再触发，避免补发。
+    if (data.holdDate === today) return { skipped: "hold-today" };
     resetAttemptsIfNeeded(today);
 
     if (data.lastSuccessDate === today) return { skipped: "already-sent-today" };
@@ -514,6 +577,7 @@ function createPushScheduler(options) {
     dataFile: dataFile,
     status: status,
     configure: configure,
+    resetToday: resetToday,
     tick: tick,
     runNow: runNow,
     start: start,
@@ -529,6 +593,8 @@ function createPushScheduler(options) {
         attemptsToday: data.attemptsToday,
         attemptsDate: data.attemptsDate,
         nextRetryAt: data.nextRetryAt,
+        holdDate: data.holdDate,
+        lastManualAt: data.lastManualAt,
         lastManualOk: data.lastManualOk,
         storageErrorKind: storageErrorKind || ""
       };

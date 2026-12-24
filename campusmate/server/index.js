@@ -314,6 +314,7 @@ function healthPayload(cfg, store, wechat) {
       "GET /api/notify/schedule",
       "PUT /api/notify/schedule",
       "POST /api/notify/schedule/run-now",
+      "POST /api/notify/schedule/reset-today",
       "GET /api/wechat/status",
       "POST /api/wechat/qr/start",
       "POST /api/wechat/qr/poll",
@@ -528,6 +529,28 @@ function createHandler(cfg, store, wechat, scheduler) {
         scheduler.runNow()
           .then((result) => sendJson(res, result.status, result.data))
           .catch(() => sendJson(res, 500, { ok: false, error: "定时推送内部错误（本地账目未受影响）" }));
+        return;
+      }
+
+      // S7.5.1：显式确认后重置「今天已发送 / 今天尝试 / 退避」等调度锁（不会发送消息）。
+      if (pathname === "/api/notify/schedule/reset-today") {
+        if (req.method !== "POST") {
+          sendJson(res, 405, { ok: false, error: "只接受 POST" }, { Allow: "POST" });
+          return;
+        }
+        if (!scheduler) {
+          sendJson(res, 503, { ok: false, error: "定时调度器未启动（本地后端内部错误）" });
+          return;
+        }
+        readJsonBody(req, cfg.bodyLimit).then((body) => {
+          const confirmed = body && typeof body === "object" && !Array.isArray(body) && body.confirm === true;
+          if (!confirmed) {
+            sendJson(res, 400, { ok: false, error: "需要显式确认：请求体必须包含 confirm: true" });
+            return;
+          }
+          const result = scheduler.resetToday();
+          sendJson(res, result.status, result.data);
+        }).catch((err) => sendJson(res, err.status || 500, { ok: false, error: err.message }));
         return;
       }
 
