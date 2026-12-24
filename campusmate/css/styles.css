@@ -2757,6 +2757,27 @@ ul { margin: 0; padding: 0; list-style: none; }
   .sub-add-form { grid-template-columns: minmax(0, 1fr); }
 }
 
+/* ---------- S7.4 桌面端任务卡纵向弹性（不使用 JS 计算高度） ---------- */
+/*
+ * 双列布局下左侧账本卡决定行高，右侧任务卡纵向 flex：
+ * 头部 + 说明 + 新增表单固定，任务列表用 flex 占满剩余空间并在内部滚动，
+ * 任务较少时不再出现右下方大片空白；≤900px 单列仍沿用 S7.2 的 max-height。
+ */
+@media (min-width: 901px) {
+  .split-grid > .task-card {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+  }
+
+  .task-card .task-list {
+    flex: 1 1 0;
+    min-height: 180px;
+    max-height: none;
+  }
+}
+
+
 /* ---------- S7.3 补记日期 / 月份浏览 / 自定义分类 / 任务折叠 / NOW 星标 ---------- */
 
 /* NOW 纸条标题前的暖金星标：只强化标题，不改保存、字数与撤销逻辑。 */

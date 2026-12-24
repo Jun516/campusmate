@@ -128,6 +128,18 @@
     return listCategories(state).indexOf(name) >= 0;
   }
 
+  // S7.4：解析手动记账里输入的分类名（纯函数，不写状态）。
+  // 空值按「餐饮」；已存在直接复用；不存在且合法则标记 created，由调用方在账目校验通过后创建。
+  function resolveCategoryInput(state, rawName) {
+    var name = typeof rawName === "string" ? rawName.trim() : "";
+    if (!name) return { ok: true, name: "餐饮", created: false };
+    if (isKnownCategory(state, name)) return { ok: true, name: name, created: false };
+    if (name.length > seed.CUSTOM_CATEGORY_MAX) {
+      return fail("分类名最多 " + seed.CUSTOM_CATEGORY_MAX + " 个字");
+    }
+    return { ok: true, name: name, created: true };
+  }
+
   function addCustomCategory(state, name) {
     if (!state || !state.finance) return fail("财务数据不可用");
     var value = typeof name === "string" ? name.trim() : "";
@@ -1223,6 +1235,7 @@
     removeStep: removeStep,
     restoreStep: restoreStep,
     listCategories: listCategories,
+    resolveCategoryInput: resolveCategoryInput,
     addCustomCategory: addCustomCategory,
     removeCustomCategory: removeCustomCategory,
     restoreCustomCategory: restoreCustomCategory,

@@ -710,7 +710,26 @@
       return;
     }
 
-    var category = catEl ? catEl.value : "";
+    // S7.4：日期必须合法且不晚于今天（留空用今天）；任一项不合法都不创建分类、不写账。
+    var dateRaw = dateEl ? String(dateEl.value || "").trim() : "";
+    if (dateRaw && (!isIsoDate(dateRaw) || dateRaw > todayIso())) {
+      toast("日期不合法：未写入");
+      showNlNote("手动记账被拦截：日期必须是合法且不晚于今天的 YYYY-MM-DD。");
+      if (dateEl) dateEl.focus();
+      return;
+    }
+    var date = dateRaw || todayIso();
+
+    // S7.4：分类支持直接输入。空值按「餐饮」；已存在直接复用；不存在且合法时先创建再记账。
+    var resolved = CM.model.resolveCategoryInput(app.state, catEl ? catEl.value : "");
+    if (!resolved.ok) {
+      toast("分类无效：" + resolved.error);
+      showNlNote("手动记账被拦截：" + resolved.error + "（未创建分类，也未写账）。");
+      if (catEl) catEl.focus();
+      return;
+    }
+    var category = resolved.name;
+
     var categories = CM.model.listCategories(app.state);
     var detected = CM.parser.detectCategory(note, app.state.finance.learnedRules, categories);
     var builtRule = CM.model.buildLearnedRule({
@@ -718,14 +737,47 @@
       finalNote: note,
       originalCategory: detected,
       finalCategory: category,
-      categories: categories
+      categories: categories.indexOf(category) >= 0 ? categories : categories.concat([category])
     });
+
+    // 先在副本上校验分类创建与写账，避免半截写入。
+    var probe = cloneState(app.state);
+    if (resolved.created) {
+      var createProbe = CM.model.addCustomCategory(probe, category);
+      if (!createProbe.ok) {
+        toast("分类无效：" + createProbe.error);
+        showNlNote("手动记账被拦截：" + createProbe.error + "（未创建分类，也未写账）。");
+        return;
+      }
+    }
+    var ledgerProbe = CM.model.addLedger(probe, {
+      note: note,
+      amountCents: amount.cents,
+      category: category,
+      date: date,
+      source: "manual"
+    });
+    if (!ledgerProbe.ok) {
+      toast("记账失败：" + ledgerProbe.error);
+      showNlNote("手动记账被拦截：" + ledgerProbe.error + "（未创建分类，也未写账）。");
+      return;
+    }
+
+    var createdNow = false;
+    if (resolved.created) {
+      var created = CM.model.addCustomCategory(app.state, category);
+      if (!created.ok) {
+        toast("新增分类失败：" + created.error);
+        return;
+      }
+      createdNow = true;
+    }
 
     var result = CM.model.addLedger(app.state, {
       note: note,
       amountCents: amount.cents,
       category: category,
-      date: pickLedgerDate(dateEl ? dateEl.value : ""),
+      date: date,
       source: "manual"
     });
     if (!result.ok) {
@@ -738,8 +790,9 @@
     setUndo("手动 · " + result.entry.note + " " + money(result.entry.amountCents), ops);
     saveState();
     focusLedgerEntry(result.entry);
-    showNlNote("手动记账：" + result.entry.note + " " + money(result.entry.amountCents) + " 已写入道具账本" + learned + "。");
-    toast("已记一笔 " + money(result.entry.amountCents) + (learned ? " · 已学习规则" : "（可撤销）"));
+    var createdNote = createdNow ? "，并新增分类「" + category + "」" : "";
+    showNlNote("手动记账：" + result.entry.note + " " + money(result.entry.amountCents) + " 已写入道具账本" + createdNote + learned + "。");
+    toast("已记一笔" + createdNote + (learned ? " · 已学习规则" : "（可撤销）"));
   }
 
   function onDeleteLedger(id) {

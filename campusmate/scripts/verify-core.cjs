@@ -1903,6 +1903,100 @@ assert(
     'S7.3 分类数量超出内置调色板时循环取色'
   );
 
+  /* ---------- S7.4 手动记账分类直接输入自动创建 / 日记心情候选修复 ---------- */
+
+  const s74State = freshState();
+  const trimResolve = CM.model.resolveCategoryInput(s74State, '  餐饮  ');
+  assert(
+    trimResolve.ok && trimResolve.name === '餐饮' && trimResolve.created === false &&
+      s74State.finance.customCategories.length === 0,
+    'S7.4 输入带空格的已有分类按 trim 匹配，不重复创建'
+  );
+  const emptyResolve = CM.model.resolveCategoryInput(s74State, '   ');
+  assert(
+    emptyResolve.ok && emptyResolve.name === '餐饮' && emptyResolve.created === false,
+    'S7.4 分类留空按「餐饮」处理'
+  );
+  const newResolve = CM.model.resolveCategoryInput(s74State, ' 宠物 ');
+  assert(
+    newResolve.ok && newResolve.name === '宠物' && newResolve.created === true &&
+      s74State.finance.customCategories.length === 0,
+    'S7.4 新分类名只做解析，未记账前不产生写入'
+  );
+  const created74 = CM.model.addCustomCategory(s74State, newResolve.name);
+  const ledger74 = CM.model.addLedger(s74State, {
+    note: 'S7.4 宠物粮', amountCents: 6600, category: newResolve.name,
+    date: CM.seed.todayISO(0), source: 'manual'
+  });
+  assert(
+    created74.ok && ledger74.ok && ledger74.entry.category === '宠物' &&
+      s74State.finance.customCategories.indexOf('宠物') >= 0,
+    'S7.4 输入新分类时创建分类并完成记账'
+  );
+
+  const ledgerLen74 = s74State.finance.ledger.length;
+  const catLen74 = s74State.finance.customCategories.length;
+  const longResolve74 = CM.model.resolveCategoryInput(s74State, '一二三四五六七八九');
+  const badAmount74 = CM.model.addLedger(s74State, {
+    note: 'S7.4 非法金额', amountCents: 0, category: '不存在的分类',
+    date: CM.seed.todayISO(0), source: 'manual'
+  });
+  assert(
+    longResolve74.ok === false && badAmount74.ok === false &&
+      s74State.finance.ledger.length === ledgerLen74 &&
+      s74State.finance.customCategories.length === catLen74,
+    'S7.4 分类超长或金额非法时不创建分类、不写账'
+  );
+
+  const rule74 = CM.model.addLearnedRule(s74State, { matchText: '宠物店', category: '宠物' });
+  const nl74 = CM.parser.parseNl('宠物店买罐头 12', {
+    learnedRules: s74State.finance.learnedRules,
+    categories: CM.model.listCategories(s74State)
+  });
+  assert(
+    rule74.ok && nl74.kind === 'expense' && nl74.draft.category === '宠物',
+    'S7.4 自动创建的新分类可用于学习规则并在解析中命中'
+  );
+
+  const undo74 = CM.model.undo(s74State, { ops: [{ kind: 'ledger-remove', id: ledger74.entry.id }] });
+  assert(
+    undo74.ok && s74State.finance.customCategories.indexOf('宠物') >= 0,
+    'S7.4 撤销使用新分类的账目时分类本身保留'
+  );
+
+  const emptyMood74 = CM.model.addDiaryEntry(s74State, { text: 'S7.4 空心情', mood: '', date: CM.seed.todayISO(0) });
+  assert(
+    emptyMood74.ok && emptyMood74.entry.mood === '记',
+    'S7.4 空心情写入后仍回退为「记」'
+  );
+
+  CM.render.renderAll(s74State, {});
+  const questsHtml74 = fakePanels['panel-quests'].innerHTML;
+  const diaryHtml74 = fakePanels['panel-diary'].innerHTML;
+  assert(
+    questsHtml74.includes('id="manualCategory"') &&
+      questsHtml74.includes('list="ledgerCategoryOptions"') &&
+      questsHtml74.includes('<datalist id="ledgerCategoryOptions">') &&
+      questsHtml74.includes('<option value="宠物">宠物</option>') &&
+      questsHtml74.indexOf('<select class="px-select" id="manualCategory">') < 0,
+    'S7.4 手动记账分类改为 input + datalist，候选含内置与自定义分类'
+  );
+  assert(
+    questsHtml74.includes('class="px-card task-card"'),
+    'S7.4 任务卡带 task-card 类以启用桌面端纵向 flex'
+  );
+  assert(
+    diaryHtml74.includes('id="diaryMood"') &&
+      /id="diaryMood"[^>]*list="moodOptions"/.test(diaryHtml74) &&
+      /id="diaryMood"[^>]*placeholder="默认：记"/.test(diaryHtml74) &&
+      !/id="diaryMood"[^>]*value="记"/.test(diaryHtml74),
+    'S7.4 日记心情输入框不再预填「记」，改为空值与 placeholder'
+  );
+  assert(
+    ['稳', '燃', '急', '爽', '记'].every((mood) => diaryHtml74.includes('<option value="' + mood + '">')),
+    'S7.4 日记心情 datalist 仍包含全部内置心情候选'
+  );
+
   console.log(`\n${passed} assertions passed`);
 })().catch((err) => {
   console.error('FAILED', err && err.stack ? err.stack : err);

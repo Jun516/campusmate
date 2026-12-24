@@ -619,7 +619,9 @@
           "</div>" +
           '<div class="form-field is-cat">' +
             '<label class="form-label" for="manualCategory">分类</label>' +
-            '<select class="px-select" id="manualCategory">' + categoryOptions + "</select>" +
+            '<input type="text" class="px-input" id="manualCategory" list="ledgerCategoryOptions" autocomplete="off" maxlength="' +
+              seed.CUSTOM_CATEGORY_MAX + '" placeholder="留空按「餐饮」，可输入新分类" aria-label="记账分类，可选择或输入新分类名">' +
+            '<datalist id="ledgerCategoryOptions">' + categoryOptions + "</datalist>" +
           "</div>" +
           '<div class="form-field is-date">' +
             '<label class="form-label" for="manualDate">日期</label>' +
@@ -657,7 +659,7 @@
           "，历史数据仍保留在存档和 JSON 导出中。</p>" +
       "</article>" +
 
-      '<article class="px-card">' +
+      '<article class="px-card task-card">' +
         cardHead("任务与 Boss 拆解", studyBadge) +
         '<p class="card-note">勾选首次完成即发放 XP；取消完成不扣回，重新勾选不重复发放。学习 XP 每日上限 ' + seed.STUDY_XP_DAILY_CAP + '。</p>' +
         '<form class="task-add-form" id="taskForm" autocomplete="off">' +
@@ -745,7 +747,7 @@
           '<div class="form-field is-mood">' +
             '<label class="form-label" for="diaryMood">心情</label>' +
             '<input type="text" class="px-input" id="diaryMood" list="moodOptions" maxlength="' + seed.MOOD_MAX +
-              '" value="记" aria-label="心情，可输入 1–' + seed.MOOD_MAX + ' 个字符">' +
+              '" placeholder="默认：记" aria-label="心情，可输入 1–' + seed.MOOD_MAX + ' 个字符，留空默认记">' +
             '<datalist id="moodOptions">' + moodOptions + "</datalist>" +
           "</div>" +
           '<div class="form-field is-date">' +

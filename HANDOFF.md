@@ -1,23 +1,59 @@
-# 当前交接：S7.3 补记日期 / 自定义分类与心情 / 任务折叠 / 规则边界修正已完成，等待复验提交
+# 当前交接：S7.4 任务卡弹性布局 / 分类直接输入自动创建 / 日记心情候选修复已完成，等待复验提交
 
 > 每个新 TRAE 对话开始时，先完整阅读 `PROGRESS.md`、本文件和 `campusmate/README.md`。
 
 ## 一句话状态
 
-S1–S7.3 已完成；S6.4 `1f0b46a`、S6.5 `822437f`、S6.6 + S6.6.1 `bdb26d4`、S6.6.3 `4f53ee3`、S7.1 `1a3c581` 已提交；S7.2 / S7.2.1 与 S7.3 均基于 `1d3673b` 改在工作区未提交。S7.3 复跑核心 **303/303**、后端 **252/252**、浏览器自检 **43/43**（390×844 与 1440×900，无横向溢出，console error 0）。2026-12-24 13:17 手动飞书测试/简报成功，13:20:26 本机定时发送成功。
+S1–S7.4 已完成；S6.4 `1f0b46a`、S6.5 `822437f`、S6.6 + S6.6.1 `bdb26d4`、S6.6.3 `4f53ee3`、S7.1 `1a3c581`、S7.3 `67b170a` 已提交；S7.4 基于 `67b170a` 改在工作区未提交。S7.4 复跑核心 **315/315**、后端 **252/252**、浏览器自检 **43/43**（390×844 与 1440×900，无横向溢出，console error 0）。2026-12-24 13:17 手动飞书测试/简报成功，13:20:26 本机定时发送成功。
 
 ## 当前基线
 
-- Git 父提交：`1d3673b`（S7.2 / S7.2.1）；S7.3 改动位于工作区，未 `git add` / `commit`；`scripts/qq-listen-openid.cjs` 与各阶段截图仍为未跟踪文件。
-- 存档：单 Key `campusmate_trae_v1_state`，`schemaVersion=6`（S7.3 只新增可选字段 `finance.customCategories`，缺失时规范化为 `[]`，不改 schema 版本）。
-- 并发控制：服务端单调 `revision`（SQLite `state_meta` 表 / JSON 外层），`PUT /api/state` 走 `baseRevision` 乐观锁，旧 revision 返回 **409**；S7.3 未触碰。
+- Git 父提交：`67b170a`（S7.3）；S7.4 改动位于工作区，未 `git add` / `commit`；`scripts/qq-listen-openid.cjs` 与各阶段截图仍为未跟踪文件。
+- 存档：单 Key `campusmate_trae_v1_state`，`schemaVersion=6`（S7.4 未改 schema 与字段，只改手动记账分类输入与前端布局）。
+- 并发控制：服务端单调 `revision`（SQLite `state_meta` 表 / JSON 外层），`PUT /api/state` 走 `baseRevision` 乐观锁，旧 revision 返回 **409**；S7.4 未触碰。
 - 真实推送渠道：**飞书 / QQ**；S7.1 的飞书本机定时调度逻辑未改动，QQ 仍手动。
-- 微信：真实双向能力只通过传令鸟页「微信双向网关（实验）」卡片，默认关闭；S7.3 只改了只读查询的「本月支出 / 笔数」口径，未改网关、`context_token`、草稿状态机与错误分类。
+- 微信：真实双向能力只通过传令鸟页「微信双向网关（实验）」卡片，默认关闭；S7.4 未改微信 / QQ / 飞书 / 传令鸟 / 静默时段逻辑。
 - 自动化基线：
-  - `node campusmate/scripts/verify-core.cjs` → **303/303 PASS**
+  - `node campusmate/scripts/verify-core.cjs` → **315/315 PASS**
   - `node campusmate/scripts/verify-server.cjs` → **252/252 PASS**
   - 浏览器 `CM.debug.selfCheck()` → **43/43 PASS**（390×844：scrollWidth=375、innerWidth=390；1440×900：1425=1425，无横向溢出，console error 0）
-- 更新后端代码后必须重启 `node server/index.js`（`server/push-scheduler.js` 只在进程启动时加载；不重启则 `/api/notify/schedule` 404 或被旧进程处理，且 `server/ai.js` 的动态分类提示与 `server/wechat-commands.js` 的本月口径仍是旧逻辑）。
+- 本轮只改前端（`js/model.js`、`js/render.js`、`js/app.js`、`css/styles.css`），**无需重启** `node server/index.js`；若同时运行着旧进程也不影响本轮改动（刷新页面即可）。
+
+## S7.4 已实现内容（待提交）
+
+1. **桌面任务卡高度对齐**：任务卡新增 `task-card` 类；`@media (min-width: 901px)` 下 `.split-grid > .task-card` 纵向 flex，`.task-card .task-list` 用 `flex: 1 1 0; min-height: 180px; max-height: none` 占满新增表单下方剩余空间并在内部滚动。纯 CSS，无 JS 计算高度；`<=900px` 仍单列并沿用 `min(420px, 58vh)`。S7.2.1 的 `data-sub-row` / `data-task-row` / `data-step-row` 与 `revealScrollTarget()` 未改。
+2. **账本分类直接输入并自动创建**：手动记账分类改为 `input + datalist`（`id="manualCategory"`、`list="ledgerCategoryOptions"`），候选来自 `CM.model.listCategories(state)`。新增 `CM.model.resolveCategoryInput(state, rawName)`（纯函数）：trim 后留空 → 餐饮；已存在 → 复用不重复创建；不存在且 ≤8 字 → 标记 `created`。`onManualSubmit` 先在状态副本上完成「创建分类 + 写账」校验，通过后才写入真实状态，避免半截写入；日期改为严格校验（合法且不晚于今天，留空用今天）。成功提示「已记一笔，并新增分类「X」」。撤销该账目时分类保留，只有无账目与学习规则引用时才可手动删除。小票模拟 / OCR 确认卡 / 微信记账链路未改。
+3. **日记心情候选修复**：心情输入框不再预填 `value="记"`（浏览器会按当前值过滤 datalist 只剩「记」），改为空值 + `placeholder="默认：记"`；datalist 仍含「稳、燃、急、爽、记」与历史日记心情；空值提交仍由模型回退「记」，确认弹窗显示最终心情。未迁移日记数据、未改 schema。
+
+## S7.4 修改文件清单
+
+- 修改：`campusmate/js/model.js`、`campusmate/js/render.js`、`campusmate/js/app.js`、`campusmate/css/styles.css`、`campusmate/scripts/verify-core.cjs`、`campusmate/README.md`、`PROGRESS.md`、`HANDOFF.md`
+- 新增函数：`CM.model.resolveCategoryInput(state, rawName)`
+- 未改：传令鸟 / 长期规矩 / 静默时段 / 飞书调度 / 微信 / QQ、`server/**`、`.env`、SQLite、`SCHEMA_VERSION`、`screenshots/`、`scripts/qq-listen-openid.cjs`
+
+## S7.4 测试结果
+
+- 核心 **315/315**：新增 12 项（trim 已有分类不重复创建、留空按餐饮、新分类只解析不写入、创建分类并记账、分类超长 / 金额非法不写入、新分类可用于学习规则并命中解析、撤销账目保留分类、空心情回退「记」、分类 input+datalist 渲染、`task-card` 类、心情输入框无预填、候选含全部内置心情）。
+- 后端 **252/252**：本轮未改服务端，仅回归。
+- 浏览器 **43/43**：1440×900 任务卡高 752px、列表 604px、卡底间距 13px（仅内边距）且 `display:flex`；追加到 11 个任务后 `scrollHeight 964 > clientHeight 604` 内部滚动；输入 `"  宠物  "` 记账 → 分类「宠物」+ 新建分类 + toast「已记一笔，并新增分类「宠物」」；输入 `" 餐饮 "` 复用内置分类不重复；9 字分类被拦截且账目数量不变；390×844 任务卡 `display:block`、列表 `max-height 420px` 可滚动、`scrollWidth 375 / innerWidth 390` 无溢出；日记输入框 `value=""`、候选 5 个内置心情，输入「乐」+ 补记日期写入成功。
+- 截图（未跟踪、不提交）：`screenshots/s7.4-quests-1440.png`、`s7.4-quests-1440-many.png`、`s7.4-diary-1440.png`、`s7.4-quests-390.png`、`s7.4-diary-390.png`。
+
+## S7.4 手动验收步骤
+
+1. 刷新页面（本轮只改前端，不需要重启后端）。
+2. 1440 宽打开「道具与任务」：右侧任务卡应占满与左侧账本等高，底部不再有大片空白；任务多时列表内部滚动。
+3. 手动记账分类框输入「宠物」→ 记一笔 → 提示「已记一笔，并新增分类「宠物」」→ 账本出现该笔，分类下拉候选包含「宠物」。
+4. 再输入「 餐饮 」→ 正常记账且「管理自定义分类」里不会出现重复的「餐饮」。
+5. 分类输入 9 个字 → 提示分类超长，账本与分类列表都不变化。
+6. 冒险日记：点心情输入框应看到「稳、燃、急、爽、记」全部候选，输入「乐」可写入；心情留空提交仍写「记」。
+7. 390 宽复查：无横向溢出，任务列表内部滚动，分类输入与自动创建同样可用。
+
+## S7.4 仍存在的限制
+
+1. 任务少时列表容器本体仍是空白（可滚动区域），不做占位骨架或卡片拉伸。
+2. 分类自动创建只做 trim 后精确匹配，不做模糊 / 同音纠正，也不限制标点与 emoji（仅长度与重名校验）。
+3. 心情仍只有 1–4 字长度校验，不做敏感词过滤。
+
 
 ## S7.3 已实现内容（待提交）
 
@@ -339,7 +375,7 @@ S1–S7.3 已完成；S6.4 `1f0b46a`、S6.5 `822437f`、S6.6 + S6.6.1 `bdb26d4`�
 ## 常用命令
 
 ```powershell
-# 前端核心逻辑（303 项）
+# 前端核心逻辑（315 项）
 node campusmate/scripts/verify-core.cjs
 
 # 后端接口（252 项，mock fetch + 假时钟）
