@@ -1997,6 +1997,119 @@ assert(
     'S7.4 日记心情 datalist 仍包含全部内置心情候选'
   );
 
+  /* ---------- S7.4.1 日记心情候选管理 ---------- */
+
+  const s741 = freshState();
+  assert(
+    Array.isArray(s741.diary.customMoods) && s741.diary.customMoods.length === 0 &&
+      Array.isArray(s741.diary.hiddenMoods) && s741.diary.hiddenMoods.length === 0,
+    'S7.4.1 新存档包含空的 customMoods 与 hiddenMoods 数组'
+  );
+
+  const legacy741 = freshState();
+  legacy741.diary.entries.push({ id: 'd_legacy_1', date: CM.seed.todayISO(-5), mood: '郭德纲', text: 'S7.4.1 旧日记一' });
+  legacy741.diary.entries.push({ id: 'd_legacy_2', date: CM.seed.todayISO(-6), mood: '手打', text: 'S7.4.1 旧日记二' });
+  legacy741.diary.entries.push({ id: 'd_legacy_3', date: CM.seed.todayISO(-7), mood: '郭德纲', text: 'S7.4.1 旧日记三' });
+  legacy741.diary.entries.push({ id: 'd_legacy_4', date: CM.seed.todayISO(-8), mood: '稳', text: 'S7.4.1 内置心情不迁移' });
+  const norm741 = CM.storage.normalize(legacy741);
+  assert(
+    norm741.state.diary.customMoods.join(',') === '郭德纲,手打' &&
+      norm741.state.diary.hiddenMoods.length === 0,
+    'S7.4.1 normalize 从旧日记迁移非内置心情，去重并排除内置心情'
+  );
+
+  const hiddenLegacy741 = freshState();
+  hiddenLegacy741.diary.entries.push({ id: 'd_hidden_1', date: CM.seed.todayISO(-4), mood: '手打', text: 'S7.4.1 已隐藏旧日记' });
+  hiddenLegacy741.diary.hiddenMoods = ['手打'];
+  const normHidden741 = CM.storage.normalize(hiddenLegacy741);
+  assert(
+    normHidden741.state.diary.customMoods.indexOf('手打') < 0 &&
+      normHidden741.state.diary.hiddenMoods.indexOf('手打') >= 0,
+    'S7.4.1 normalize 不会把 hiddenMoods 中已删除的历史心情重新加回'
+  );
+
+  const addMood741 = CM.model.addMoodCandidate(s741, '  开心  ');
+  assert(
+    addMood741.ok && addMood741.name === '开心' &&
+      CM.model.listMoodCandidates(s741).indexOf('开心') >= 0,
+    'S7.4.1 新增心情候选 trim 后写入并进入候选列表'
+  );
+  assert(
+    CM.model.addMoodCandidate(s741, '   ').ok === false &&
+      CM.model.addMoodCandidate(s741, '一二三四五').ok === false &&
+      CM.model.addMoodCandidate(s741, '稳').ok === false &&
+      CM.model.addMoodCandidate(s741, '开心').ok === false,
+    'S7.4.1 心情空值 / 超过 4 字 / 与内置重复 / 与已有候选重复被拒绝'
+  );
+
+  const settled741 = CM.model.addDiaryEntry(s741, {
+    text: 'S7.4.1 沉淀心情', mood: '烦躁', date: CM.seed.todayISO(0)
+  });
+  assert(
+    settled741.ok && CM.model.listMoodCandidates(s741).indexOf('烦躁') >= 0,
+    'S7.4.1 写入使用新心情的日记后该心情自动进入候选'
+  );
+  const emptyMood741 = CM.model.addDiaryEntry(s741, {
+    text: 'S7.4.1 空心情', mood: '   ', date: CM.seed.todayISO(0)
+  });
+  assert(
+    emptyMood741.ok && emptyMood741.entry.mood === '记' &&
+      s741.diary.customMoods.indexOf('') < 0,
+    'S7.4.1 空心情回退为「记」且不产生空候选'
+  );
+
+  const delUsed741 = CM.model.removeMoodCandidate(s741, '烦躁');
+  const usedEntry741 = s741.diary.entries.filter((entry) => entry.id === settled741.entry.id)[0];
+  assert(
+    delUsed741.ok && s741.diary.customMoods.indexOf('烦躁') < 0 &&
+      s741.diary.hiddenMoods.indexOf('烦躁') >= 0 &&
+      usedEntry741 && usedEntry741.mood === '烦躁' &&
+      CM.model.listMoodCandidates(s741).indexOf('烦躁') < 0,
+    'S7.4.1 删除已被日记使用的心情只移除候选，历史日记与 mood 字段不变'
+  );
+
+  const normAgain741 = CM.storage.normalize(s741);
+  assert(
+    normAgain741.state.diary.customMoods.indexOf('烦躁') < 0 &&
+      normAgain741.state.diary.hiddenMoods.indexOf('烦躁') >= 0,
+    'S7.4.1 再次 normalize 不会把已删除心情加回候选'
+  );
+
+  const readd741 = CM.model.addMoodCandidate(s741, '烦躁');
+  assert(
+    readd741.ok && s741.diary.customMoods.indexOf('烦躁') >= 0 &&
+      s741.diary.hiddenMoods.indexOf('烦躁') < 0,
+    'S7.4.1 重新添加已删除心情时从 hiddenMoods 移除并恢复候选'
+  );
+
+  const undoAddMood741 = CM.model.undo(s741, { ops: [{ kind: 'mood-remove', name: '开心' }] });
+  assert(
+    undoAddMood741.ok && CM.model.listMoodCandidates(s741).indexOf('开心') < 0 &&
+      s741.diary.hiddenMoods.indexOf('开心') < 0,
+    'S7.4.1 撤销新增心情候选后不留下隐藏标记'
+  );
+  const delAgain741 = CM.model.removeMoodCandidate(s741, '烦躁');
+  const undoDelMood741 = CM.model.undo(s741, {
+    ops: [{ kind: 'mood-restore', name: delAgain741.name, index: delAgain741.index }]
+  });
+  assert(
+    undoDelMood741.ok && s741.diary.customMoods.indexOf('烦躁') === delAgain741.index &&
+      s741.diary.hiddenMoods.indexOf('烦躁') < 0,
+    'S7.4.1 撤销删除心情候选恢复到原位置'
+  );
+
+  CM.render.renderAll(s741, {});
+  const diaryHtml741 = fakePanels['panel-diary'].innerHTML;
+  assert(
+    diaryHtml741.includes('id="moodForm"') && diaryHtml741.includes('id="moodName"') &&
+      diaryHtml741.includes('data-del-mood="烦躁"') &&
+      diaryHtml741.includes('<option value="烦躁">') &&
+      ['稳', '燃', '急', '爽', '记'].every(
+        (mood) => diaryHtml741.indexOf('data-del-mood="' + mood + '"') < 0
+      ),
+    'S7.4.1 渲染心情管理表单与用户候选删除按钮，内置心情没有删除按钮'
+  );
+
   console.log(`\n${passed} assertions passed`);
 })().catch((err) => {
   console.error('FAILED', err && err.stack ? err.stack : err);

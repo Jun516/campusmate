@@ -1042,3 +1042,40 @@
 2. 自动创建分类不做模糊匹配或同音字纠正，仅 trim 后精确匹配。
 3. 分类输入为自由文本，非法字符（标点、emoji）不做额外限制，只有长度与重名校验。
 4. 心情仍只有 1–4 字长度校验，不做敏感词过滤。
+
+---
+
+## S7.4.1 日记心情候选管理
+
+- 日期：2026-12-24；基线 `0acb7e4`（S7.4 已提交；工作区仅未跟踪截图与 `scripts/qq-listen-openid.cjs`）
+- 范围：只做手动日记的心情候选管理。**未改账本分类、传令鸟、飞书、微信、QQ 与服务端接口；未升级 `SCHEMA_VERSION`（仍 6）；未加依赖；未执行任何 Git 写操作。**
+
+### 已实现
+
+1. **数据结构**：新增可选字段 `diary.customMoods`（用户候选）与 `diary.hiddenMoods`（已移除候选），`seed.buildScenario` 默认 `[]`；`storage.normalize` 缺失时安全补空数组。
+2. **旧存档迁移**：`normalize` 先规范化两个数组（trim、1–4 字、排除内置、去重），再从 `diary.entries` 提取非内置、未隐藏、未重复的心情补进 `customMoods`；已在 `hiddenMoods` 的历史心情不会被重新加回。
+3. **模型函数**：`listMoodCandidates(state)`、`addMoodCandidate(state, rawName)`、`removeMoodCandidate(state, name)`、`restoreMoodCandidate(state, name, index)`；`addDiaryEntry` 写入非内置心情时自动沉淀为候选并从 `hiddenMoods` 移除（空心情仍回退「记」，不产生空候选）。
+4. **删除语义**：删除候选只从 `customMoods` 移除并加入 `hiddenMoods`，**不修改历史日记**；被日记引用也允许删除；内置心情不显示删除按钮。
+5. **撤销**：新增 op `mood-remove`（撤销新增，仅移除候选、不写 hidden）与 `mood-restore`（撤销删除，恢复原位置并从 hidden 移除）。
+6. **界面**：手动日记表单下方新增「管理心情候选」`<details class="cat-box mood-box">`（`#moodForm` + `#moodName` + `data-del-mood`），删除前 `askConfirm({mandatory:true})`，文案为“只移除后续输入候选，不会删除或修改已有日记；以后手动输入仍可使用。”；datalist 候选改为「内置 + `customMoods`」。
+7. **脚本层**：`onMoodAdd` / `onMoodDelete` 先在状态副本校验再写真实状态，`commitWrite` 统一保存与撤销；取消确认不会产生候选。
+
+### 测试
+
+- `node campusmate/scripts/verify-core.cjs` → **328/328 PASS**（新增 13 项：新存档含两个空数组、旧日记心情迁移去重排除内置、hidden 不回流、trim/空值/超长/内置/重复拦截、写入新心情自动沉淀、空心情回退「记」且无空候选、删除已用心情保留日记、再次 normalize 不加回、重新添加移出 hidden、新增/删除撤销、渲染管理表单与删除按钮且内置无删除按钮）。
+- `node campusmate/scripts/verify-server.cjs` → **252/252 PASS**（本轮未改服务端）。
+- 浏览器（无头 Chrome + CDP，1440×900 与 390×844）：`CM.debug.selfCheck()` **43/43 PASS**，console error 0、未捕获异常 0。
+  - 1440：管理区摘要「管理心情候选 0 个」→ 写一条「郭德纲」心情日记后候选出现 → 输入 `"  平静  "` 新增成功且 datalist 出现 → 删除确认文案完全匹配 → 删除后 `customMoods` 移除、`hiddenMoods` 记录，撤销后恢复 → 删除已被使用的「郭德纲」后候选消失但日记仍显示该心情标签 → 刷新后隐藏心情未回流、历史标签仍在 → 写「满足」后自动进入候选。
+  - 390：`scrollWidth 375 / innerWidth 390` 无横向溢出，管理区宽 263px 可点击。
+  - 截图（未跟踪、不提交）：`screenshots/s7.4.1-diary-1440.png`、`s7.4.1-diary-390.png`。
+
+### 修改文件（S7.4.1）
+
+- 修改：`campusmate/js/seed.js`、`campusmate/js/storage.js`、`campusmate/js/model.js`、`campusmate/js/render.js`、`campusmate/js/app.js`、`campusmate/scripts/verify-core.cjs`、`campusmate/README.md`、`PROGRESS.md`、`HANDOFF.md`
+- 未改：账本分类逻辑、传令鸟 / 长期规矩 / 静默时段 / 飞书调度 / 微信 / QQ、`server/**`、`.env`、SQLite、`SCHEMA_VERSION`、`screenshots/`、`scripts/qq-listen-openid.cjs`
+
+### 已知限制
+
+1. 心情没有颜色、排序、使用次数统计与分组。
+2. `hiddenMoods` 只会阻止 normalize 自动回流；用户手动输入被隐藏的心情时仍会写入日记并重新沉淀为候选（这是预期行为）。
+3. 服务端 / 微信端没有日记阅读或心情管理能力。

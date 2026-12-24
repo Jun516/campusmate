@@ -689,15 +689,29 @@
 
     var nowStamp = summary.nowUpdatedAt ? formatStamp(summary.nowUpdatedAt) : "尚未在本次存档中编辑";
 
-    // S7.3：心情候选 = 内置心情 + 历史日记里出现过的心情（去重），用户也可输入 1–4 字新心情。
-    var moodCandidates = seed.MOODS.slice();
-    state.diary.entries.forEach(function (entry) {
-      var value = typeof entry.mood === "string" ? entry.mood.trim() : "";
-      if (value && moodCandidates.indexOf(value) < 0) moodCandidates.push(value);
-    });
+    // S7.4.1：心情候选 = 内置心情 + diary.customMoods（normalize 会把旧日记里的非内置心情迁移进来）。
+    var moodCandidates = CM.model.listMoodCandidates(state);
     var moodOptions = moodCandidates.map(function (mood) {
       return '<option value="' + esc(mood) + '">' + esc(mood) + "</option>";
     }).join("");
+    var customMoodNames = moodCandidates.filter(function (mood) {
+      return seed.MOODS.indexOf(mood) < 0;
+    });
+    var moodRows = customMoodNames.map(function (mood) {
+      return '<li class="cat-row"><span class="cat-name">' + esc(mood) + "</span>" +
+        '<button type="button" class="row-x" data-del-mood="' + esc(mood) +
+          '" aria-label="删除心情候选：' + esc(mood) + '（不会删除已有日记）">×</button></li>';
+    }).join("");
+    var moodBox = '<details class="cat-box mood-box">' +
+        "<summary>管理心情候选 " + badge(customMoodNames.length + " 个", customMoodNames.length ? "ok" : "muted") + "</summary>" +
+        '<form class="cat-add-form" id="moodForm" autocomplete="off">' +
+          '<input type="text" class="px-input" id="moodName" maxlength="' + seed.MOOD_MAX +
+            '" placeholder="新心情，1–' + seed.MOOD_MAX + ' 字" aria-label="新增心情候选">' +
+          '<button type="submit" class="mini-btn">添加心情</button>' +
+        "</form>" +
+        '<ul class="cat-list">' + (moodRows || '<li class="empty-note">还没有自定义心情</li>') + "</ul>" +
+        '<p class="disabled-hint">删除只移除后续输入候选，不会删除或修改已有日记；以后手动输入仍可使用。</p>' +
+      "</details>";
 
     var entries = state.diary.entries.map(function (entry) {
       return '<li class="entry-row">' +
@@ -762,6 +776,7 @@
           "</div>" +
           '<button type="submit" class="px-btn primary" id="diarySubmit">写一条</button>' +
         "</form>" +
+        moodBox +
         '<ul class="entry-list" data-scroll-key="diary">' + (entries || '<li class="empty-note">还没有手动日记</li>') + "</ul>" +
       "</article>" +
 

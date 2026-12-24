@@ -497,6 +497,8 @@
       text: text
     };
     state.diary.entries.unshift(entry);
+    // S7.4.1：真正写入日记时把非内置心情沉淀为候选（空心情已回退「记」，不会写入空候选）。
+    settleMoodCandidate(state, mood);
     return { ok: true, entry: entry, index: 0 };
   }
 
@@ -520,6 +522,98 @@
     var at = Number.isInteger(index) ? Math.max(0, Math.min(index, list.length)) : 0;
     list.splice(at, 0, entry);
     return { ok: true };
+  }
+
+  /* ---------- S7.4.1: 日记心情候选（可选字段，缺失时视为空数组） ---------- */
+
+  function customMoods(state) {
+    return state && state.diary && Array.isArray(state.diary.customMoods) ? state.diary.customMoods : [];
+  }
+
+  function hiddenMoods(state) {
+    return state && state.diary && Array.isArray(state.diary.hiddenMoods) ? state.diary.hiddenMoods : [];
+  }
+
+  // 内置心情 + 用户候选（去重、排除内置，内置优先）。
+  function listMoodCandidates(state) {
+    var out = seed.MOODS.slice();
+    customMoods(state).forEach(function (mood) {
+      var value = typeof mood === "string" ? mood.trim() : "";
+      if (value && value.length <= seed.MOOD_MAX && out.indexOf(value) < 0) out.push(value);
+    });
+    return out;
+  }
+
+  // 把心情沉淀为候选：非内置且未在候选中时追加，并从 hiddenMoods 移除。
+  function settleMoodCandidate(state, mood) {
+    if (!state || !state.diary) return;
+    if (seed.MOODS.indexOf(mood) >= 0) return;
+    if (!Array.isArray(state.diary.customMoods)) state.diary.customMoods = [];
+    if (state.diary.customMoods.indexOf(mood) < 0) state.diary.customMoods.push(mood);
+    if (Array.isArray(state.diary.hiddenMoods)) {
+      var at = state.diary.hiddenMoods.indexOf(mood);
+      if (at >= 0) state.diary.hiddenMoods.splice(at, 1);
+    }
+  }
+
+  function addMoodCandidate(state, rawName) {
+    if (!state || !state.diary) return fail("日记数据不可用");
+    var name = typeof rawName === "string" ? rawName.trim() : "";
+    if (!name) return fail("心情不能为空");
+    if (name.length > seed.MOOD_MAX) return fail("心情最多 " + seed.MOOD_MAX + " 个字");
+    if (seed.MOODS.indexOf(name) >= 0) return fail("「" + name + "」是内置心情，无需添加");
+    if (!Array.isArray(state.diary.customMoods)) state.diary.customMoods = [];
+    if (state.diary.customMoods.indexOf(name) >= 0) return fail("已有同名心情候选");
+    state.diary.customMoods.push(name);
+    if (Array.isArray(state.diary.hiddenMoods)) {
+      var at = state.diary.hiddenMoods.indexOf(name);
+      if (at >= 0) state.diary.hiddenMoods.splice(at, 1);
+    }
+    return { ok: true, name: name, index: state.diary.customMoods.length - 1 };
+  }
+
+  // 删除候选：只影响后续输入候选，不改历史日记；同时记入 hiddenMoods 防止 normalize 加回。
+  function removeMoodCandidate(state, rawName) {
+    if (!state || !state.diary) return fail("日记数据不可用");
+    var list = Array.isArray(state.diary.customMoods) ? state.diary.customMoods : [];
+    var name = typeof rawName === "string" ? rawName.trim() : "";
+    if (seed.MOODS.indexOf(name) >= 0) return fail("内置心情不能删除");
+    var at = list.indexOf(name);
+    if (at < 0) return fail("未找到该心情候选");
+
+    list.splice(at, 1);
+    if (!Array.isArray(state.diary.hiddenMoods)) state.diary.hiddenMoods = [];
+    if (state.diary.hiddenMoods.indexOf(name) < 0) state.diary.hiddenMoods.push(name);
+    return { ok: true, name: name, index: at };
+  }
+
+  // 撤销删除：放回原位置，并从 hiddenMoods 移除。
+  function restoreMoodCandidate(state, rawName, index) {
+    if (!state || !state.diary) return fail("日记数据不可用");
+    var name = typeof rawName === "string" ? rawName.trim() : "";
+    if (!name) return fail("没有可恢复的心情");
+    if (seed.MOODS.indexOf(name) >= 0) return fail("内置心情无需恢复");
+    if (!Array.isArray(state.diary.customMoods)) state.diary.customMoods = [];
+    var list = state.diary.customMoods;
+    if (list.indexOf(name) >= 0) return { ok: true, unchanged: true };
+    var at = Number.isInteger(index) ? Math.max(0, Math.min(index, list.length)) : list.length;
+    list.splice(at, 0, name);
+    if (Array.isArray(state.diary.hiddenMoods)) {
+      var hi = state.diary.hiddenMoods.indexOf(name);
+      if (hi >= 0) state.diary.hiddenMoods.splice(hi, 1);
+    }
+    return { ok: true, name: name, index: at };
+  }
+
+  // 撤销新增：只从候选移除，不写入 hiddenMoods（相当于从未添加过）。
+  function dropMoodCandidate(state, rawName) {
+    if (!state || !state.diary) return fail("日记数据不可用");
+    var list = Array.isArray(state.diary.customMoods) ? state.diary.customMoods : [];
+    var name = typeof rawName === "string" ? rawName.trim() : "";
+    var at = list.indexOf(name);
+    if (at < 0) return { ok: true, unchanged: true };
+    list.splice(at, 1);
+    return { ok: true, name: name, index: at };
   }
 
   function addRule(state, draft) {
@@ -1126,6 +1220,10 @@
         result = removeDiaryEntry(state, op.id);
       } else if (op.kind === "diary-restore") {
         result = restoreDiaryEntry(state, op.entry, op.index);
+      } else if (op.kind === "mood-remove") {
+        result = dropMoodCandidate(state, op.name);
+      } else if (op.kind === "mood-restore") {
+        result = restoreMoodCandidate(state, op.name, op.index);
       } else if (op.kind === "rule-toggle") {
         result = setRuleEnabled(state, op.id, op.prev);
       } else if (op.kind === "rule-remove") {
@@ -1197,6 +1295,10 @@
     addDiaryEntry: addDiaryEntry,
     removeDiaryEntry: removeDiaryEntry,
     restoreDiaryEntry: restoreDiaryEntry,
+    listMoodCandidates: listMoodCandidates,
+    addMoodCandidate: addMoodCandidate,
+    removeMoodCandidate: removeMoodCandidate,
+    restoreMoodCandidate: restoreMoodCandidate,
     addRule: addRule,
     setRuleEnabled: setRuleEnabled,
     removeRule: removeRule,

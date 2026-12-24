@@ -294,6 +294,8 @@
       diary: {
         nowNote: preset.nowNote,
         nowNoteUpdatedAt: "",
+        customMoods: [],
+        hiddenMoods: [],
         entries: preset.entries.map(function (entry) {
           return {
             id: entry.id,

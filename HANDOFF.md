@@ -1,23 +1,61 @@
-# 当前交接：S7.4 任务卡弹性布局 / 分类直接输入自动创建 / 日记心情候选修复已完成，等待复验提交
+# 当前交接：S7.4.1 日记心情候选管理已完成，等待复验提交
 
 > 每个新 TRAE 对话开始时，先完整阅读 `PROGRESS.md`、本文件和 `campusmate/README.md`。
 
 ## 一句话状态
 
-S1–S7.4 已完成；S6.4 `1f0b46a`、S6.5 `822437f`、S6.6 + S6.6.1 `bdb26d4`、S6.6.3 `4f53ee3`、S7.1 `1a3c581`、S7.3 `67b170a` 已提交；S7.4 基于 `67b170a` 改在工作区未提交。S7.4 复跑核心 **315/315**、后端 **252/252**、浏览器自检 **43/43**（390×844 与 1440×900，无横向溢出，console error 0）。2026-12-24 13:17 手动飞书测试/简报成功，13:20:26 本机定时发送成功。
+S1–S7.4.1 已完成；S6.4 `1f0b46a`、S6.5 `822437f`、S6.6 + S6.6.1 `bdb26d4`、S6.6.3 `4f53ee3`、S7.1 `1a3c581`、S7.3 `67b170a`、S7.4 `0acb7e4` 已提交；S7.4.1 基于 `0acb7e4` 改在工作区未提交。S7.4.1 复跑核心 **328/328**、后端 **252/252**、浏览器自检 **43/43**（390×844 与 1440×900，无横向溢出，console error 0）。2026-12-24 13:17 手动飞书测试/简报成功，13:20:26 本机定时发送成功。
 
 ## 当前基线
 
-- Git 父提交：`67b170a`（S7.3）；S7.4 改动位于工作区，未 `git add` / `commit`；`scripts/qq-listen-openid.cjs` 与各阶段截图仍为未跟踪文件。
-- 存档：单 Key `campusmate_trae_v1_state`，`schemaVersion=6`（S7.4 未改 schema 与字段，只改手动记账分类输入与前端布局）。
-- 并发控制：服务端单调 `revision`（SQLite `state_meta` 表 / JSON 外层），`PUT /api/state` 走 `baseRevision` 乐观锁，旧 revision 返回 **409**；S7.4 未触碰。
+- Git 父提交：`0acb7e4`（S7.4）；S7.4.1 改动位于工作区，未 `git add` / `commit`；`scripts/qq-listen-openid.cjs` 与各阶段截图仍为未跟踪文件。
+- 存档：单 Key `campusmate_trae_v1_state`，`schemaVersion=6`（S7.4.1 只新增可选字段 `diary.customMoods` / `diary.hiddenMoods`，缺失时规范化为 `[]`）。
+- 并发控制：服务端单调 `revision`（SQLite `state_meta` 表 / JSON 外层），`PUT /api/state` 走 `baseRevision` 乐观锁，旧 revision 返回 **409**；S7.4.1 未触碰。
 - 真实推送渠道：**飞书 / QQ**；S7.1 的飞书本机定时调度逻辑未改动，QQ 仍手动。
-- 微信：真实双向能力只通过传令鸟页「微信双向网关（实验）」卡片，默认关闭；S7.4 未改微信 / QQ / 飞书 / 传令鸟 / 静默时段逻辑。
+- 微信：真实双向能力只通过传令鸟页「微信双向网关（实验）」卡片，默认关闭；S7.4.1 未改微信 / QQ / 飞书 / 传令鸟 / 静默时段 / 账本分类逻辑，也未改服务端接口。
 - 自动化基线：
-  - `node campusmate/scripts/verify-core.cjs` → **315/315 PASS**
+  - `node campusmate/scripts/verify-core.cjs` → **328/328 PASS**
   - `node campusmate/scripts/verify-server.cjs` → **252/252 PASS**
-  - 浏览器 `CM.debug.selfCheck()` → **43/43 PASS**（390×844：scrollWidth=375、innerWidth=390；1440×900：1425=1425，无横向溢出，console error 0）
-- 本轮只改前端（`js/model.js`、`js/render.js`、`js/app.js`、`css/styles.css`），**无需重启** `node server/index.js`；若同时运行着旧进程也不影响本轮改动（刷新页面即可）。
+  - 浏览器 `CM.debug.selfCheck()` → **43/43 PASS**（390×844：scrollWidth=375、innerWidth=390；1440×900：无横向溢出，console error 0）
+- 本轮只改前端（`js/seed.js`、`js/storage.js`、`js/model.js`、`js/render.js`、`js/app.js`），**无需重启** `node server/index.js`，刷新页面即可。
+
+## S7.4.1 已实现内容（待提交）
+
+1. **数据字段**：`diary.customMoods`（用户心情候选）与 `diary.hiddenMoods`（已移除候选）为可选字符串数组，`seed.buildScenario` 默认 `[]`，`storage.normalize` 缺失时补空数组并记录 issues。
+2. **迁移规则**：normalize 先规范化两个数组（trim、1–4 字、排除内置、去重、排除 hidden），再从历史 `diary.entries` 提取非内置、未隐藏、未重复的心情补进 `customMoods`；`hiddenMoods` 中的心情不会在下次 normalize 时回流。
+3. **模型**：`listMoodCandidates(state)`、`addMoodCandidate(state, rawName)`、`removeMoodCandidate(state, name)`、`restoreMoodCandidate(state, name, index)`；`addDiaryEntry` 写入非内置心情时自动沉淀候选并移出 `hiddenMoods`（空心情回退「记」，不产生空候选）。
+4. **删除语义**：只移除后续输入候选，不修改历史日记；允许删除已被日记使用的心情；内置心情不显示删除按钮。删除时写入 `hiddenMoods`。
+5. **撤销**：新增 op `mood-remove`（撤销新增，仅移除候选、不写 hidden）与 `mood-restore`（撤销删除，恢复原位置并移出 hidden）。
+6. **界面**：手动日记表单下方新增「管理心情候选」折叠区（`#moodForm` / `#moodName` / `data-del-mood`），删除走 `askConfirm({mandatory:true})`，文案“只移除后续输入候选，不会删除或修改已有日记；以后手动输入仍可使用。”；datalist 候选改为「内置 + customMoods」。
+7. **脚本**：`onMoodAdd` / `onMoodDelete` 先在状态副本校验再写真实 state，取消确认不产生候选。
+
+## S7.4.1 修改文件清单
+
+- 修改：`campusmate/js/seed.js`、`campusmate/js/storage.js`、`campusmate/js/model.js`、`campusmate/js/render.js`、`campusmate/js/app.js`、`campusmate/scripts/verify-core.cjs`、`campusmate/README.md`、`PROGRESS.md`、`HANDOFF.md`
+- 新增函数：`CM.model.listMoodCandidates / addMoodCandidate / removeMoodCandidate / restoreMoodCandidate`（内部 `settleMoodCandidate` / `dropMoodCandidate`）
+- 未改：账本分类逻辑、传令鸟 / 长期规矩 / 静默时段 / 飞书调度 / 微信 / QQ、`server/**`、`.env`、SQLite、`SCHEMA_VERSION`、`screenshots/`、`scripts/qq-listen-openid.cjs`
+
+## S7.4.1 测试结果
+
+- 核心 **328/328**：新增 13 项（新存档含两个空数组、旧日记「郭德纲 / 手打」迁移去重排除内置、hidden 不回流、trim/空值/超长/内置/重复拦截、写入新心情自动沉淀、空心情回退「记」且无空候选、删除已用心情保留日记、再次 normalize 不加回、重新添加移出 hidden、新增/删除撤销、渲染管理表单与删除按钮且内置无删除按钮）。
+- 后端 **252/252**：本轮未改服务端，仅回归。
+- 浏览器 **43/43**：1440×900 管理区、增删候选、删除确认文案、删除已用心情后日记标签保留、刷新后隐藏心情不回流、写「满足」自动进入候选全部通过；390×844 `scrollWidth 375 / innerWidth 390` 无横向溢出、console error 0。
+- 截图（未跟踪、不提交）：`screenshots/s7.4.1-diary-1440.png`、`screenshots/s7.4.1-diary-390.png`。
+
+## S7.4.1 手动验收步骤
+
+1. 刷新页面（只改前端，无需重启后端），进入「冒险日记」。
+2. 展开「管理心情候选」：应看到已有用户候选（旧日记里的非内置心情会自动迁移）。
+3. 输入「平静」→ 添加 → datalist 出现「平静」；点其 × → 确认文案为“只移除后续输入候选，不会删除或修改已有日记；以后手动输入仍可使用。”→ 确认后候选消失，点「撤销」可恢复。
+4. 删除一条已被日记使用的心情：候选消失，但下方历史日记仍显示原心情标签；刷新后该心情不会重新出现在候选里。
+5. 写一条心情为「满足」的日记 → 确认写入 → 管理区出现「满足」。
+6. 390px 复查：无横向溢出，管理区输入框和按钮可正常点击。
+
+## S7.4.1 仍存在的限制
+
+1. 心情没有颜色、排序、使用次数统计与分组。
+2. `hiddenMoods` 只阻止 normalize 自动回流；用户再次手动输入该心情写日记时仍会重新沉淀为候选（预期行为）。
+3. 服务端 / 微信端没有日记阅读或心情管理能力。
 
 ## S7.4 已实现内容（待提交）
 
@@ -375,7 +413,7 @@ S1–S7.4 已完成；S6.4 `1f0b46a`、S6.5 `822437f`、S6.6 + S6.6.1 `bdb26d4`�
 ## 常用命令
 
 ```powershell
-# 前端核心逻辑（315 项）
+# 前端核心逻辑（328 项）
 node campusmate/scripts/verify-core.cjs
 
 # 后端接口（252 项，mock fetch + 假时钟）

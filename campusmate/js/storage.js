@@ -369,6 +369,70 @@
       }, []);
     }
 
+    // S7.4.1：心情候选与隐藏标记（可选字段，旧存档缺失时安全补 []）。
+    var hiddenMoods = [];
+    var hiddenSeen = Object.create(null);
+    if (Array.isArray(rawDiary.hiddenMoods)) {
+      rawDiary.hiddenMoods.forEach(function (rawMood, index) {
+        if (typeof rawMood !== "string") {
+          issues.push("隐藏心情 #" + index + " 不是字符串，已丢弃");
+          return;
+        }
+        var value = rawMood.trim();
+        if (!value) {
+          issues.push("隐藏心情 #" + index + " 为空，已丢弃");
+          return;
+        }
+        if (value.length > seed.MOOD_MAX) {
+          issues.push("隐藏心情「" + value + "」超出 " + seed.MOOD_MAX + " 字，已丢弃");
+          return;
+        }
+        if (seed.MOODS.indexOf(value) >= 0) return;
+        if (hiddenSeen[value]) return;
+        hiddenSeen[value] = true;
+        hiddenMoods.push(value);
+      });
+    } else if (rawDiary.hiddenMoods !== undefined) {
+      issues.push("隐藏心情字段非法，已按 v" + SCHEMA_VERSION + " 补空数组");
+    }
+
+    var customMoods = [];
+    var moodSeen = Object.create(null);
+    function collectCustomMood(rawMood, index) {
+      if (typeof rawMood !== "string") {
+        issues.push("心情候选 #" + index + " 不是字符串，已丢弃");
+        return;
+      }
+      var value = rawMood.trim();
+      if (!value) {
+        issues.push("心情候选 #" + index + " 为空，已丢弃");
+        return;
+      }
+      if (value.length > seed.MOOD_MAX) {
+        issues.push("心情候选「" + value + "」超出 " + seed.MOOD_MAX + " 字，已丢弃");
+        return;
+      }
+      if (seed.MOODS.indexOf(value) >= 0) {
+        issues.push("心情候选「" + value + "」与内置心情重复，已丢弃");
+        return;
+      }
+      if (hiddenSeen[value] || moodSeen[value]) return;
+      moodSeen[value] = true;
+      customMoods.push(value);
+    }
+    if (Array.isArray(rawDiary.customMoods)) {
+      rawDiary.customMoods.forEach(collectCustomMood);
+    } else if (rawDiary.customMoods !== undefined) {
+      issues.push("心情候选字段非法，已按 v" + SCHEMA_VERSION + " 补空数组");
+    }
+    // 旧日记里的非内置心情迁移为候选；已在 hiddenMoods 中的不再加回。
+    entries.forEach(function (entry) {
+      if (seed.MOODS.indexOf(entry.mood) >= 0) return;
+      if (hiddenSeen[entry.mood] || moodSeen[entry.mood]) return;
+      moodSeen[entry.mood] = true;
+      customMoods.push(entry.mood);
+    });
+
     var rawChat = isObj(raw.chat) ? raw.chat : {};
     var messages = [];
     if (Array.isArray(rawChat.messages)) {
@@ -440,6 +504,8 @@
       diary: {
         nowNote: asString(rawDiary.nowNote, fallback.diary.nowNote),
         nowNoteUpdatedAt: asString(rawDiary.nowNoteUpdatedAt, ""),
+        customMoods: customMoods,
+        hiddenMoods: hiddenMoods,
         entries: entries
       },
       chat: { messages: messages },

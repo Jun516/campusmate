@@ -1464,6 +1464,60 @@
     });
   }
 
+  /* ---------- S7.4.1: 日记心情候选管理 ---------- */
+
+  function onMoodAdd(event) {
+    if (event) event.preventDefault();
+    var input = qs("moodName");
+    var name = input ? input.value : "";
+
+    var probe = cloneState(app.state);
+    var check = CM.model.addMoodCandidate(probe, name);
+    if (!check.ok) {
+      toast(check.error);
+      showNlNote("新增心情候选未写入：" + check.error);
+      if (input) input.focus();
+      return;
+    }
+
+    var result = CM.model.addMoodCandidate(app.state, name);
+    if (!result.ok) {
+      toast("新增心情候选失败：" + result.error);
+      return;
+    }
+
+    commitWrite({
+      undo: { label: "心情候选 · " + result.name, ops: [{ kind: "mood-remove", name: result.name }] },
+      note: "已新增心情候选「" + result.name + "」，datalist 已同步，可在下方撤销。",
+      toast: "已新增心情候选（可撤销）"
+    });
+  }
+
+  function onMoodDelete(name) {
+    askConfirm({
+      mandatory: true,
+      title: "移除心情候选",
+      body: "只移除后续输入候选，不会删除或修改已有日记；以后手动输入仍可使用。",
+      okText: "确认移除"
+    }).then(function (ok) {
+      if (!ok) return;
+      var result = CM.model.removeMoodCandidate(app.state, name);
+      if (!result.ok) {
+        toast(result.error);
+        showNlNote("移除心情候选失败：" + result.error);
+        return;
+      }
+      commitWrite({
+        undo: {
+          label: "移除心情候选 · " + result.name,
+          ops: [{ kind: "mood-restore", name: result.name, index: result.index }]
+        },
+        note: "已移除心情候选「" + result.name + "」，历史日记保持不变，可在下方撤销恢复。",
+        toast: "已移除心情候选（可撤销）"
+      });
+    });
+  }
+
   function findRuleById(id) {
     var found = null;
     app.state.messenger.rules.forEach(function (rule) {
@@ -4093,6 +4147,11 @@
           onDiarySubmit(event);
           return;
         }
+        if (event.target.id === "moodForm") {
+          event.preventDefault();
+          onMoodAdd(event);
+          return;
+        }
         if (event.target.id === "chatForm") {
           event.preventDefault();
           var chatInput = qs("chatInput");
@@ -4125,6 +4184,13 @@
         if (chip) {
           event.preventDefault();
           submitChat(chip.getAttribute("data-chat-chip"));
+          return;
+        }
+
+        var moodDelBtn = target.closest("[data-del-mood]");
+        if (moodDelBtn) {
+          event.preventDefault();
+          onMoodDelete(moodDelBtn.getAttribute("data-del-mood"));
           return;
         }
 
