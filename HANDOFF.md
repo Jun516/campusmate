@@ -1,14 +1,14 @@
-# 当前交接：S7.1 飞书每日定时主动推送已完成，等待复验提交
+# 当前交接：S7.1 飞书每日定时主动推送已提交 `1a3c581`，等待真机飞书验收
 
 > 每个新 TRAE 对话开始时，先完整阅读 `PROGRESS.md`、本文件和 `campusmate/README.md`。
 
 ## 一句话状态
 
-S1–S7.1 已完成；S6.4 `1f0b46a`、S6.5 `822437f`、S6.6 + S6.6.1 `bdb26d4`、S6.6.3 `4f53ee3` 已提交；S7.1 为待提交改动。本轮复跑核心 **240/240**、后端 **245/245（连续 5 次全通过）**；浏览器自检 **41/41**（390×844 与 1440×900，无横向溢出）。
+S1–S7.1 已完成；S6.4 `1f0b46a`、S6.5 `822437f`、S6.6 + S6.6.1 `bdb26d4`、S6.6.3 `4f53ee3`、S7.1 `1a3c581` 已提交。提交前复跑核心 **240/240**、后端 **245/245（连续 5 次全通过）**；浏览器自检 **41/41**（390×844 与 1440×900，无横向溢出）。当前仅剩真机飞书定时送达与页面交互验收。
 
 ## 当前基线
 
-- Git 父提交：`4f53ee3`（S6.6.3）；S7.1 改动位于工作区，未 `git add` / `commit`；`scripts/qq-listen-openid.cjs` 仍为未跟踪独立脚本。
+- Git 提交：`1a3c581`（S7.1），父提交 `4f53ee3`（S6.6.3）；代码、测试与文档已显式添加并提交。`scripts/qq-listen-openid.cjs` 与各阶段截图仍为未跟踪文件，未纳入该提交。
 - 存档：单 Key `campusmate_trae_v1_state`，`schemaVersion=6`（S7.1 未改业务 schema）；定时推送配置单独存 `server/data/push-schedule.json`，不进入业务存档。
 - 并发控制：服务端单调 `revision`（SQLite `state_meta` 表 / JSON 外层），`PUT /api/state` 走 `baseRevision` 乐观锁，旧 revision 返回 **409**；S7.1 调度器只读 state，不写账、不推进 revision。
 - 真实推送渠道：**飞书 / QQ**；企业微信已移除。S7.1 只为飞书增加本机每日定时，QQ 仍手动。
@@ -19,7 +19,7 @@ S1–S7.1 已完成；S6.4 `1f0b46a`、S6.5 `822437f`、S6.6 + S6.6.1 `bdb26d4`�
   - 浏览器 `CM.debug.selfCheck()` → **41/41 PASS**（390×844：scrollWidth=clientWidth=390；1440×900：1425=1425，无横向溢出）
 - 更新后端代码后必须重启 `node server/index.js`（`server/push-scheduler.js` 只在进程启动时加载；不重启则 `/api/notify/schedule` 404 或被旧进程处理）。
 
-## S7.1 已实现内容（待提交）
+## S7.1 已实现内容（已提交 `1a3c581`，真机待验收）
 
 1. **简报纯函数**：`server/briefing.js` 只读 state，调用 `js/render.js` 新增的 `briefLines()`；正文 5 行——本月剩余预算与总预算、今日支出与笔数、3 天内临期订阅、任务完成数 / 总数与子步骤、本周学习与目标；标题固定 `CampusMate · 每日冒险简报`。前端「传令鸟预览」改为同一个 `briefLines()`，不再维护两份统计口径。
 2. **调度器**：`server/push-scheduler.js`，`server/index.js` 在 HTTP 启动后 `createPushScheduler({cfg, store}).start()`，`close()` 时停止。每 30 秒 tick；`enabled` + 飞书已配置 + 到达设定分钟 + 当天未成功才发送 `notify.send(cfg, "feishu", title, lines, { format: "markdown" })`。
