@@ -1,53 +1,81 @@
-# CampusMate TRAE 工作区
+# CampusMate 校园管家
 
-本目录用于 TRAE 创造力大赛期间的 CampusMate D 版开发。
+像素掌机 RPG 风的大学生活助手：记账、预算、任务、日记、订阅提醒、每日简报和消息推送。前端为零构建原生 HTML/CSS/JS，可纯静态运行；可选 Node 后端提供 SQLite 同步、模型代理、飞书 / QQ 推送、微信实验网关与定时巡检。
 
-## 目录说明
-
-```text
-trae/
-├─ campusmate/             # TRAE 实际生成和迭代的项目代码
-│  ├─ index.html           # 掌机入口（纯静态，双击 file:// 可运行）
-│  ├─ js/ css/             # 前端脚本与像素风样式
-│  ├─ server/              # 可选本地后端（S6 同步 / AI / OCR / 推送；S7.1 飞书定时调度）
-│  ├─ scripts/             # verify-core / verify-server 零依赖复验脚本
-│  ├─ screenshots/         # 各阶段验收截图
-│  ├─ README.md            # S7.1 本地完整集成说明（配置 / 降级 / 测试 / 演示路径 / 定时推送）
-│  └─ .env.example         # 本地后端配置占位符（不含真实密钥）
-├─ reference/
-│  └─ d-version/           # D 版像素掌机 RPG 风参考材料
-│     ├─ campusmate-d-product-spec.html
-│     ├─ campusmate-d-execution-plan.html
-│     ├─ campusmate-d-prototype.html
-│     └─ screenshots/
-├─ PROGRESS.md             # 总进度、锁定决策、Session 与验收记录
-├─ HANDOFF.md              # 当前阶段交接，每个新 TRAE 对话先读它
-└─ .gitignore
-```
+- 在线体验形态：静态页面 + 浏览器 localStorage，无需安装后端。
+- 完整形态：本机 Node 服务 + SQLite / JSON 存储 + 可选第三方集成。
+- 安全边界：单用户、本机优先；密钥只保存在服务端 `.env`，不进入前端存档和 Git。
+- 重要写入均需确认：大模型、OCR 和微信消息只能生成草稿，确认后才会记账或改数据。
 
 ## 快速开始
 
-```powershell
-# 完整集成模式（S6：SQLite 同步 + AI/OCR/推送代理；S7.1：飞书每日定时简报，由本机 Node 调度）
-cd campusmate
-Copy-Item .env.example .env   # 不填也能启动，未配置的能力自动降级
-node server/index.js          # http://127.0.0.1:4180/
+```bash
+git clone https://github.com/Jun516/campusmate.git
+cd campusmate/campusmate
+npm install
+cp .env.example .env      # Windows PowerShell: Copy-Item .env.example .env
+node server/index.js
 ```
 
-纯静态模式：`python -m http.server 4173` 或直接双击 `campusmate/index.html`。
-配置项、备份位置、降级行为与测试命令见 [campusmate/README.md](campusmate/README.md)；飞书定时简报是本机 Node 调度（不是云端 cron），关闭进程或休眠不会发送。
+打开 <http://127.0.0.1:4180/>。不配置 `.env` 也能启动，未配置的模型、推送和微信能力会自动降级。
 
-## 参考材料用途
+只想看前端界面时，可以直接双击 `campusmate/index.html`，或运行：
 
-- `campusmate-d-product-spec.html`：产品功能、玩法、技术边界和模块说明。
-- `campusmate-d-execution-plan.html`：五阶段拆分、提示词和验收思路。
-- `campusmate-d-prototype.html`：可点击前端原型，只作为视觉、交互、字段和状态参考，不整份复制为 TRAE 提交代码。
-- `screenshots/`：D 版桌面端和 390px 移动端参考截图。
+```bash
+cd campusmate
+python -m http.server 4173
+```
 
-## 开发规则
+然后打开 <http://127.0.0.1:4173/>。
 
-1. 每个阶段在独立 TRAE 对话中顺序执行，不并行修改同一工作区。
-2. 每个阶段完成并验收后再进行 Git 提交。
-3. 新对话开始前先让 TRAE 阅读 `PROGRESS.md` 和 `HANDOFF.md`。
-4. 真实 API Key、`.env`、Webhook 地址不得提交到 Git。
-5. 外部原型不是 TRAE 赛事期间生成的提交源码；TRAE 生成代码应在赛事会话中从 0 到 1 实现，并保留 Session ID、截图和修改记录。
+## 文档导航
+
+完整说明位于 [`campusmate/README.md`](campusmate/README.md)：
+
+- [快速开始、离线使用、手机访问与云服务器部署](campusmate/README.md)
+- [环境变量与集成配置](campusmate/README.md)
+- [数据存储、备份与同步冲突处理](campusmate/README.md)
+- [飞书、QQ 与微信 iLink 配置](campusmate/README.md)
+- [自动化测试与完整演示路径](campusmate/README.md)
+- [已知限制与当前版本边界](campusmate/README.md)
+
+常用配置也可以在启动服务后，通过网页「存档设置 → 集成配置」填写并保存；保存后需要重启 Node 进程生效。
+
+## 离线与云部署简述
+
+- 页面、本地记账、任务、日记、预算、导出和本地规则问答可离线使用。
+- 云端大模型、飞书、QQ、微信 iLink 和定时推送需要网络或持续运行的 Node 进程。
+- 当前服务默认只监听 `127.0.0.1`，不建议直接绑定 `0.0.0.0` 或开放公网端口。
+- 云服务器常驻推荐使用 systemd 运行服务，并通过 SSH 端口转发访问；具体命令见完整 README 的「0.5 部署到云服务器长期运行」。
+
+## 目录结构
+
+```text
+campusmate/
+├─ index.html           # 掌机入口，支持纯静态打开
+├─ js/ css/             # 前端脚本与像素风样式
+├─ server/              # 可选 Node 后端、同步、推送、AI 与微信网关
+├─ scripts/             # verify-core / verify-server 复验脚本
+├─ screenshots/         # 阶段验收截图
+├─ README.md            # 完整使用、配置、部署、测试与演示说明
+└─ .env.example         # 配置模板，不含真实密钥
+reference/d-version/    # D 版视觉与产品参考材料
+PROGRESS.md             # 阶段进度与验收记录
+HANDOFF.md              # 开发交接记录
+```
+
+## 本地验证
+
+```bash
+node campusmate/scripts/verify-core.cjs
+node campusmate/scripts/verify-server.cjs
+```
+
+测试使用临时数据库和 mock 外部请求，不会访问真实模型、群机器人或微信服务。
+
+## 开发说明
+
+1. 每个阶段完成并独立复验后再提交 Git。
+2. 显式添加本次改动文件，不使用 `git add -A` 混入运行数据。
+3. 真实 `.env`、API Key、Webhook、SQLite、`server/data/`、微信运行状态和个人辅助脚本不提交。
+4. `reference/` 中的外部原型仅作为视觉与产品参考，不是直接搬运的提交源码。
