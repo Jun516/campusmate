@@ -1079,3 +1079,39 @@
 1. 心情没有颜色、排序、使用次数统计与分组。
 2. `hiddenMoods` 只会阻止 normalize 自动回流；用户手动输入被隐藏的心情时仍会写入日记并重新沉淀为候选（这是预期行为）。
 3. 服务端 / 微信端没有日记阅读或心情管理能力。
+
+---
+
+## S7.5 启用中的长期规矩进入每日简报
+
+- 日期：2026-12-24；基线 `bf29dd7`（S7.4.1 已提交）；改动前 core 328、server 252
+- 范围：只做「启用规矩追加到每日简报」这一个小闭环。**未做阈值预警、自然语言规则解析、推送频率扩展、静默延迟队列、QQ/微信定时推送；未改 S7.1 调度时间 / 去重 / 退避 / run-now 语义；未升级 `SCHEMA_VERSION`；未加依赖、表、环境变量或接口；未执行任何 Git 写操作。**
+
+### 已实现
+
+1. **纯函数**：`js/render.js` 新增 `briefRuleLines(state)`（随 `CM.render` 导出），只收集 `messenger.rules` 中 `enabled === true` 且 `text.trim()` 非空的规矩，按原顺序输出；`briefLines(state)` 在原有 5 行后 `concat` 该结果。
+2. **格式**：有可展示规矩时输出「📌 我的关注」+ 每条「- 规矩内容」；最多 5 条，超过时追加「……等 N 条，可在 CampusMate 查看全部」（N 为启用总数）；无可用规矩时保持原 5 行、不输出空标题。
+3. **文本折叠**：`text.replace(/\s+/g, " ").trim()` 折叠连续换行与多余空白，避免一条规矩破坏飞书消息多行结构；长度仍受既有 `RULE_TEXT_MAX` 约束，不新增业务字段。
+4. **服务端复用**：`server/briefing.js` 未改逻辑，仍调用 `render.briefLines(state)`，因此定时推送与「立即发送」自动带上规矩；未另写筛选 / 截断 / 金额统计。
+5. **页面文案**：传令鸟「规矩备注与静默时段」新增一句「启用中的规矩会作为「我的关注」附在每日飞书简报末尾；它仍是备注，不会自动判断是否完成。」，并保留「不会被解析成自动条件」「当前不读取 messenger.dnd」等诚实边界；未改名、未新增阈值 / 频率 / 静默队列 / AI 解析入口。
+6. **边界**：简报生成只读 state，不改账本 / 任务 / 订阅 / 学习数据，也不改变推送时间。
+
+### 测试
+
+- `node campusmate/scripts/verify-core.cjs` → **334/334 PASS**（S7.1 原「简报恰好 5 行」用例改为「无启用规矩」状态继续保留；新增 6 项：无启用规矩保持 5 行且无「我的关注」、启用 2 条 + 停用 1 条按序展示、换行/连续空格折叠且空白文本不出条目、超过 5 条只展示前 5 并提示总数、前 5 行仍为预算/今日支出/订阅/任务/学习且与无规矩状态一致、传令鸟文案说明进入简报并保留边界）。
+- `node campusmate/scripts/verify-server.cjs` → **255/255 PASS**（新增 3 项：`briefing.build` 含启用规矩与「我的关注」、停用规矩不进入服务端简报、定时发送请求体含启用规矩且不含停用规矩；原有发送次数、revision 不变、run-now 不写 `lastSuccessDate` 等断言未改动）。
+- 浏览器（无头 Chrome + CDP，1440×900 与 390×844）：`CM.debug.selfCheck()` **43/43 PASS**，console error 0、未捕获异常 0。
+  - 1440：默认 3 条启用规矩时预览为 9 行（5 行统计 + 标题 + 3 条）；新增「S7.5 浏览器规矩 C」并确认后预览出现该条；停用后预览不再出现该条。
+  - 390：`scrollWidth 375 / innerWidth 390` 无横向溢出，预览包含「我的关注」。
+  - 截图（未跟踪、不提交）：`screenshots/s7.5-messenger-1440.png`、`screenshots/s7.5-messenger-390.png`。
+
+### 修改文件（S7.5）
+
+- 修改：`campusmate/js/render.js`（`briefLines` 追加 + `briefRuleLines` + 传令鸟文案）、`campusmate/scripts/verify-core.cjs`、`campusmate/scripts/verify-server.cjs`、`campusmate/README.md`、`PROGRESS.md`、`HANDOFF.md`
+- 未改：`server/briefing.js`、S7.1 调度器、微信 / QQ / 飞书协议、账本分类、日记心情、任务折叠、`.env`、SQLite、`SCHEMA_VERSION`、`screenshots/`、`scripts/qq-listen-openid.cjs`
+
+### 已知限制
+
+1. 规矩只是文本展示，不做条件解析、阈值预警或完成状态判断。
+2. 超过 5 条只显示前 5 条 + 总数提示，不提供分页或详情链接。
+3. 静默时段仍不拦截 S7.1 定时推送；QQ / 微信没有定时主动推送。

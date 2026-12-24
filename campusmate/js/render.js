@@ -221,7 +221,32 @@
       urgentLine,
       "任务完成 " + s.tasksDone + "/" + s.tasksTotal + " 项，子步骤 " + s.stepsDone + "/" + s.stepsTotal,
       "本周学习 " + hours(s.studyHours) + "h / " + hours(d.weeklyGoal) + "h"
-    ];
+    ].concat(briefRuleLines(state));
+  }
+
+  // S7.5：启用中的长期规矩作为「我的关注」追加在简报末尾；纯展示，不做条件执行。
+  var BRIEF_RULE_LIMIT = 5;
+
+  function briefRuleLines(state) {
+    var rules = state && state.messenger && Array.isArray(state.messenger.rules) ? state.messenger.rules : [];
+    var enabled = [];
+    rules.forEach(function (rule) {
+      if (!rule || rule.enabled !== true) return;
+      // 折叠连续换行与多余空白，避免一条规矩破坏飞书消息的多行结构。
+      var text = typeof rule.text === "string" ? rule.text.replace(/\s+/g, " ").trim() : "";
+      if (!text) return;
+      enabled.push(text);
+    });
+    if (!enabled.length) return [];
+
+    var lines = ["📌 我的关注"];
+    enabled.slice(0, BRIEF_RULE_LIMIT).forEach(function (text) {
+      lines.push("- " + text);
+    });
+    if (enabled.length > BRIEF_RULE_LIMIT) {
+      lines.push("……等 " + enabled.length + " 条，可在 CampusMate 查看全部");
+    }
+    return lines;
   }
 
   function mascotSvg(skin) {
@@ -1002,6 +1027,7 @@
         cardHead("规矩备注与静默时段", badge(d.ruleTotal + " 条备注", d.ruleTotal ? "ok" : "muted")) +
         '<p class="card-note rule-disclaimer">这里保存的是个人规矩文本和手动启用标记：不会被解析成自动条件，也不会自动定时执行或推送。</p>' +
         '<p class="card-note rule-disclaimer">真正的定时推送是 S7.1「飞书每日简报」（由本机 Node 后端按设定时间发送）；分类自动学习规则位于「存档设置」。</p>' +
+        '<p class="card-note rule-disclaimer">启用中的规矩会作为「我的关注」附在每日飞书简报末尾；它仍是备注，不会自动判断是否完成。</p>' +
         '<div class="io-actions rule-goto"><button type="button" class="px-btn" data-goto-tab="save">去存档设置看分类规则</button></div>' +
         '<div class="dnd-summary">' +
           '<span class="dnd-block"><span class="dnd-label">静默时段判定</span>' +
@@ -1505,6 +1531,7 @@
     scheduleHintText: scheduleHintText,
     scheduleStatusText: scheduleStatusText,
     briefLines: briefLines,
+    briefRuleLines: briefRuleLines,
     WECHAT_CARD_NOTE: WECHAT_CARD_NOTE,
     wechatPhaseLabel: wechatPhaseLabel,
     wechatHintText: wechatHintText,

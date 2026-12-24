@@ -1,61 +1,59 @@
-# 当前交接：S7.4.1 日记心情候选管理已完成，等待复验提交
+# 当前交接：S7.5 启用规矩进入每日简报已完成，等待复验提交
 
 > 每个新 TRAE 对话开始时，先完整阅读 `PROGRESS.md`、本文件和 `campusmate/README.md`。
 
 ## 一句话状态
 
-S1–S7.4.1 已完成；S6.4 `1f0b46a`、S6.5 `822437f`、S6.6 + S6.6.1 `bdb26d4`、S6.6.3 `4f53ee3`、S7.1 `1a3c581`、S7.3 `67b170a`、S7.4 `0acb7e4` 已提交；S7.4.1 基于 `0acb7e4` 改在工作区未提交。S7.4.1 复跑核心 **328/328**、后端 **252/252**、浏览器自检 **43/43**（390×844 与 1440×900，无横向溢出，console error 0）。2026-12-24 13:17 手动飞书测试/简报成功，13:20:26 本机定时发送成功。
+S1–S7.5 已完成；S6.4 `1f0b46a`、S6.5 `822437f`、S6.6 + S6.6.1 `bdb26d4`、S6.6.3 `4f53ee3`、S7.1 `1a3c581`、S7.3 `67b170a`、S7.4 `0acb7e4`、S7.4.1 `bf29dd7` 已提交；S7.5 基于 `bf29dd7` 改在工作区未提交。S7.5 复跑核心 **334/334**、后端 **255/255**、浏览器自检 **43/43**（390×844 与 1440×900，无横向溢出，console error 0）。2026-12-24 13:17 手动飞书测试/简报成功，13:20:26 本机定时发送成功。
 
 ## 当前基线
 
-- Git 父提交：`0acb7e4`（S7.4）；S7.4.1 改动位于工作区，未 `git add` / `commit`；`scripts/qq-listen-openid.cjs` 与各阶段截图仍为未跟踪文件。
-- 存档：单 Key `campusmate_trae_v1_state`，`schemaVersion=6`（S7.4.1 只新增可选字段 `diary.customMoods` / `diary.hiddenMoods`，缺失时规范化为 `[]`）。
-- 并发控制：服务端单调 `revision`（SQLite `state_meta` 表 / JSON 外层），`PUT /api/state` 走 `baseRevision` 乐观锁，旧 revision 返回 **409**；S7.4.1 未触碰。
-- 真实推送渠道：**飞书 / QQ**；S7.1 的飞书本机定时调度逻辑未改动，QQ 仍手动。
-- 微信：真实双向能力只通过传令鸟页「微信双向网关（实验）」卡片，默认关闭；S7.4.1 未改微信 / QQ / 飞书 / 传令鸟 / 静默时段 / 账本分类逻辑，也未改服务端接口。
+- Git 父提交：`bf29dd7`（S7.4.1）；S7.5 改动位于工作区，未 `git add` / `commit`；`scripts/qq-listen-openid.cjs` 与各阶段截图仍为未跟踪文件。
+- 存档：单 Key `campusmate_trae_v1_state`，`schemaVersion=6`（S7.5 未改 schema 与字段，只改简报正文与页面文案）。
+- 并发控制：服务端单调 `revision`（SQLite `state_meta` 表 / JSON 外层），`PUT /api/state` 走 `baseRevision` 乐观锁，旧 revision 返回 **409**；S7.5 未触碰。
+- 真实推送渠道：**飞书 / QQ**；S7.1 的飞书本机定时调度逻辑（时间、当天去重、失败退避、run-now 语义）未改动，QQ 仍手动。
+- 微信：真实双向能力只通过传令鸟页「微信双向网关（实验）」卡片，默认关闭；S7.5 未改微信 / QQ / 飞书协议、账本分类、日记心情、任务折叠。
 - 自动化基线：
-  - `node campusmate/scripts/verify-core.cjs` → **328/328 PASS**
-  - `node campusmate/scripts/verify-server.cjs` → **252/252 PASS**
+  - `node campusmate/scripts/verify-core.cjs` → **334/334 PASS**
+  - `node campusmate/scripts/verify-server.cjs` → **255/255 PASS**
   - 浏览器 `CM.debug.selfCheck()` → **43/43 PASS**（390×844：scrollWidth=375、innerWidth=390；1440×900：无横向溢出，console error 0）
-- 本轮只改前端（`js/seed.js`、`js/storage.js`、`js/model.js`、`js/render.js`、`js/app.js`），**无需重启** `node server/index.js`，刷新页面即可。
+- **`js/render.js` 已变更，且服务端通过 vm 加载它**：必须重启 `node server/index.js` 后，定时推送 / 「立即发送」才会使用带「我的关注」的新简报；网页端强制刷新（Ctrl+F5）即可。
 
-## S7.4.1 已实现内容（待提交）
+## S7.5 已实现内容（待提交）
 
-1. **数据字段**：`diary.customMoods`（用户心情候选）与 `diary.hiddenMoods`（已移除候选）为可选字符串数组，`seed.buildScenario` 默认 `[]`，`storage.normalize` 缺失时补空数组并记录 issues。
-2. **迁移规则**：normalize 先规范化两个数组（trim、1–4 字、排除内置、去重、排除 hidden），再从历史 `diary.entries` 提取非内置、未隐藏、未重复的心情补进 `customMoods`；`hiddenMoods` 中的心情不会在下次 normalize 时回流。
-3. **模型**：`listMoodCandidates(state)`、`addMoodCandidate(state, rawName)`、`removeMoodCandidate(state, name)`、`restoreMoodCandidate(state, name, index)`；`addDiaryEntry` 写入非内置心情时自动沉淀候选并移出 `hiddenMoods`（空心情回退「记」，不产生空候选）。
-4. **删除语义**：只移除后续输入候选，不修改历史日记；允许删除已被日记使用的心情；内置心情不显示删除按钮。删除时写入 `hiddenMoods`。
-5. **撤销**：新增 op `mood-remove`（撤销新增，仅移除候选、不写 hidden）与 `mood-restore`（撤销删除，恢复原位置并移出 hidden）。
-6. **界面**：手动日记表单下方新增「管理心情候选」折叠区（`#moodForm` / `#moodName` / `data-del-mood`），删除走 `askConfirm({mandatory:true})`，文案“只移除后续输入候选，不会删除或修改已有日记；以后手动输入仍可使用。”；datalist 候选改为「内置 + customMoods」。
-7. **脚本**：`onMoodAdd` / `onMoodDelete` 先在状态副本校验再写真实 state，取消确认不产生候选。
+1. **`briefRuleLines(state)`**：只收集 `messenger.rules` 中 `enabled === true` 且 `text.trim()` 非空的规矩，按数组原顺序输出；`briefLines(state)` 在原有 5 行后追加。
+2. **格式**：有规矩时输出「📌 我的关注」+「- 规矩内容」；最多 5 条，超过追加「……等 N 条，可在 CampusMate 查看全部」；无规矩时保持原 5 行、不输出空标题。
+3. **文本折叠**：`\s+` → 单个空格并 trim，避免一条规矩破坏飞书消息多行结构；长度仍受 `RULE_TEXT_MAX` 约束。
+4. **服务端复用**：`server/briefing.js` 未改，继续调用 `render.briefLines(state)`；浏览器预览、定时推送与 run-now 口径完全一致。
+5. **页面文案**：传令鸟页新增「启用中的规矩会作为「我的关注」附在每日飞书简报末尾；它仍是备注，不会自动判断是否完成。」，保留「不会被解析成自动条件」与「当前不读取 messenger.dnd」边界。
+6. **边界**：简报只读 state，不改账本 / 任务 / 订阅 / 学习数据，不改变推送时间；静默时段仍不拦截 S7.1 定时推送。
 
-## S7.4.1 修改文件清单
+## S7.5 修改文件清单
 
-- 修改：`campusmate/js/seed.js`、`campusmate/js/storage.js`、`campusmate/js/model.js`、`campusmate/js/render.js`、`campusmate/js/app.js`、`campusmate/scripts/verify-core.cjs`、`campusmate/README.md`、`PROGRESS.md`、`HANDOFF.md`
-- 新增函数：`CM.model.listMoodCandidates / addMoodCandidate / removeMoodCandidate / restoreMoodCandidate`（内部 `settleMoodCandidate` / `dropMoodCandidate`）
-- 未改：账本分类逻辑、传令鸟 / 长期规矩 / 静默时段 / 飞书调度 / 微信 / QQ、`server/**`、`.env`、SQLite、`SCHEMA_VERSION`、`screenshots/`、`scripts/qq-listen-openid.cjs`
+- 修改：`campusmate/js/render.js`、`campusmate/scripts/verify-core.cjs`、`campusmate/scripts/verify-server.cjs`、`campusmate/README.md`、`PROGRESS.md`、`HANDOFF.md`
+- 新增函数：`CM.render.briefRuleLines(state)`（`BRIEF_RULE_LIMIT = 5`）
+- 未改：`server/briefing.js`、S7.1 调度器、微信 / QQ / 飞书协议、账本分类、日记心情、任务折叠、`.env`、`server/data/`、SQLite、`SCHEMA_VERSION`、`screenshots/`、`scripts/qq-listen-openid.cjs`
 
-## S7.4.1 测试结果
+## S7.5 测试结果
 
-- 核心 **328/328**：新增 13 项（新存档含两个空数组、旧日记「郭德纲 / 手打」迁移去重排除内置、hidden 不回流、trim/空值/超长/内置/重复拦截、写入新心情自动沉淀、空心情回退「记」且无空候选、删除已用心情保留日记、再次 normalize 不加回、重新添加移出 hidden、新增/删除撤销、渲染管理表单与删除按钮且内置无删除按钮）。
-- 后端 **252/252**：本轮未改服务端，仅回归。
-- 浏览器 **43/43**：1440×900 管理区、增删候选、删除确认文案、删除已用心情后日记标签保留、刷新后隐藏心情不回流、写「满足」自动进入候选全部通过；390×844 `scrollWidth 375 / innerWidth 390` 无横向溢出、console error 0。
-- 截图（未跟踪、不提交）：`screenshots/s7.4.1-diary-1440.png`、`screenshots/s7.4.1-diary-390.png`。
+- 核心 **334/334**：原「简报恰好 5 行」用例改为「无启用规矩」状态继续保留；新增 6 项（无规矩 5 行且无「我的关注」、启用 2 + 停用 1 按序展示、换行/连续空格折叠且空白文本不出条目、超过 5 条截断并提示总数、前 5 行统计口径与无规矩状态一致、传令鸟文案）。
+- 后端 **255/255**：新增 3 项（`briefing.build` 含启用规矩与标题、停用规矩不进入简报、定时发送请求体含启用规矩且不含停用规矩）；原有发送次数 / revision 不变 / run-now 不写 `lastSuccessDate` 断言未削弱。
+- 浏览器 **43/43**：1440 默认 3 条启用规矩 → 预览 9 行；新增规矩确认后预览出现；停用确认后预览不再出现；390 `scrollWidth 375 / innerWidth 390`，console error 0。
+- 截图（未跟踪、不提交）：`screenshots/s7.5-messenger-1440.png`、`screenshots/s7.5-messenger-390.png`。
 
-## S7.4.1 手动验收步骤
+## S7.5 手动验收步骤
 
-1. 刷新页面（只改前端，无需重启后端），进入「冒险日记」。
-2. 展开「管理心情候选」：应看到已有用户候选（旧日记里的非内置心情会自动迁移）。
-3. 输入「平静」→ 添加 → datalist 出现「平静」；点其 × → 确认文案为“只移除后续输入候选，不会删除或修改已有日记；以后手动输入仍可使用。”→ 确认后候选消失，点「撤销」可恢复。
-4. 删除一条已被日记使用的心情：候选消失，但下方历史日记仍显示原心情标签；刷新后该心情不会重新出现在候选里。
-5. 写一条心情为「满足」的日记 → 确认写入 → 管理区出现「满足」。
-6. 390px 复查：无横向溢出，管理区输入框和按钮可正常点击。
+1. 重启 `node server/index.js`（`js/render.js` 已变更），浏览器强制刷新。
+2. 传令鸟页查看「早报预览」：默认启用的 3 条规矩前应出现「📌 我的关注」。
+3. 新增一条规矩并确认 → 预览末尾出现该条；点「停用」并确认 → 该条从预览消失。
+4. 点「立即发送今日简报」（需配置飞书）→ 飞书消息末尾应包含「我的关注」与启用规矩。
+5. 停用全部规矩 → 预览恢复为原 5 行，无空标题。
 
-## S7.4.1 仍存在的限制
+## S7.5 仍存在的限制
 
-1. 心情没有颜色、排序、使用次数统计与分组。
-2. `hiddenMoods` 只阻止 normalize 自动回流；用户再次手动输入该心情写日记时仍会重新沉淀为候选（预期行为）。
-3. 服务端 / 微信端没有日记阅读或心情管理能力。
+1. 规矩只是文本展示，不做条件解析、阈值预警或完成判断。
+2. 超过 5 条只显示前 5 条 + 总数提示，不提供分页或详情链接。
+3. 静默时段仍不拦截 S7.1 定时推送；QQ / 微信没有定时主动推送。
 
 ## S7.4 已实现内容（待提交）
 
@@ -413,10 +411,10 @@ S1–S7.4.1 已完成；S6.4 `1f0b46a`、S6.5 `822437f`、S6.6 + S6.6.1 `bdb26d4
 ## 常用命令
 
 ```powershell
-# 前端核心逻辑（328 项）
+# 前端核心逻辑（334 项）
 node campusmate/scripts/verify-core.cjs
 
-# 后端接口（252 项，mock fetch + 假时钟）
+# 后端接口（255 项，mock fetch + 假时钟）
 node campusmate/scripts/verify-server.cjs
 
 # 启动完整本地服务（SQLite 同步 + AI/OCR/飞书/QQ + 微信网关开关）

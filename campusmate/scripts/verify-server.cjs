@@ -1949,6 +1949,24 @@ async function main() {
     }
 
     const schedulableState = buildState();
+    // S7.5：固定 state 里各加一条启用 / 停用规矩，验证服务端简报只包含启用的。
+    schedulableState.messenger.rules.push({
+      id: 'r_s75_sched_on', text: 'S7.5 定时简报启用规矩', enabled: true
+    });
+    schedulableState.messenger.rules.push({
+      id: 'r_s75_sched_off', text: 'S7.5 已停用规矩不应出现', enabled: false
+    });
+    const briefFromServer = briefing.build(schedulableState);
+    ok(
+      briefFromServer.ok === true &&
+        briefFromServer.lines.indexOf('📌 我的关注') >= 0 &&
+        briefFromServer.lines.indexOf('- S7.5 定时简报启用规矩') >= 0,
+      'S7.5 服务端 briefing.build 的正文包含启用规矩与「我的关注」'
+    );
+    ok(
+      briefFromServer.lines.join('|').indexOf('S7.5 已停用规矩不应出现') < 0,
+      'S7.5 停用规矩不会进入服务端简报'
+    );
     const scheduleStore = {
       read: () => ({ state: schedulableState, revision: 1, updatedAt: '' })
     };
@@ -2005,6 +2023,12 @@ async function main() {
         scheduleSends[0].channel === 'feishu' && scheduleSends[0].format === 'markdown' &&
         scheduleSends[0].title.indexOf('CampusMate') >= 0 && scheduleSends[0].lines.length >= 4,
       'S7.1 到点发送一次飞书 Markdown 简报，标题含 CampusMate'
+    );
+    ok(
+      scheduleSends[0].lines.indexOf('📌 我的关注') >= 0 &&
+        scheduleSends[0].lines.indexOf('- S7.5 定时简报启用规矩') >= 0 &&
+        scheduleSends[0].lines.join('|').indexOf('S7.5 已停用规矩不应出现') < 0,
+      'S7.5 定时发送的飞书请求体包含启用规矩，不含停用规矩'
     );
     clockA.value = new Date(2026, 11, 24, 8, 30, 35).getTime();
     ok(

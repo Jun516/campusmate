@@ -1276,7 +1276,10 @@ assert(
   window.localStorage.removeItem(CM.sync.UNFLUSHED_KEY);
 
   // S7.1：简报纯函数与飞书定时推送卡片文案 / 前端接口
-  const briefSample = CM.render.briefLines(freshState());
+  // S7.5 起启用规矩会追加到简报末尾，这里用「无启用规矩」的状态验证原始 5 行不变。
+  const briefBaseState = freshState();
+  briefBaseState.messenger.rules.forEach(function (rule) { rule.enabled = false; });
+  const briefSample = CM.render.briefLines(briefBaseState);
   const briefJoined = briefSample.join('|');
   assert(
     Array.isArray(briefSample) && briefSample.length === 5 &&
@@ -2108,6 +2111,85 @@ assert(
         (mood) => diaryHtml741.indexOf('data-del-mood="' + mood + '"') < 0
       ),
     'S7.4.1 渲染心情管理表单与用户候选删除按钮，内置心情没有删除按钮'
+  );
+
+  /* ---------- S7.5 启用中的长期规矩进入每日简报 ---------- */
+
+  const briefNoRules75 = freshState();
+  briefNoRules75.messenger.rules.forEach(function (rule) { rule.enabled = false; });
+  const noRulesLines75 = CM.render.briefLines(briefNoRules75);
+  assert(
+    noRulesLines75.length === 5 && noRulesLines75.join('|').indexOf('我的关注') < 0 &&
+      noRulesLines75.join('|').indexOf('📌') < 0,
+    'S7.5 无启用规矩时简报仍为原 5 行且不含「我的关注」'
+  );
+
+  const briefRules75 = freshState();
+  briefRules75.messenger.rules = [
+    { id: 'r_s75_1', text: '每周日复盘本周支出', enabled: true },
+    { id: 'r_s75_2', text: '每天 23:00 前整理错题', enabled: true },
+    { id: 'r_s75_off', text: '这条已停用不应出现', enabled: false }
+  ];
+  const ruleLines75 = CM.render.briefLines(briefRules75);
+  assert(
+    ruleLines75.length === 8 &&
+      ruleLines75[5] === '📌 我的关注' &&
+      ruleLines75[6] === '- 每周日复盘本周支出' &&
+      ruleLines75[7] === '- 每天 23:00 前整理错题' &&
+      ruleLines75.join('|').indexOf('这条已停用不应出现') < 0,
+    'S7.5 启用规矩按顺序追加到简报末尾，停用规矩不展示'
+  );
+
+  const briefFold75 = freshState();
+  briefFold75.messenger.rules = [
+    { id: 'r_s75_fold', text: '第一行\n\n  第二行   第三段', enabled: true },
+    { id: 'r_s75_blank', text: '   \n  ', enabled: true }
+  ];
+  const foldLines75 = CM.render.briefLines(briefFold75);
+  assert(
+    foldLines75.length === 7 && foldLines75[5] === '📌 我的关注' &&
+      foldLines75[6] === '- 第一行 第二行 第三段',
+    'S7.5 规矩文本折叠换行与连续空格，空白文本不产生条目'
+  );
+
+  const briefMany75 = freshState();
+  briefMany75.messenger.rules = [1, 2, 3, 4, 5, 6].map(function (index) {
+    return { id: 'r_s75_many_' + index, text: '规矩 ' + index, enabled: true };
+  });
+  const manyLines75 = CM.render.briefLines(briefMany75);
+  assert(
+    manyLines75.length === 5 + 1 + 5 + 1 &&
+      manyLines75[5] === '📌 我的关注' &&
+      manyLines75.filter(function (line) { return line.indexOf('- 规矩 ') === 0; }).length === 5 &&
+      manyLines75[11] === '……等 6 条，可在 CampusMate 查看全部',
+    'S7.5 启用规矩超过 5 条时只展示前 5 条并提示总数'
+  );
+
+  const briefStatsBase75 = freshState();
+  briefStatsBase75.messenger.rules = [];
+  const briefStats75 = freshState();
+  briefStats75.messenger.rules = [{ id: 'r_s75_stats', text: 'S7.5 统计口径不变', enabled: true }];
+  const statsLines75 = CM.render.briefLines(briefStats75);
+  const baseLines75 = CM.render.briefLines(briefStatsBase75);
+  assert(
+    statsLines75.slice(0, 5).join('|') === baseLines75.join('|') &&
+      baseLines75[0].indexOf('本月生活费剩余') === 0 &&
+      baseLines75[1].indexOf('今日支出') === 0 &&
+      /(3 天内暂无订阅扣费|临期扣费)/.test(baseLines75[2]) &&
+      baseLines75[3].indexOf('任务完成') === 0 &&
+      baseLines75[4].indexOf('本周学习') === 0 &&
+      statsLines75[5] === '📌 我的关注',
+    'S7.5 追加规矩后前 5 行仍为预算 / 今日支出 / 订阅 / 任务 / 学习且统计口径不变'
+  );
+
+  CM.render.renderAll(freshState(), {});
+  const messengerHtml75 = fakePanels['panel-messenger'].innerHTML;
+  assert(
+    messengerHtml75.indexOf('启用中的规矩会作为「我的关注」附在每日飞书简报末尾') >= 0 &&
+      messengerHtml75.indexOf('它仍是备注，不会自动判断是否完成') >= 0 &&
+      messengerHtml75.indexOf('不会被解析成自动条件') >= 0 &&
+      messengerHtml75.indexOf('当前不读取 messenger.dnd') >= 0,
+    'S7.5 传令鸟文案说明启用规矩进入每日简报，同时保留不自动解析与静默边界'
   );
 
   console.log(`\n${passed} assertions passed`);
