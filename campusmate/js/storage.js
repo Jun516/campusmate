@@ -10,6 +10,18 @@
   var OVERWRITE_KEY = "campusmate_trae_v1_state_overwrite_backup";
   var SCHEMA_VERSION = seed.SCHEMA_VERSION;
 
+  // S7.6：结构化预警规则的白名单（normalize 不依赖 model，避免加载顺序问题）。
+  var ALERT_METRICS = {
+    budget_remaining: "cent",
+    today_spent: "cent",
+    month_spent: "cent",
+    renewal_due_within_days: "day"
+  };
+  var ALERT_OPERATORS = ["lt", "lte", "gt", "gte"];
+  var ALERT_SEVERITIES = ["high", "normal"];
+  var ALERT_MAX_CENT = 1000000000;
+  var ALERT_DAYS_MAX = 365;
+
   var memoryStore = Object.create(null);
   var usingMemory = false;
 
@@ -480,6 +492,44 @@
       rules = fallback.messenger.rules;
     }
 
+    // S7.6：结构化预警规则逐项白名单校验；非法项直接丢弃，不能让整个存档 normalize 失败。
+    var alertRules = [];
+    if (Array.isArray(rawMessenger.alertRules)) {
+      alertRules = rawMessenger.alertRules.reduce(function (list, item, index) {
+        if (!isObj(item)) return list;
+        var metric = asString(item.metric, "");
+        if (!Object.prototype.hasOwnProperty.call(ALERT_METRICS, metric)) return list;
+        var unit = ALERT_METRICS[metric];
+        var operator = asString(item.operator, "");
+        if (ALERT_OPERATORS.indexOf(operator) < 0) return list;
+        if (metric === "renewal_due_within_days" && operator !== "lte") return list;
+        if (item.unit != null && asString(item.unit, "") !== unit) return list;
+        var threshold = item.threshold;
+        if (typeof threshold !== "number" || !Number.isInteger(threshold)) return list;
+        if (unit === "cent") {
+          if (threshold < 1 || threshold > ALERT_MAX_CENT) return list;
+        } else if (threshold < 0 || threshold > ALERT_DAYS_MAX) {
+          return list;
+        }
+        var sourceText = asString(item.sourceText, "").trim();
+        if (!sourceText || sourceText.length > seed.ALERT_TEXT_MAX) return list;
+        var severity = asString(item.severity, "");
+        var createdAt = asString(item.createdAt, "");
+        list.push({
+          id: claimId(item.id, "ar", index),
+          sourceText: sourceText,
+          metric: metric,
+          operator: operator,
+          threshold: threshold,
+          unit: unit,
+          severity: ALERT_SEVERITIES.indexOf(severity) >= 0 ? severity : "normal",
+          enabled: item.enabled !== false,
+          createdAt: createdAt || new Date().toISOString()
+        });
+        return list;
+      }, []);
+    }
+
     var state = {
       schemaVersion: SCHEMA_VERSION,
       updatedAt: asString(raw.updatedAt, new Date().toISOString()),
@@ -516,7 +566,8 @@
           end: isClock(rawDnd.end) ? rawDnd.end : "07:30"
         },
         briefing: briefing,
-        rules: rules
+        rules: rules,
+        alertRules: alertRules
       }
     };
 

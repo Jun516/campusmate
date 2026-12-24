@@ -308,6 +308,7 @@ function healthPayload(cfg, store, wechat) {
       "GET /api/state",
       "PUT /api/state",
       "POST /api/ai/chat",
+      "POST /api/ai/alert-rule/parse",
       "POST /api/ai/receipt-ocr",
       "POST /api/notify/test",
       "POST /api/notify/briefing",
@@ -480,6 +481,19 @@ function createHandler(cfg, store, wechat, scheduler) {
           .then((body) => ai.chat(cfg, body))
           .then((result) => sendJson(res, result.status, result.data))
           .catch((err) => sendJson(res, err.status || 500, { ok: false, fallback: true, error: err.message }));
+        return;
+      }
+
+      // S7.6 自然语言预警规则解析：只调用模型做翻译，不写 state / 不发送消息。
+      if (pathname === "/api/ai/alert-rule/parse") {
+        if (req.method !== "POST") {
+          sendJson(res, 405, { ok: false, error: "只接受 POST" }, { Allow: "POST" });
+          return;
+        }
+        readJsonBody(req, cfg.bodyLimit)
+          .then((body) => ai.alertRuleParse(cfg, body))
+          .then((result) => sendJson(res, result.status, result.data))
+          .catch((err) => sendJson(res, err.status || 500, { ok: false, code: "upstream-error", error: err.message }));
         return;
       }
 

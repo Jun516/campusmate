@@ -1,25 +1,87 @@
-# 当前交接：S7.5.2 解锁后保存未来时间可正常触发已完成，等待提交
+# 当前交接：S7.6.1 预警输入草稿保留已完成，等待提交
 
 > 每个新 TRAE 对话开始时，先完整阅读 `PROGRESS.md`、本文件和 `campusmate/README.md`。
 
 ## 一句话状态
 
-S1–S7.5.2 已完成；S6.4 `1f0b46a`、S6.5 `822437f`、S6.6 + S6.6.1 `bdb26d4`、S6.6.3 `4f53ee3`、S7.1 `1a3c581`、S7.3 `67b170a`、S7.4 `0acb7e4`、S7.4.1 `bf29dd7`、S7.5 `0632a09`、S7.5.1 `b88a386` 已提交；S7.5.2 基于 `b88a386` 改在工作区未提交。复跑核心 **345/345**、后端 **276/276**、浏览器自检 **43/43**（1440×900 与 390×844，无横向溢出，console error 0）。
+S1–S7.6.1 已完成；S6.4 `1f0b46a`、S6.5 `822437f`、S6.6 + S6.6.1 `bdb26d4`、S6.6.3 `4f53ee3`、S7.1 `1a3c581`、S7.3 `67b170a`、S7.4 `0acb7e4`、S7.4.1 `bf29dd7`、S7.5 `0632a09`、S7.5.1 `b88a386`、S7.5.2 `45f449a` 已提交；S7.6 + S7.6.1 基于 `45f449a` 改在工作区未提交。复跑核心 **368/368**、后端 **288/288**、浏览器 `selfCheck` **43/43**（1440×900 与 390×844，无横向溢出，console error 0）。
 
 ## 当前基线
 
-- Git 父提交：`b88a386`（S7.5.1）；S7.5.2 改动位于工作区，未 `git add` / `commit`；`scripts/qq-listen-openid.cjs` 与各阶段截图仍为未跟踪文件。
-- 存档：单 Key `campusmate_trae_v1_state`，`schemaVersion=6`（S7.5.1 / S7.5.2 未改 schema、字段、数据库表，未加 npm 依赖）。
-- 并发控制：服务端单调 `revision`（SQLite `state_meta` 表 / JSON 外层），`PUT /api/state` 走 `baseRevision` 乐观锁，旧 revision 返回 **409**；S7.5.1 / S7.5.2 未触碰。
-- 真实推送渠道：**飞书 / QQ**；S7.1 的飞书本机定时调度（时间、当天去重、失败退避、run-now 语义）未改动，S7.5.1 增加状态解释与显式解锁，S7.5.2 只修 `holdDate` 生命周期。QQ 仍手动。
-- 微信：真实双向能力只通过传令鸟页「微信双向网关（实验）」卡片，默认关闭；S7.5.1 / S7.5.2 未改微信 / QQ / 飞书协议、账本分类、日记心情、S7.6 预警解析。
+- Git 父提交：`45f449a`（S7.5.2）；S7.6 与 S7.6.1 改动位于工作区，未 `git add` / `commit`；`scripts/qq-listen-openid.cjs` 与各阶段截图仍为未跟踪文件。
+- 存档：单 Key `campusmate_trae_v1_state`，`schemaVersion=6`（S7.6 通过 `normalize` 为旧存档补 `messenger.alertRules: []`；S7.6.1 只改前端内存态，未改 schema / 数据库 / 依赖）。
+- 并发控制：服务端单调 `revision`（SQLite `state_meta` 表 / JSON 外层），`PUT /api/state` 走 `baseRevision` 乐观锁，旧 revision 返回 **409**；S7.6 / S7.6.1 未触碰。
+- 真实推送渠道：**飞书 / QQ**；S7.1 定时调度、S7.5 简报规矩、S7.5.1/S7.5.2 解锁逻辑未改动。结构化预警**不进入简报、不自动推送**。
+- 微信：真实双向能力只通过传令鸟页「微信双向网关（实验）」卡片，默认关闭；S7.6 / S7.6.1 未改微信 / QQ / 飞书协议、账本分类、日记心情。
 - 自动化基线：
-  - `node campusmate/scripts/verify-core.cjs` → **345/345 PASS**
-  - `node campusmate/scripts/verify-server.cjs` → **276/276 PASS**
+  - `node campusmate/scripts/verify-core.cjs` → **368/368 PASS**
+  - `node campusmate/scripts/verify-server.cjs` → **288/288 PASS**
   - 浏览器 `CM.debug.selfCheck()` → **43/43 PASS**（1440×900 与 390×844：390 时 scrollWidth=375、innerWidth=390；console error 0、未捕获异常 0）
-- **`js/render.js`、`js/sync.js` 与 `server/push-scheduler.js`、`server/index.js` 已变更，且服务端通过 vm 加载 `js/render.js`**：必须重启 `node server/index.js`，网页端再强制刷新（Ctrl+F5）。
+- **`js/*`、`server/ai.js`、`server/index.js` 已变更**：必须重启 `node server/index.js`，网页端再强制刷新（Ctrl+F5）。仅 S7.6.1 的前端改动刷新页面即可。
 
-## S7.5.2 已实现内容（待提交）
+## S7.6.1 已实现内容（待提交）
+
+1. **内存草稿**：`app.alert.input`（初始 `""`）保存输入原文，只存在前端内存，不写 state / localStorage / 后端；输入事件只同步该字段与字数节点，不整页重绘（避免焦点 / 光标跳动）。
+2. **onAlertParse**：解析前先读出输入框原始 value；空文本 / 超长提示后原文保留，空文本在 `render()` 后重新 `qs("alertRuleText")` 再 focus；解析中保留原文并显示“解析中…”；失败 / unsupported / 422 / 5xx / 后端不可用均保留原文与行内错误；成功显示确认卡时清空输入与 `app.alert.input`。
+3. **确认 / 取消**：确认保存成功后清空输入与 `app.alert.input`；取消时把草稿 `sourceText` 写回输入框和 `app.alert.input`、关闭确认卡并 focus。
+4. **渲染**：`#alertRuleText` 的 `value` 来自 `alertCtx.input` 并经 `esc()` 转义；字数统计按实际长度渲染 `n/80`（不再固定 `0/80`）。
+
+## S7.6.1 修改文件清单
+
+- 修改：`campusmate/js/app.js`、`campusmate/js/render.js`、`campusmate/scripts/verify-core.cjs`、`campusmate/README.md`、`PROGRESS.md`、`HANDOFF.md`
+- 未改：`campusmate/server/ai.js`、`campusmate/server/index.js`、服务端解析协议、`CM.model` 评估逻辑、`storage.normalize` 数据结构、S7.1–S7.5.2、`SCHEMA_VERSION`（仍 6）、依赖与数据库
+
+## S7.6.1 测试结果
+
+- 核心 **368/368**：新增 5 项（输入值 + 字数渲染、引号 / 尖括号转义、草稿态清空输入、失败态保留原文与行内错误、取消态恢复原文并关闭确认卡）；S7.6 旧断言未减少。
+- 后端 **288/288**：服务端未改，断言数量不变。
+- 浏览器手动验证（stub 替代模型）：解析失败后输入值仍为「本月生活费余额低于 300 元时高优提醒」、字数 20/80、行内错误可见；清空后解析提示「请先用一句话描述预警条件」且焦点回到输入框；解析成功后确认卡出现、输入清空；取消后原文恢复（20/80）并关闭确认卡；390 无横向溢出，console error 0。
+- 未新增截图（S7.6 的 `screenshots/s7.6-alert-rules-1440.png` / `-390.png` 仍是未跟踪、不提交）。
+
+## S7.6.1 验收步骤
+
+1. 重启 `node server/index.js`（若 S7.6 后端改动尚未生效），浏览器 Ctrl+F5。
+2. 输入一段预警描述后点「解析为条件」：若模型未配置 / 报错，输入框应保留原文且显示行内错误。
+3. 解析成功后确认卡出现、输入框清空；点「取消」应把原始说法放回输入框。
+4. 清空输入再点解析：提示「请先用一句话描述预警条件」且光标回到输入框。
+
+## S7.6 已实现内容（待提交）
+
+1. **数据结构**：`state.messenger.alertRules[]`，每项 `{ id, sourceText, metric, operator, threshold, unit, severity, enabled, createdAt }`；`seed.baseMessenger()` 默认 `[]`；`storage.normalize` 缺失补 `[]`、非法项丢弃、合法项补默认字段；旧文本规矩 `rules` 不迁移不删除。
+2. **四类指标**：`budget_remaining`（本月预算剩余 = 月预算 − 本月账目支出，整数分，可为负）、`today_spent`、`month_spent`（复用 `render.derive`）、`renewal_due_within_days`（复用订阅 `nextChargeDate` + 剩余天数，含今天与已到期，仅 `lte`）。
+3. **模型层**：`CM.model.validateAlertRuleDraft / addAlertRule（重复拒绝、默认启用、makeId("ar")）/ setAlertRuleEnabled / removeAlertRule / restoreAlertRule / evaluateAlertRules（纯函数，options.now 可注入，停用返回 skipped，不写 state）/ alertRuleText`；撤销新增 `alert-rule-remove / alert-rule-toggle / alert-rule-restore`。
+4. **接口**：`POST /api/ai/alert-rule/parse`（`{text}` 1–80 字，非 POST 405）。503 `not-configured`、200 `unsupported`、422 `invalid-draft`、504 `timeout`、502 `upstream-error` / `invalid-response`；服务端白名单复核、元转整数分、renewal 强制 lte；请求只含系统提示与文本，不写 state / 调度文件、不发消息。
+5. **前端**：`CM.sync.parseAlertRule(text)`；传令鸟页新增「智能预警规则（手动检查）」卡片（输入 + 字数、解析按钮、草稿确认卡、规则列表、立即检查、结果区），确认前不写 state，确认后 `commitWrite` + 撤销；启停沿用统一确认，删除 `mandatory` 确认且文案说明不删账目 / 日记 / 历史消息；手动检查不请求后端、不写存档。
+
+## S7.6 修改文件清单
+
+- 修改：`campusmate/js/seed.js`、`campusmate/js/storage.js`、`campusmate/js/model.js`、`campusmate/js/render.js`、`campusmate/js/app.js`、`campusmate/js/sync.js`、`campusmate/css/styles.css`、`campusmate/server/ai.js`、`campusmate/server/index.js`、`campusmate/scripts/verify-core.cjs`、`campusmate/scripts/verify-server.cjs`、`campusmate/README.md`、`PROGRESS.md`、`HANDOFF.md`
+- 未改：`server/push-scheduler.js`、`server/briefing.js`、QQ / 微信模块、账本分类、日记心情、`.env`、`server/data/`、SQLite、`SCHEMA_VERSION`（仍 6）、`screenshots/`、`scripts/qq-listen-openid.cjs`、`server/data/push-schedule.json`（运行时文件，不能提交）
+
+## S7.6 测试结果
+
+- 核心 **363/363**：新增 18 项（normalize 补默认 / 过滤非法项、金额元转整数分与三位小数 / NaN / 负数拒绝、指标 / 运算符 / 级别 / 天数白名单、重复规则拒绝、启停 / 删除 / 原位恢复、三类撤销 op、lt 与 lte 边界、今日 / 本月汇总、订阅证据与无订阅、负数剩余、渲染输入与诚实文案、草稿卡、检查结果与空启用态）。
+- 后端 **288/288**：新增 12 项（空文本 400 不请求模型、非 POST 405、未配置 503 不泄漏配置、合法金额整数分、messages 仅系统提示 + text、unsupported、五种非法 draft 422、Markdown 提取、非 JSON 502、超时 504、上游 500、state / push-schedule.json 不变且不发飞书）。
+- 浏览器 **43/43**：解析后草稿卡出现且 state 未写入 → 确认后列表出现、撤销文案正确 → 立即检查展示未命中与命中 → 停用置灰 → 删除 + 撤销恢复；390 无横向溢出、按钮可点；console error 0、未捕获异常 0（页面内 stub 替代模型，未访问真实模型）。
+- 截图（未跟踪、不提交）：`screenshots/s7.6-alert-rules-1440.png`、`screenshots/s7.6-alert-rules-390.png`。
+
+## S7.6 真机验收步骤
+
+1. 重启 `node server/index.js`，浏览器 Ctrl+F5，进入传令鸟页。
+2. 确认 `.env` 已配置 `CAMPUSMATE_LLM_API_KEY / CAMPUSMATE_LLM_BASE_URL / CAMPUSMATE_LLM_MODEL`，否则解析会明确提示未配置。
+3. 输入「本月生活费余额低于 300 元时高优提醒」→ 点「解析为条件」→ 检查确认卡显示原始说法、中文条件、高优徽标。
+4. 点「确认保存」→ 规则出现在列表；此时存档里才有该条件（确认前刷新不会保留）。
+5. 点「立即检查当前规则」→ 看命中 / 未命中与实际值；停用后再检查应显示「已停用，未检查」。
+6. 试删除并撤销，确认账目 / 日记 / 历史消息都不受影响；确认不会自动推送。
+
+## S7.6 已知限制
+
+1. 结构化规则只能手动检查，没有定时巡检、去重与飞书推送（S7.7）。
+2. 解析依赖外部 OpenAI 兼容模型；失败只报错，不伪造规则。
+3. `budget_remaining` 是 CampusMate 预算剩余，不是真实银行卡余额，也不会自动记账 / 支付。
+4. 同一条件组合不允许重复创建，需要先删除旧条件。
+
+## S7.5.2 已实现内容（已提交 `45f449a`）
 
 1. **根因**：`holdDate` 只在 `resetToday()` 写入、成功发送时清空，`configure()` 保存新时间时未重新评估，导致“先对过去时间解锁 → 再改成未来时间”仍被 `hold-today` 锁住。
 2. **`syncHoldDate(nowValue, time)`**：`configure()` 保存 `enabled/time` 后调用——`holdDate` 非今天 → 清空；是今天且目标时间仍在未来（`target + 60s > now`，同一分钟内算未来）→ 清空；目标时间今天已过 → 保留；`enabled=false` 时保留。

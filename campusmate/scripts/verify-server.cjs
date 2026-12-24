@@ -282,6 +282,58 @@ async function main() {
         }));
       }
       if (mock.mode === 'ocr-garbage') return reply('我无法识别这张图片');
+      // S7.6：预警条件解析的模型 mock（全部走本机回环，不访问真实模型）。
+      if (mock.mode === 'alert-ok') {
+        return reply(JSON.stringify({
+          supported: true, metric: 'budget_remaining', operator: 'lt',
+          amountYuan: '300.00', days: null, severity: 'high',
+          summary: '本月预算剩余低于 ¥300.00 时高优提醒'
+        }));
+      }
+      if (mock.mode === 'alert-renewal-ok') {
+        return reply(JSON.stringify({
+          supported: true, metric: 'renewal_due_within_days', operator: 'lte',
+          amountYuan: null, days: 3, severity: 'normal', summary: '3 天内有订阅扣费时提醒'
+        }));
+      }
+      if (mock.mode === 'alert-unsupported') {
+        return reply(JSON.stringify({ supported: false, reason: '只支持记账类预警，不能设置喝水提醒' }));
+      }
+      if (mock.mode === 'alert-invalid-metric') {
+        return reply(JSON.stringify({
+          supported: true, metric: 'bank_balance', operator: 'lt', amountYuan: '300', days: null,
+          severity: 'normal', summary: '银行卡余额'
+        }));
+      }
+      if (mock.mode === 'alert-bad-unit') {
+        return reply(JSON.stringify({
+          supported: true, metric: 'today_spent', operator: 'lt', amountYuan: null, days: 3,
+          severity: 'normal', summary: '金额指标却给了天数'
+        }));
+      }
+      if (mock.mode === 'alert-bad-operator') {
+        return reply(JSON.stringify({
+          supported: true, metric: 'renewal_due_within_days', operator: 'gt', amountYuan: null, days: 3,
+          severity: 'normal', summary: '订阅用 gt'
+        }));
+      }
+      if (mock.mode === 'alert-negative') {
+        return reply(JSON.stringify({
+          supported: true, metric: 'budget_remaining', operator: 'lt', amountYuan: '-1', days: null,
+          severity: 'normal', summary: '负金额'
+        }));
+      }
+      if (mock.mode === 'alert-bad-days') {
+        return reply(JSON.stringify({
+          supported: true, metric: 'renewal_due_within_days', operator: 'lte', amountYuan: null, days: 400,
+          severity: 'normal', summary: '天数越界'
+        }));
+      }
+      if (mock.mode === 'alert-markdown') {
+        return reply('```json\n{"supported":true,"metric":"month_spent","operator":"gt","amountYuan":"1200.50",' +
+          '"days":null,"severity":"normal","summary":"本月支出超过 1200 元"}\n```');
+      }
+      if (mock.mode === 'alert-garbage') return reply('这段不是 JSON');
       if (mock.mode === 'feishu-ok') {
         return json({ code: 0, msg: 'success' });
       }
@@ -2506,6 +2558,118 @@ async function main() {
         JSON.stringify(chatRes73.data).indexOf('llm.invalid') < 0,
       'S7.3 AI 动态分类提示与结果不泄漏密钥或模型地址'
     );
+    // ---------- S7.6 自然语言预警规则解析 ----------
+    const alertCalls76 = () => mock.calls.filter((c) => String(c.url).indexOf('/chat/completions') >= 0);
+    const feishuCallsBefore76 = mock.calls.filter((c) => String(c.url).indexOf('example.invalid/feishu-hook') >= 0).length;
+    const stateBefore76 = (await request(serverC.port, 'GET', '/api/state')).text;
+    const scheduleFile76 = path.join(dataDirC, 'push-schedule.json');
+    const scheduleRaw76 = fs.existsSync(scheduleFile76) ? fs.readFileSync(scheduleFile76, 'utf8') : '';
+    mock.mode = 'chat-ok';
+
+    const callsBefore76 = alertCalls76().length;
+    res = await request(serverC.port, 'POST', '/api/ai/alert-rule/parse', { text: '   ' });
+    ok(
+      res.status === 400 && JSON.parse(res.text).ok === false && alertCalls76().length === callsBefore76,
+      'S7.6 空文本解析返回 400 且不请求模型'
+    );
+
+    res = await request(serverC.port, 'GET', '/api/ai/alert-rule/parse');
+    ok(res.status === 405, 'S7.6 预警解析接口只接受 POST');
+
+    res = await request(serverA.port, 'POST', '/api/ai/alert-rule/parse', { text: '本月生活费余额低于 300 元' });
+    const notConfigured76 = JSON.parse(res.text);
+    ok(
+      res.status === 503 && notConfigured76.ok === false && notConfigured76.code === 'not-configured' &&
+        !/apiKey|baseUrl|Authorization|Bearer/i.test(res.text),
+      'S7.6 未配置模型返回 503 not-configured 且不泄漏配置'
+    );
+
+    mock.mode = 'alert-ok';
+    const alertText76 = '本月生活费余额低于300元时高优提醒';
+    res = await request(serverC.port, 'POST', '/api/ai/alert-rule/parse', { text: alertText76 });
+    const okDraft76 = JSON.parse(res.text);
+    const alertPayload76 = alertCalls76()[alertCalls76().length - 1].body;
+    ok(
+      res.status === 200 && okDraft76.ok === true && okDraft76.draft.metric === 'budget_remaining' &&
+        okDraft76.draft.operator === 'lt' && okDraft76.draft.threshold === 30000 &&
+        okDraft76.draft.unit === 'cent' && okDraft76.draft.severity === 'high' &&
+        okDraft76.draft.sourceText === alertText76 &&
+        okDraft76.draft.summary.length > 0 && okDraft76.draft.summary.length <= 40,
+      'S7.6 合法金额 JSON 返回整数分 draft 与 summary'
+    );
+    const alertPayloadText76 = JSON.stringify(alertPayload76);
+    ok(
+      Array.isArray(alertPayload76.messages) && alertPayload76.messages.length === 2 &&
+        alertPayload76.messages[0].role === 'system' &&
+        alertPayload76.messages[1].role === 'user' &&
+        JSON.parse(alertPayload76.messages[1].content).text === alertText76 &&
+        alertPayloadText76.indexOf('ledger') < 0 && alertPayloadText76.indexOf('test-secret') < 0 &&
+        alertPayloadText76.indexOf('webhook') < 0,
+      'S7.6 发给模型的 messages 只含规则文本与系统提示'
+    );
+
+    mock.mode = 'alert-unsupported';
+    res = await request(serverC.port, 'POST', '/api/ai/alert-rule/parse', { text: '每天提醒我喝水' });
+    const unsupported76 = JSON.parse(res.text);
+    ok(
+      res.status === 200 && unsupported76.ok === false && unsupported76.code === 'unsupported' &&
+        String(unsupported76.error).length > 0,
+      'S7.6 模型返回 supported:false 时返回 unsupported 且不保存规则'
+    );
+
+    const invalidCases76 = [
+      ['alert-invalid-metric', '未知 metric'],
+      ['alert-bad-unit', '金额指标用了天数'],
+      ['alert-bad-operator', 'renewal 使用非 lte'],
+      ['alert-negative', '负金额'],
+      ['alert-bad-days', '天数越界']
+    ];
+    let invalidAll76 = true;
+    for (const [mode, label] of invalidCases76) {
+      mock.mode = mode;
+      res = await request(serverC.port, 'POST', '/api/ai/alert-rule/parse', { text: '本月生活费余额低于 300 元' });
+      const payload = JSON.parse(res.text);
+      if (res.status !== 422 || payload.code !== 'invalid-draft' || !payload.error) {
+        invalidAll76 = false;
+        console.log('S7.6 非法 draft 未按预期拒绝：' + label);
+      }
+    }
+    ok(invalidAll76, 'S7.6 模型返回非法 metric / 单位 / 运算符 / 负金额 / 天数时返回 422 invalid-draft');
+
+    mock.mode = 'alert-markdown';
+    res = await request(serverC.port, 'POST', '/api/ai/alert-rule/parse', { text: '本月支出超过 1200 元' });
+    const markdown76 = JSON.parse(res.text);
+    ok(
+      res.status === 200 && markdown76.ok === true && markdown76.draft.metric === 'month_spent' &&
+        markdown76.draft.threshold === 120050,
+      'S7.6 模型返回 Markdown 代码块时仍能提取 JSON'
+    );
+
+    mock.mode = 'alert-garbage';
+    res = await request(serverC.port, 'POST', '/api/ai/alert-rule/parse', { text: '本月支出超过 1200 元' });
+    ok(
+      res.status === 502 && JSON.parse(res.text).code === 'invalid-response',
+      'S7.6 模型返回非 JSON 文本时返回 502 invalid-response'
+    );
+
+    mock.mode = 'timeout';
+    res = await request(serverC.port, 'POST', '/api/ai/alert-rule/parse', { text: '本月支出超过 1200 元' });
+    ok(res.status === 504 && JSON.parse(res.text).code === 'timeout', 'S7.6 模型超时返回 504 timeout');
+
+    mock.mode = 'http500';
+    res = await request(serverC.port, 'POST', '/api/ai/alert-rule/parse', { text: '本月支出超过 1200 元' });
+    ok(res.status === 502 && JSON.parse(res.text).code === 'upstream-error', 'S7.6 上游 500 返回 502 upstream-error');
+    mock.mode = 'chat-ok';
+
+    const stateAfter76 = (await request(serverC.port, 'GET', '/api/state')).text;
+    const scheduleRawAfter76 = fs.existsSync(scheduleFile76) ? fs.readFileSync(scheduleFile76, 'utf8') : '';
+    const feishuCallsAfter76 = mock.calls.filter((c) => String(c.url).indexOf('example.invalid/feishu-hook') >= 0).length;
+    ok(
+      stateAfter76 === stateBefore76 && scheduleRawAfter76 === scheduleRaw76 &&
+        feishuCallsAfter76 === feishuCallsBefore76,
+      'S7.6 预警解析不写 state、不改 push-schedule.json、不发送飞书消息'
+    );
+
   } finally {
     await serverA.close();
     await serverB.close();

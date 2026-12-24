@@ -665,6 +665,265 @@
     return { ok: true };
   }
 
+  /* ---------- S7.6 结构化预警规则（解析 → 确认 → 本地手动评估） ---------- */
+
+  var ALERT_METRICS = {
+    budget_remaining: "cent",
+    today_spent: "cent",
+    month_spent: "cent",
+    renewal_due_within_days: "day"
+  };
+  var ALERT_METRIC_LABEL = {
+    budget_remaining: "本月预算剩余",
+    today_spent: "今日支出",
+    month_spent: "本月支出",
+    renewal_due_within_days: "订阅扣费"
+  };
+  var ALERT_OPERATORS = ["lt", "lte", "gt", "gte"];
+  var ALERT_OPERATOR_TEXT = { lt: "<", lte: "≤", gt: ">", gte: "≥" };
+  var ALERT_SEVERITIES = ["high", "normal"];
+  var ALERT_MAX_CENT = 1000000000;
+  var ALERT_DAYS_MAX = 365;
+
+  // 金额阈值统一转整数分：最多两位小数，NaN / Infinity / 负数 / 三位小数都拒绝。
+  function centsFromYuan(value) {
+    var raw = typeof value === "string" ? value.replace(/[¥,\s]/g, "") : value;
+    var n = Number(raw);
+    if (!Number.isFinite(n) || n < 0) return null;
+    var cents = Math.round(n * 100);
+    if (Math.abs(n * 100 - cents) > 1e-6) return null;
+    return cents;
+  }
+
+  function validateAlertRuleDraft(input) {
+    var draft = input && typeof input === "object" && !Array.isArray(input) ? input : null;
+    if (!draft) return fail("预警条件格式不正确");
+    var metric = typeof draft.metric === "string" ? draft.metric : "";
+    if (!Object.prototype.hasOwnProperty.call(ALERT_METRICS, metric)) return fail("暂不支持该预警指标");
+    var unit = ALERT_METRICS[metric];
+    if (draft.unit != null && draft.unit !== unit) return fail("指标与阈值单位不匹配");
+    var operator = typeof draft.operator === "string" ? draft.operator : "";
+    if (ALERT_OPERATORS.indexOf(operator) < 0) return fail("暂不支持该比较方式");
+    if (metric === "renewal_due_within_days" && operator !== "lte") {
+      return fail("订阅扣费条件只支持「N 天内」");
+    }
+    var severity = draft.severity == null || draft.severity === "" ? "normal" : String(draft.severity);
+    if (ALERT_SEVERITIES.indexOf(severity) < 0) return fail("预警级别只支持高优或普通");
+    var sourceText = typeof draft.sourceText === "string" ? draft.sourceText.trim() : "";
+    if (!sourceText) return fail("原始说法不能为空");
+    if (sourceText.length > seed.ALERT_TEXT_MAX) {
+      return fail("原始说法最多 " + seed.ALERT_TEXT_MAX + " 字");
+    }
+
+    var threshold;
+    if (unit === "cent") {
+      if (Number.isInteger(draft.threshold)) {
+        threshold = draft.threshold;
+      } else if (draft.amountYuan != null) {
+        threshold = centsFromYuan(draft.amountYuan);
+        if (threshold === null) return fail("金额必须是数字，且最多两位小数");
+      } else {
+        return fail("金额阈值必须是整数分");
+      }
+      if (!Number.isInteger(threshold) || threshold < 1) return fail("金额阈值必须是大于 0 的整数分");
+      if (threshold > ALERT_MAX_CENT) return fail("金额阈值最大 " + (ALERT_MAX_CENT / 100) + " 元");
+    } else {
+      threshold = draft.threshold != null ? draft.threshold : draft.days;
+      if (!Number.isInteger(threshold) || threshold < 0 || threshold > ALERT_DAYS_MAX) {
+        return fail("天数阈值必须是 0–" + ALERT_DAYS_MAX + " 的整数");
+      }
+    }
+
+    return {
+      ok: true,
+      rule: {
+        sourceText: sourceText,
+        metric: metric,
+        operator: operator,
+        threshold: threshold,
+        unit: unit,
+        severity: severity
+      }
+    };
+  }
+
+  function findAlertRule(state, ruleId) {
+    var list = state && state.messenger && Array.isArray(state.messenger.alertRules) ? state.messenger.alertRules : [];
+    for (var i = 0; i < list.length; i++) {
+      if (list[i].id === ruleId) return list[i];
+    }
+    return null;
+  }
+
+  function addAlertRule(state, draft) {
+    if (!state || !state.messenger) return fail("预警规则不可用");
+    if (!Array.isArray(state.messenger.alertRules)) state.messenger.alertRules = [];
+    var checked = validateAlertRuleDraft(draft);
+    if (!checked.ok) return checked;
+
+    var list = state.messenger.alertRules;
+    for (var i = 0; i < list.length; i++) {
+      var item = list[i];
+      if (item.sourceText === checked.rule.sourceText && item.metric === checked.rule.metric &&
+        item.operator === checked.rule.operator && item.threshold === checked.rule.threshold &&
+        item.severity === checked.rule.severity) {
+        return fail("已有相同的预警条件，未重复创建");
+      }
+    }
+
+    var rule = {
+      id: makeId("ar"),
+      sourceText: checked.rule.sourceText,
+      metric: checked.rule.metric,
+      operator: checked.rule.operator,
+      threshold: checked.rule.threshold,
+      unit: checked.rule.unit,
+      severity: checked.rule.severity,
+      enabled: true,
+      createdAt: new Date().toISOString()
+    };
+    list.push(rule);
+    return { ok: true, rule: rule, index: list.length - 1 };
+  }
+
+  function setAlertRuleEnabled(state, ruleId, enabled) {
+    var rule = findAlertRule(state, ruleId);
+    if (!rule) return fail("未找到该预警规则");
+    var next = Boolean(enabled);
+    if (rule.enabled === next) return { ok: true, unchanged: true, prev: rule.enabled };
+    var prev = rule.enabled;
+    rule.enabled = next;
+    return { ok: true, prev: prev };
+  }
+
+  function removeAlertRule(state, ruleId) {
+    var list = state && state.messenger && Array.isArray(state.messenger.alertRules) ? state.messenger.alertRules : null;
+    if (!list) return fail("预警规则不可用");
+    for (var i = 0; i < list.length; i++) {
+      if (list[i].id === ruleId) {
+        var rule = list[i];
+        list.splice(i, 1);
+        return { ok: true, rule: rule, index: i };
+      }
+    }
+    return fail("未找到该预警规则");
+  }
+
+  function restoreAlertRule(state, rule, index) {
+    if (!state || !state.messenger || !Array.isArray(state.messenger.alertRules)) return fail("预警规则不可用");
+    if (!rule || typeof rule !== "object") return fail("没有可恢复的预警规则");
+    var list = state.messenger.alertRules;
+    var at = Number.isInteger(index) ? Math.max(0, Math.min(index, list.length)) : list.length;
+    list.splice(at, 0, rule);
+    return { ok: true };
+  }
+
+  // 与 render.dayDiff 同一口径，只是把「今天」换成可注入的 now，便于测试。
+  function alertDaysLeft(iso, now) {
+    if (typeof iso !== "string") return null;
+    var target = new Date(iso + "T12:00:00");
+    if (Number.isNaN(target.getTime())) return null;
+    var base = new Date(now.getTime());
+    base.setHours(12, 0, 0, 0);
+    return Math.round((target.getTime() - base.getTime()) / 86400000);
+  }
+
+  function alertRuleText(rule) {
+    if (!rule) return "";
+    if (rule.metric === "renewal_due_within_days") {
+      return "订阅将在 " + rule.threshold + " 天内扣费";
+    }
+    var label = ALERT_METRIC_LABEL[rule.metric] || "预警指标";
+    return label + " " + (ALERT_OPERATOR_TEXT[rule.operator] || "?") + " " + CM.render.money(rule.threshold);
+  }
+
+  function compareAlert(actual, operator, threshold) {
+    if (operator === "lt") return actual < threshold;
+    if (operator === "lte") return actual <= threshold;
+    if (operator === "gt") return actual > threshold;
+    if (operator === "gte") return actual >= threshold;
+    return false;
+  }
+
+  function evaluateAlertRules(state, options) {
+    var opts = options || {};
+    var now = opts.now === undefined ? new Date() : new Date(opts.now);
+    if (Number.isNaN(now.getTime())) now = new Date();
+
+    var rules = state && state.messenger && Array.isArray(state.messenger.alertRules)
+      ? state.messenger.alertRules : [];
+    var derived = CM.render.derive(state);
+
+    return rules.map(function (rule) {
+      if (rule.enabled === false) {
+        return {
+          ruleId: rule.id,
+          matched: false,
+          skipped: true,
+          actual: null,
+          actualText: "已停用，未检查",
+          evidence: [],
+          reason: "规则已停用，本次未检查"
+        };
+      }
+
+      if (rule.metric === "renewal_due_within_days") {
+        var evidence = [];
+        (Array.isArray(state.subscriptions) ? state.subscriptions : []).forEach(function (sub) {
+          if (!sub || typeof sub.name !== "string") return;
+          var daysLeft = alertDaysLeft(sub.nextChargeDate, now);
+          if (daysLeft === null || daysLeft > rule.threshold) return;
+          evidence.push({ name: sub.name, daysLeft: daysLeft });
+        });
+        evidence.sort(function (a, b) { return a.daysLeft - b.daysLeft; });
+        var matched = evidence.length > 0;
+        var actual = matched ? evidence[0].daysLeft : null;
+        var actualText;
+        if (!Array.isArray(state.subscriptions) || !state.subscriptions.length) {
+          actualText = "暂无订阅";
+        } else if (!matched) {
+          actualText = "最近 " + rule.threshold + " 天内没有订阅扣费";
+        } else {
+          var names = evidence.slice(0, 3).map(function (item) {
+            return item.name + " " + (item.daysLeft <= 0 ? "已到期" : item.daysLeft + " 天");
+          }).join("、");
+          actualText = "最近将在 " + rule.threshold + " 天内扣费：" + names +
+            (evidence.length > 3 ? " 等 " + evidence.length + " 项" : "");
+        }
+        return {
+          ruleId: rule.id,
+          matched: matched,
+          skipped: false,
+          actual: actual,
+          actualText: actualText,
+          evidence: evidence,
+          reason: matched
+            ? "有 " + evidence.length + " 项订阅在 " + rule.threshold + " 天内扣费（含今天与已到期）。"
+            : "没有订阅在 " + rule.threshold + " 天内扣费。"
+        };
+      }
+
+      var value;
+      if (rule.metric === "budget_remaining") value = derived.remaining;
+      else if (rule.metric === "today_spent") value = derived.summary.spendCents;
+      else value = derived.spent;
+
+      var label = ALERT_METRIC_LABEL[rule.metric] || "预警指标";
+      var opText = ALERT_OPERATOR_TEXT[rule.operator] || "?";
+      var hit = compareAlert(value, rule.operator, rule.threshold);
+      return {
+        ruleId: rule.id,
+        matched: hit,
+        skipped: false,
+        actual: value,
+        actualText: label + " " + CM.render.money(value),
+        evidence: [],
+        reason: label + " " + CM.render.money(value) + " " + opText + " " + CM.render.money(rule.threshold) +
+          "，" + (hit ? "命中。" : "未命中。")
+      };
+    });
+  }
+
   function setPreference(state, key, value) {
     if (!state || !state.preferences || typeof state.preferences !== "object") return fail("偏好设置不可用");
     if (PREFERENCE_KEYS.indexOf(key) < 0) return fail("未知偏好项");
@@ -1230,6 +1489,12 @@
         result = removeRule(state, op.id);
       } else if (op.kind === "rule-restore") {
         result = restoreRule(state, op.rule, op.index);
+      } else if (op.kind === "alert-rule-toggle") {
+        result = setAlertRuleEnabled(state, op.id, op.prev);
+      } else if (op.kind === "alert-rule-remove") {
+        result = removeAlertRule(state, op.id);
+      } else if (op.kind === "alert-rule-restore") {
+        result = restoreAlertRule(state, op.rule, op.index);
       } else if (op.kind === "learned-rule-toggle") {
         result = setLearnedRuleEnabled(state, op.id, op.prev);
       } else if (op.kind === "learned-rule-remove") {
@@ -1303,6 +1568,13 @@
     setRuleEnabled: setRuleEnabled,
     removeRule: removeRule,
     restoreRule: restoreRule,
+    validateAlertRuleDraft: validateAlertRuleDraft,
+    addAlertRule: addAlertRule,
+    setAlertRuleEnabled: setAlertRuleEnabled,
+    removeAlertRule: removeAlertRule,
+    restoreAlertRule: restoreAlertRule,
+    evaluateAlertRules: evaluateAlertRules,
+    alertRuleText: alertRuleText,
     setPreference: setPreference,
     confirmPolicy: confirmPolicy,
     chatNeedsConfirm: chatNeedsConfirm,

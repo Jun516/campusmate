@@ -1028,6 +1028,40 @@
       });
   }
 
+  // S7.6：自然语言预警规则解析（POST 经本地 Node 后端，不直连模型，不带 state / 密钥）。
+  function parseAlertRule(text) {
+    if (!info.available) {
+      return Promise.resolve({
+        ok: false,
+        available: false,
+        status: 0,
+        code: "offline",
+        error: info.lastError || "本地后端不可用：无法解析预警条件",
+        data: null
+      });
+    }
+    return request("POST", "/api/ai/alert-rule/parse", { text: String(text == null ? "" : text) }, TIMEOUT_CHAT)
+      .then(function (data) {
+        return {
+          ok: true,
+          available: true,
+          draft: data && data.draft ? data.draft : null,
+          data: data
+        };
+      })
+      .catch(function (err) {
+        var payload = err && err.data && typeof err.data === "object" ? err.data : null;
+        return {
+          ok: false,
+          available: true,
+          status: err.status || 0,
+          code: (payload && payload.code) || "",
+          error: (payload && payload.error) || describeError(err),
+          data: payload
+        };
+      });
+  }
+
   function receiptOcr(imageDataUrl, categories) {
     if (!info.available) return Promise.resolve({ ok: false, available: false, error: info.lastError || "本地后端不可用" });
     var body = { image: imageDataUrl };
@@ -1492,6 +1526,7 @@
     readUnflushedSnapshot: readUnflushedSnapshot,
     persistUnflushedSnapshot: persistUnflushedSnapshot,
     chat: chat,
+    parseAlertRule: parseAlertRule,
     receiptOcr: receiptOcr,
     notifyTest: notifyTest,
     notifyBriefing: notifyBriefing,

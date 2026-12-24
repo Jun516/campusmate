@@ -11,7 +11,9 @@
     undo: null,
     syncConflict: null,
     // S7.3：账本月份浏览（null 表示跟随真实当前月），只存在前端会话内存。
-    ledgerMonth: null
+    ledgerMonth: null,
+    // S7.6：预警规则解析草稿与手动检查结果，只存在前端会话内存，不写入存档。
+    alert: { draft: null, input: "", error: "", busy: false, results: null }
   };
 
   // S7.3：任务折叠状态只保存在前端会话内存，不写入存档，刷新后默认展开。
@@ -296,7 +298,8 @@
       selfCheck: app.selfCheckResult,
       syncConflict: app.syncConflict,
       ledgerMonth: app.ledgerMonth,
-      collapsedTasks: collapsedTasks
+      collapsedTasks: collapsedTasks,
+      alertUi: app.alert
     });
     syncChrome();
     syncUndoBar();
@@ -1612,6 +1615,184 @@
         toast: "已删除长期规矩（可撤销）"
       });
     });
+  }
+
+  /* ---------- S7.6 结构化预警规则（解析 → 确认 → 手动检查） ---------- */
+
+  function findAlertRuleById(id) {
+    var list = app.state && app.state.messenger && Array.isArray(app.state.messenger.alertRules)
+      ? app.state.messenger.alertRules : [];
+    for (var i = 0; i < list.length; i++) {
+      if (list[i].id === id) return list[i];
+    }
+    return null;
+  }
+
+  function alertConditionOf(rule) {
+    return rule ? CM.model.alertRuleText(rule) : "该条件";
+  }
+
+  function syncAlertCount() {
+    var input = qs("alertRuleText");
+    var node = qs("alertTextCount");
+    if (!input || !node) return;
+    node.textContent = String(input.value || "").length + "/" + seed.ALERT_TEXT_MAX;
+  }
+
+  // 解析只生成草稿：不写 app.state，也不 commitWrite。
+  // S7.6.1：输入原文保存在 app.alert.input，render 后不会因重绘丢失。
+  function onAlertParse(event) {
+    if (event) event.preventDefault();
+    var input = qs("alertRuleText");
+    var raw = input ? String(input.value || "") : "";
+    app.alert.input = raw;
+    var text = raw.trim();
+    if (!text) {
+      app.alert.error = "请先用一句话描述预警条件";
+      render();
+      var emptyNode = qs("alertRuleText");
+      if (emptyNode) emptyNode.focus();
+      return;
+    }
+    if (text.length > seed.ALERT_TEXT_MAX) {
+      app.alert.error = "预警描述最多 " + seed.ALERT_TEXT_MAX + " 字";
+      render();
+      return;
+    }
+
+    app.alert.busy = true;
+    app.alert.error = "";
+    app.alert.draft = null;
+    render();
+
+    CM.sync.parseAlertRule(text).then(function (res) {
+      app.alert.busy = false;
+      if (res.ok && res.draft) {
+        var probe = cloneState(app.state);
+        var check = CM.model.addAlertRule(probe, res.draft);
+        if (!check.ok) {
+          app.alert.error = "解析结果未通过校验：" + check.error;
+          render();
+          return;
+        }
+        app.alert.draft = res.draft;
+        app.alert.error = "";
+        // 确认卡已经展示原始说法，输入框可以清空。
+        app.alert.input = "";
+        render();
+        return;
+      }
+      app.alert.error = "解析失败：" + (res.error || "未知错误");
+      render();
+    });
+  }
+
+  function onAlertDraftConfirm() {
+    var draft = app.alert.draft;
+    if (!draft) return;
+    var probe = cloneState(app.state);
+    var check = CM.model.addAlertRule(probe, draft);
+    if (!check.ok) {
+      app.alert.error = "未保存：" + check.error;
+      render();
+      return;
+    }
+    var result = CM.model.addAlertRule(app.state, draft);
+    if (!result.ok) {
+      app.alert.error = "未保存：" + result.error;
+      render();
+      return;
+    }
+    app.alert.draft = null;
+    app.alert.error = "";
+    app.alert.results = null;
+    app.alert.input = "";
+    var input = qs("alertRuleText");
+    if (input) input.value = "";
+    commitWrite({
+      undo: { label: "预警规则 · 新增", ops: [{ kind: "alert-rule-remove", id: result.rule.id }] },
+      note: "预警条件已保存并默认启用，可在下方撤销。",
+      toast: "已保存预警条件（可撤销）"
+    });
+  }
+
+  function onAlertDraftCancel() {
+    if (!app.alert.draft) return;
+    // S7.6.1：取消时把原始说法放回输入框，方便修改后重新解析。
+    app.alert.input = String(app.alert.draft.sourceText || "");
+    app.alert.draft = null;
+    app.alert.error = "";
+    render();
+    var input = qs("alertRuleText");
+    if (input) {
+      input.value = app.alert.input;
+      input.focus();
+    }
+    syncAlertCount();
+    toast("已取消：没有保存预警条件");
+  }
+
+  function onAlertToggle(id, enabled) {
+    var rule = findAlertRuleById(id);
+    if (!rule) return;
+    askConfirm({
+      title: enabled ? "启用预警条件" : "停用预警条件",
+      body: "「" + alertConditionOf(rule) + "」将" + (enabled ? "重新参与手动检查。" : "在手动检查中显示为「已停用，未检查」。"),
+      okText: enabled ? "确认启用" : "确认停用"
+    }).then(function (ok) {
+      if (!ok) return;
+      var result = CM.model.setAlertRuleEnabled(app.state, id, enabled);
+      if (!result.ok) {
+        toast(result.error);
+        return;
+      }
+      if (result.unchanged) {
+        toast("预警条件状态没有变化");
+        return;
+      }
+      app.alert.results = null;
+      commitWrite({
+        undo: { label: "预警规则 · 启停", ops: [{ kind: "alert-rule-toggle", id: id, prev: result.prev }] },
+        note: "预警条件已" + (enabled ? "启用" : "停用") + "，可在下方撤销。",
+        toast: "已" + (enabled ? "启用" : "停用") + "该预警条件（可撤销）"
+      });
+    });
+  }
+
+  function onAlertDelete(id) {
+    var rule = findAlertRuleById(id);
+    if (!rule) return;
+    askConfirm({
+      mandatory: true,
+      title: "删除预警条件",
+      body: "「" + alertConditionOf(rule) + "」将被永久移除（可单步撤销）。只会删除这条自动检查条件，不会删除任何账目、日记或历史消息。",
+      okText: "确认删除"
+    }).then(function (ok) {
+      if (!ok) return;
+      var result = CM.model.removeAlertRule(app.state, id);
+      if (!result.ok) {
+        toast(result.error);
+        return;
+      }
+      app.alert.results = null;
+      commitWrite({
+        undo: {
+          label: "预警规则 · 删除",
+          ops: [{ kind: "alert-rule-restore", rule: result.rule, index: result.index }]
+        },
+        note: "预警条件已删除，可在下方撤销恢复。",
+        toast: "已删除预警条件（可撤销）"
+      });
+    });
+  }
+
+  // 手动检查：纯前端计算，不请求后端、不写存档、不发推送。
+  function onAlertCheck() {
+    app.alert.results = CM.model.evaluateAlertRules(app.state);
+    app.alert.error = "";
+    render();
+    var hits = app.alert.results.filter(function (item) { return item.matched; }).length;
+    toast(hits ? "本次检查命中 " + hits + " 条预警" : "本次检查没有命中预警");
   }
 
   function onPrefChange(checked) {
@@ -4273,6 +4454,19 @@
         if (event.target && event.target.id === "ruleForm") {
           event.preventDefault();
           onRuleAdd(event);
+          return;
+        }
+        if (event.target && event.target.id === "alertParseForm") {
+          event.preventDefault();
+          onAlertParse(event);
+        }
+      });
+
+      messengerPanel.addEventListener("input", function (event) {
+        if (event.target && event.target.id === "alertRuleText") {
+          // S7.6.1：只同步内存草稿与字数，不整页重绘，避免焦点 / 光标跳动。
+          app.alert.input = String(event.target.value || "");
+          syncAlertCount();
         }
       });
 
@@ -4327,6 +4521,39 @@
         if (delBtn) {
           event.preventDefault();
           onRuleDelete(delBtn.getAttribute("data-del-rule"));
+          return;
+        }
+
+        var alertToggleBtn = target.closest("[data-alert-toggle]");
+        if (alertToggleBtn) {
+          event.preventDefault();
+          onAlertToggle(alertToggleBtn.getAttribute("data-alert-toggle"),
+            alertToggleBtn.getAttribute("data-alert-next") === "1");
+          return;
+        }
+
+        var alertDelBtn = target.closest("[data-del-alert]");
+        if (alertDelBtn) {
+          event.preventDefault();
+          onAlertDelete(alertDelBtn.getAttribute("data-del-alert"));
+          return;
+        }
+
+        if (target.closest("#alertDraftConfirm")) {
+          event.preventDefault();
+          onAlertDraftConfirm();
+          return;
+        }
+
+        if (target.closest("#alertDraftCancel")) {
+          event.preventDefault();
+          onAlertDraftCancel();
+          return;
+        }
+
+        if (target.closest("#alertCheckBtn")) {
+          event.preventDefault();
+          onAlertCheck();
           return;
         }
 

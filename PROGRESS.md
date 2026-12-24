@@ -1197,3 +1197,63 @@
 
 1. 同一分钟内保存算“未来”，但若保存时该分钟只剩几秒，仍可能错过触发（需等下一次手动解锁或次日）。
 2. `holdDate` 只按日期比较，跨天靠 `tick` / `configure` 惰性清理，不做定时任务。
+
+---
+
+## S7.6 自然语言预警规则解析、确认保存与手动检查
+
+- 日期：2026-12-24；基线 S7.5.2（提交 `45f449a`）；改动前 core 345、server 276、浏览器 43/43
+- 范围：只做「解析 → 确认 → 结构化规则 → 本地手动评估」。**不做定时巡检、自动轮询、飞书预警发送、微信 / QQ 主动推送（留给 S7.7）；不改 S7.1/S7.5/S7.5.1/S7.5.2 定时与简报逻辑；未迁移或删除旧 `messenger.rules`；`SCHEMA_VERSION` 仍 6；无新依赖、无数据库迁移；未执行任何 Git 写操作。**
+
+### 已实现
+
+1. **数据结构**：`state.messenger.alertRules[]`（`{ id, sourceText, metric, operator, threshold, unit, severity, enabled, createdAt }`）；`seed.baseMessenger()` 默认 `[]`，不预置规则。`storage.normalize` 对缺失 / 非数组补 `[]`，逐项校验 metric / operator / unit / threshold / sourceText，非法项直接丢弃，合法项补 `id / severity / enabled / createdAt`，旧 `rules / dnd / briefing` 与调度字段不变。
+2. **模型层 `js/model.js`**：`validateAlertRuleDraft`（四指标白名单、运算符白名单、renewal 仅 lte、金额元→整数分且最多两位小数、天数 0–365 整数、sourceText 1–80）、`addAlertRule`（重复条件拒绝、默认启用、`makeId("ar")`）、`setAlertRuleEnabled / removeAlertRule / restoreAlertRule`、`evaluateAlertRules`（纯函数，支持 `options.now`，停用规则返回 `skipped`，金额比较全用整数分，订阅证据复用 `nextChargeDate` + 剩余天数口径）、`alertRuleText`；撤销新增 `alert-rule-remove / alert-rule-toggle / alert-rule-restore`。
+3. **服务端**：`server/ai.js` 新增 `alertRuleParse(cfg, body)` 与 `alertRuleSystemPrompt()`，`server/index.js` 注册 `POST /api/ai/alert-rule/parse`（非 POST 405，复用 body 限制与脱敏错误处理）。text 1–80 字；未配置 503 `not-configured`；unsupported 200 + `code:"unsupported"`；字段非法 422 `invalid-draft`；超时 504 / 上游 502 / 非 JSON 502 `invalid-response`；金额转整数分、天数整数、指标与单位匹配、renewal 强制 lte；`summary` sanitize + 40 字截断，`sourceText` 用原始 text。请求只含系统提示与 `{text}`，不写 state / 调度文件、不发消息。
+4. **前端**：`js/sync.js` 新增 `parseAlertRule(text)`；`js/render.js` 在长期规矩卡片后新增「智能预警规则（手动检查）」卡片（`#alertRuleText`、`#alertParseBtn`、`#alertDraftCard`、`#alertDraftConfirm`、`#alertDraftCancel`、`data-alert-toggle`、`data-del-alert`、`#alertCheckBtn`、`#alertCheckResults`），并保留「AI 只负责翻译，点击确认后才保存；当前仅支持手动检查，不会自动轮询或推送」「不是真实银行卡余额」等说明；`js/app.js` 新增解析（草稿不落库）、确认保存（先 clone 校验再 `commitWrite` + 撤销）、取消、启停、删除（`mandatory` 确认）与手动检查（不写存档、不请求后端）；`css/styles.css` 增加预警卡片样式与 560px 以下按钮换行。
+
+### 测试
+
+- `node campusmate/scripts/verify-core.cjs` → **363/363 PASS**（新增 18 项：normalize 补默认与过滤非法项、金额 300 元→30000 分与三位小数 / NaN / 负数拒绝、指标 / 运算符 / 级别 / 天数白名单、addAlertRule 重复与非法不写入、启停 / 删除 / 恢复、三类撤销 op、lt 与 lte 边界、今日 / 本月支出、订阅证据与无订阅、负数剩余、渲染输入与诚实文案、草稿卡、检查结果与空启用态）。
+- `node campusmate/scripts/verify-server.cjs` → **288/288 PASS**（新增 12 项：空文本 400 不请求模型、非 POST 405、未配置 503 且不泄漏配置、合法金额返回整数分、messages 只含系统提示与 text、unsupported、五种非法 draft、Markdown 提取、非 JSON 502、超时 504、上游 500、state / push-schedule.json 不变且不发飞书）。
+- 浏览器（无头 Chrome + CDP，1440×900 与 390×844，本地临时数据目录，模型未配置并通过页面内 stub 提供 draft，不访问真实模型）：
+  - 1440：selfCheck **43/43**；解析后草稿卡出现但 `alertRules` 仍为空 → 确认后列表出现规则、撤销文案「预警规则 · 新增」→ 立即检查显示「当前未命中 / ¥1,686.10」→ 停用后列表置灰、撤销文案「预警规则 · 启停」→ 删除后列表为空、撤销后规则按原位恢复；另用阈值 ¥5,000 的规则验证「当前命中」。
+  - 390：selfCheck **43/43**，`scrollWidth 375 / innerWidth 390` 无横向溢出，解析与检查按钮可见可点；console error 0、未捕获异常 0。
+  - 截图（未跟踪、不提交）：`screenshots/s7.6-alert-rules-1440.png`、`screenshots/s7.6-alert-rules-390.png`。
+
+### 修改文件（S7.6）
+
+- 修改：`campusmate/js/seed.js`、`campusmate/js/storage.js`、`campusmate/js/model.js`、`campusmate/js/render.js`、`campusmate/js/app.js`、`campusmate/js/sync.js`、`campusmate/css/styles.css`、`campusmate/server/ai.js`、`campusmate/server/index.js`、`campusmate/scripts/verify-core.cjs`、`campusmate/scripts/verify-server.cjs`、`campusmate/README.md`、`PROGRESS.md`、`HANDOFF.md`
+- 未改：`server/push-scheduler.js`、`server/briefing.js`、QQ / 微信模块、账本分类、日记心情、`.env`、`server/data/`、SQLite、`SCHEMA_VERSION`、`screenshots/`、`scripts/qq-listen-openid.cjs`
+
+### 已知限制
+
+1. 结构化规则只能手动检查；没有定时巡检、去重与飞书推送（S7.7）。
+2. 解析依赖外部 OpenAI 兼容模型；未配置或超时只能得到明确错误，不会伪造规则。
+3. `budget_remaining` 是 CampusMate 预算剩余，不读取真实银行余额；不会自动记账或支付。
+4. 同一条件（sourceText + metric + operator + threshold + severity）不允许重复创建，需先删除旧条件。
+
+---
+
+## S7.6.1 修复预警规则解析时输入被清空
+
+- 日期：2026-12-24；基线 S7.6（工作区未提交，服务端 288 / 核心 363）；本轮只修前端输入草稿保留
+- 根因：`onAlertParse()` 在请求前 / 校验失败时调用 `render()`，而 `renderMessenger()` 的 `#alertRuleText` 没有绑定临时输入值，整页重绘后输入框被重置为空。
+
+### 修复
+
+1. **临时 UI 状态**：`app.alert.input`（初始 `""`）保存输入原文，只存在内存，不写 state / localStorage / 后端；输入事件只同步该字段与字数节点，不整页重绘（避免焦点与光标跳动）。
+2. **`onAlertParse()`**：每次解析先读取输入框原始 value 并写入 `app.alert.input`；空文本 / 超长提示后输入框仍显示原文，空文本提示在 `render()` 之后重新 `qs("alertRuleText")` 再 focus；解析中（`busy`）保留原文并显示“解析中…”；解析失败 / unsupported / 422 / 5xx / 后端不可用均保留原文与行内错误；解析成功显示确认卡时清空输入与 `app.alert.input`。
+3. **确认 / 取消**：确认保存成功后继续清空输入与 `app.alert.input`；取消时把草稿 `sourceText` 写回输入框和 `app.alert.input`，关闭确认卡并 focus，方便修改后重新解析。
+4. **渲染**：`#alertRuleText` 的 `value` 来自 `alertCtx.input` 并用现有 `esc()` 转义（引号 / 尖括号不会破坏属性）；字数统计按 `alertCtx.input` 长度渲染为 `n/80`，不再固定 `0/80`。
+
+### 测试
+
+- `node campusmate/scripts/verify-core.cjs` → **368/368 PASS**（新增 5 项：输入值 + 字数渲染、引号 / 尖括号转义、草稿态清空输入、失败态保留原文与行内错误、取消态恢复原文并关闭确认卡）。
+- `node campusmate/scripts/verify-server.cjs` → **288/288 PASS**（服务端未改，断言数量不变）。
+- 浏览器手动验证（无头 Chrome + CDP，1440×900；stub 替代模型，不访问真实模型）：`selfCheck 43/43`；解析失败后输入框仍为「本月生活费余额低于 300 元时高优提醒」、字数 20/80、显示「解析失败：未配置大模型，无法解析预警规则。」；清空后点解析显示「请先用一句话描述预警条件」且焦点回到 `#alertRuleText`；解析成功确认卡出现、输入清空；点取消后原文恢复到输入框（20/80）并关闭确认卡；390 视口 `scrollWidth 375 / innerWidth 390`；console error 0、未捕获异常 0。
+
+### 修改文件（S7.6.1）
+
+- 修改：`campusmate/js/app.js`（`app.alert.input`、onAlertParse / onAlertDraftConfirm / onAlertDraftCancel / input 事件）、`campusmate/js/render.js`（输入 value 与字数来自 alertCtx.input）、`campusmate/scripts/verify-core.cjs`、`campusmate/README.md`、`PROGRESS.md`、`HANDOFF.md`
+- 未改：服务端解析协议、评估规则、数据结构、S7.1–S7.5.2、`SCHEMA_VERSION`（仍 6）、依赖与数据库

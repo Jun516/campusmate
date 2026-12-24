@@ -12,6 +12,8 @@
   var NOW_NOTE_MAX = 200;
   var DIARY_TEXT_MAX = 120;
   var RULE_TEXT_MAX = 60;
+  // S7.6：结构化预警规则的原始说法长度上限。
+  var ALERT_TEXT_MAX = 80;
   var CHAT_TEXT_MAX = 80;
   var CHAT_MESSAGE_CAP = 60;
   var LEARNED_MATCH_MIN = 2;
@@ -93,7 +95,9 @@
       channel: "feishu",
       dnd: { start: "23:00", end: "07:30" },
       briefing: { date: "", at: "", silent: false, channel: "feishu" },
-      rules: baseRules()
+      rules: baseRules(),
+      // S7.6：结构化预警规则。默认空数组，不预置未经用户确认的条件。
+      alertRules: []
     };
   }
 
@@ -330,6 +334,7 @@
     NOW_NOTE_MAX: NOW_NOTE_MAX,
     DIARY_TEXT_MAX: DIARY_TEXT_MAX,
     RULE_TEXT_MAX: RULE_TEXT_MAX,
+    ALERT_TEXT_MAX: ALERT_TEXT_MAX,
     CHAT_TEXT_MAX: CHAT_TEXT_MAX,
     CHAT_MESSAGE_CAP: CHAT_MESSAGE_CAP,
     LEARNED_MATCH_MIN: LEARNED_MATCH_MIN,
