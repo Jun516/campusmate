@@ -3123,3 +3123,21 @@ ul { margin: 0; padding: 0; list-style: none; }
   .dnd-form .px-btn { flex: 1 1 100%; }
   .patrol-block .alert-actions .px-btn { flex: 1 1 100%; }
 }
+
+/* ---------- S7.8.2 巡检频率设置与手动结果折叠 ---------- */
+.patrol-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.patrol-config {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin: 8px 0 4px;
+}
+.patrol-num { flex: 0 1 96px; min-width: 0; }
+.patrol-config .form-label { font-size: 12px; opacity: 0.8; }
+#alertResultsToggle { flex: 0 0 auto; }
+@media (max-width: 560px) {
+  .patrol-actions .px-btn { flex: 1 1 100%; }
+  .patrol-config .patrol-num { flex: 1 1 100%; }
+  .patrol-config .px-btn { flex: 1 1 100%; }
+}

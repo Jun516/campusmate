@@ -2726,6 +2726,75 @@ assert(
   );
   CM.sync._configure({ available: false });
 
+  /* ---------- S7.8.2 频率配置、结果折叠与本地时间 ---------- */
+  const localStamp = new Date(2026, 4, 20, 7, 10).toISOString();
+  assert(
+    CM.render.formatLocalMinute(localStamp) === '2026-05-20 07:10' &&
+      CM.render.formatLocalMinute('') === '' &&
+      CM.render.formatLocalMinute('not-a-date') === '',
+    'S7.8.2 巡检 ISO 时间按浏览器本地时间格式化为 YYYY-MM-DD HH:mm'
+  );
+  assert(
+    CM.model.parsePatrolMinutes(1) === 1 && CM.model.parsePatrolMinutes(1440) === 1440 &&
+      CM.model.parsePatrolMinutes('7') === 7 && CM.model.parsePatrolMinutes(0) === null &&
+      CM.model.parsePatrolMinutes(1.5) === null && CM.model.parsePatrolMinutes('abc') === null &&
+      CM.model.parsePatrolMinutes(1441) === null,
+    'S7.8.2 巡检间隔 / 冷却前端只接受 1–1440 的整数分钟'
+  );
+
+  const collapseState = freshState();
+  const collapseResults = CM.model.evaluateAlertRules(collapseState);
+  CM.render.renderAll(collapseState, {
+    ruleUi: { busy: false, busyId: '', results: collapseResults, resultsCollapsed: false }
+  });
+  const collapseOpenHtml = fakePanels['panel-messenger'].innerHTML;
+  CM.render.renderAll(collapseState, {
+    ruleUi: { busy: false, busyId: '', results: collapseResults, resultsCollapsed: true }
+  });
+  const collapseShutHtml = fakePanels['panel-messenger'].innerHTML;
+  assert(
+    collapseOpenHtml.indexOf('id="alertResultsToggle"') >= 0 &&
+      collapseOpenHtml.indexOf('aria-expanded="true"') >= 0 &&
+      collapseOpenHtml.indexOf('收起结果 ▲') >= 0 &&
+      collapseOpenHtml.indexOf('aria-controls="alertCheckResults"') >= 0 &&
+      collapseOpenHtml.indexOf('id="alertCheckResults" role="status">') >= 0,
+    'S7.8.2 有检查结果时显示折叠按钮并默认展开'
+  );
+  assert(
+    collapseShutHtml.indexOf('aria-expanded="false"') >= 0 &&
+      collapseShutHtml.indexOf('展开结果 ▼') >= 0 &&
+      collapseShutHtml.indexOf('id="alertCheckResults" role="status" hidden') >= 0 &&
+      collapseShutHtml.indexOf('id="alertCheckBtn"') >= 0 &&
+      collapseShutHtml.indexOf('可触发 ') >= 0,
+    'S7.8.2 折叠后隐藏结果容器，但保留检查按钮与可触发统计'
+  );
+  CM.render.renderAll(collapseState, { ruleUi: { busy: false, busyId: '', results: null } });
+  assert(
+    fakePanels['panel-messenger'].innerHTML.indexOf('id="alertResultsToggle"') < 0,
+    'S7.8.2 没有检查结果时不显示折叠按钮'
+  );
+
+  CM.sync._configure({ available: true });
+  window.fetch = () => Promise.resolve(jsonResponse(200, {
+    ok: true, enabled: false, feishuConfigured: true, intervalMinutes: 7, cooldownMinutes: 45,
+    pendingCount: 0, rules: []
+  }));
+  const freqSaveRes = await CM.sync.saveAlertPatrol(7, 45);
+  const freqUi = CM.sync.getAlertPatrolUi();
+  CM.render.renderAll(collapseState, { ruleUi: { busy: false, busyId: '', results: null } });
+  const freqHtml = fakePanels['panel-messenger'].innerHTML;
+  assert(
+    freqSaveRes.ok === true && freqUi.intervalMinutes === 7 && freqUi.cooldownMinutes === 45 &&
+      freqHtml.indexOf('id="patrolInterval"') >= 0 && freqHtml.indexOf('id="patrolCooldown"') >= 0 &&
+      freqHtml.indexOf('id="patrolConfigBtn"') >= 0 &&
+      freqHtml.indexOf('value="7"') >= 0 && freqHtml.indexOf('value="45"') >= 0 &&
+      freqHtml.indexOf('min="1"') >= 0 && freqHtml.indexOf('max="1440"') >= 0 &&
+      freqHtml.indexOf('演示调试可设 1 分钟') >= 0 &&
+      freqHtml.indexOf('每 7 分钟由本机 Node 进程巡检一次') >= 0,
+    'S7.8.2 保存成功后用服务端返回值刷新频率输入框与说明文案'
+  );
+  CM.sync._configure({ available: false });
+
   console.log(`\n${passed} assertions passed`);
 })().catch((err) => {
   console.error('FAILED', err && err.stack ? err.stack : err);

@@ -1566,6 +1566,14 @@
     return patrolRequest("PUT", "/api/alerts/patrol", { enabled: enabled === true });
   }
 
+  // S7.8.2：频率设置单独提交，非法值由服务端返回 400 原样展示。
+  function saveAlertPatrol(intervalMinutes, cooldownMinutes) {
+    return patrolRequest("PUT", "/api/alerts/patrol", {
+      intervalMinutes: Number(intervalMinutes),
+      cooldownMinutes: Number(cooldownMinutes)
+    });
+  }
+
   function runAlertPatrolNow() {
     return patrolRequest("POST", "/api/alerts/patrol/run-now", { confirm: true });
   }
@@ -1679,6 +1687,7 @@
     setNotifyScheduleDraft: setNotifyScheduleDraft,
     getAlertPatrol: getAlertPatrol,
     setAlertPatrolEnabled: setAlertPatrolEnabled,
+    saveAlertPatrol: saveAlertPatrol,
     runAlertPatrolNow: runAlertPatrolNow,
     resetAlertPatrolDedupe: resetAlertPatrolDedupe,
     getAlertPatrolUi: getAlertPatrolUi,

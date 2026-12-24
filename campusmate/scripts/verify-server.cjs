@@ -2889,6 +2889,17 @@ async function main() {
       'S7.8 立即巡检与重置去重都要求 confirm:true，成功后可清空去重状态'
     );
 
+    const putFreqC = await request(serverC.port, 'PUT', '/api/alerts/patrol', { intervalMinutes: 15, cooldownMinutes: 20 });
+    const putFreqBadC = await request(serverC.port, 'PUT', '/api/alerts/patrol', { intervalMinutes: 0 });
+    const statusFreqC = JSON.parse((await request(serverC.port, 'GET', '/api/alerts/patrol')).text);
+    ok(
+      putFreqC.status === 200 && JSON.parse(putFreqC.text).intervalMinutes === 15 &&
+        JSON.parse(putFreqC.text).cooldownMinutes === 20 &&
+        putFreqBadC.status === 400 && JSON.parse(putFreqBadC.text).error.indexOf('1–1440') >= 0 &&
+        statusFreqC.intervalMinutes === 15 && statusFreqC.cooldownMinutes === 20,
+      'S7.8.2 PUT 支持频率字段，非法值返回 400 且不覆盖已保存配置'
+    );
+
     await request(serverC.port, 'PUT', '/api/state', { state: patrolState });
     await request(serverC.port, 'POST', '/api/alerts/patrol/reset-dedupe', { confirm: true });
     mock.mode = 'feishu-fail';
@@ -2898,8 +2909,102 @@ async function main() {
     const failStatusC = JSON.parse((await request(serverC.port, 'GET', '/api/alerts/patrol')).text);
     ok(
       failRunJson.ok === false && failStatusC.lastSentAt === '' &&
-        failStatusC.lastErrorKind !== '' && failRunC.text.indexOf('example.invalid') < 0,
+        failStatusC.lastErrorKind === 'config' &&
+        failStatusC.lastErrorMessage.indexOf('飞书 Webhook 或签名配置无效') >= 0 &&
+        failRunC.text.indexOf('example.invalid') < 0,
       'S7.8.1 立即巡检发送失败返回 ok:false 且不更新 lastSentAt，错误不含 Webhook'
+    );
+
+    /* ---------- S7.8.2 频率配置 / 19001 配置错误 / 手动绕过退避 ---------- */
+    const freqFile = path.join(patrolDir, 'alert-patrol-freq.json');
+    const freqPatrol = createAlertPatrol({ cfg: patrolCfg, store: patrolStore, send: patrolSendOk, now: () => patrolClock, dataFile: freqFile });
+    const freqDefault = freqPatrol.status();
+    const badFreqZero = freqPatrol.configure({ intervalMinutes: 0 });
+    const badFreqFloat = freqPatrol.configure({ intervalMinutes: 1.5 });
+    const badFreqString = freqPatrol.configure({ intervalMinutes: '5' });
+    const badFreqBig = freqPatrol.configure({ cooldownMinutes: 1441 });
+    const badFreqMulti = freqPatrol.configure({ intervalMinutes: 3, cooldownMinutes: -1 });
+    ok(
+      freqDefault.intervalMinutes === 5 && freqDefault.cooldownMinutes === 30 &&
+        badFreqZero.status === 400 && badFreqFloat.status === 400 &&
+        badFreqString.status === 400 && badFreqBig.status === 400 &&
+        badFreqMulti.status === 400 &&
+        badFreqZero.data.error.indexOf('1–1440') >= 0 &&
+        freqPatrol.status().intervalMinutes === 5 && freqPatrol.status().cooldownMinutes === 30,
+      'S7.8.2 巡检频率默认 5/30，0 / 小数 / 字符串 / 超限均返回 400 且不部分保存'
+    );
+
+    const freqSaved = freqPatrol.configure({ intervalMinutes: 2, cooldownMinutes: 10 });
+    const freqAfter = freqPatrol.status();
+    const freqReload = createAlertPatrol({ cfg: patrolCfg, store: patrolStore, send: patrolSendOk, now: () => patrolClock, dataFile: freqFile }).status();
+    ok(
+      freqSaved.status === 200 && freqAfter.intervalMinutes === 2 && freqAfter.cooldownMinutes === 10 &&
+        freqReload.intervalMinutes === 2 && freqReload.cooldownMinutes === 10,
+      'S7.8.2 合法频率保存后立即生效并持久化到 alert-patrol.json'
+    );
+
+    const onlyEnabled = freqPatrol.configure({ enabled: false });
+    ok(
+      onlyEnabled.status === 200 && onlyEnabled.data.intervalMinutes === 2 && onlyEnabled.data.cooldownMinutes === 10,
+      'S7.8.2 只传 enabled 的旧调用不会覆盖已保存的频率'
+    );
+
+    const corruptFile = path.join(patrolDir, 'alert-patrol-corrupt.json');
+    fs.writeFileSync(corruptFile, JSON.stringify({ enabled: true, intervalMinutes: 0, cooldownMinutes: 'abc' }), 'utf8');
+    const corruptPatrol = createAlertPatrol({ cfg: patrolCfg, store: patrolStore, send: patrolSendOk, now: () => patrolClock, dataFile: corruptFile });
+    const corruptStatus = corruptPatrol.status();
+    ok(
+      corruptStatus.intervalMinutes === 5 && corruptStatus.cooldownMinutes === 30 &&
+        corruptStatus.lastErrorKind === 'config-fallback' &&
+        corruptStatus.lastErrorMessage.indexOf('已回退默认') >= 0,
+      'S7.8.2 非法持久化频率回退默认值并给出运行配置回退说明'
+    );
+
+    let flakyMode = 'fail';
+    let flakySends = 0;
+    const flakyPatrol = createAlertPatrol({
+      cfg: patrolCfg, store: patrolStore, now: () => patrolClock,
+      dataFile: path.join(patrolDir, 'alert-patrol-flaky.json'), cooldownMs: 10 * 60000,
+      send: () => {
+        flakySends += 1;
+        if (flakyMode === 'fail') {
+          return Promise.resolve({ status: 502, data: { ok: false, upstreamCode: 19001, error: 'token invalid https://hook.example.invalid/x' } });
+        }
+        return Promise.resolve({ status: 200, data: { ok: true } });
+      }
+    });
+    flakyPatrol.configure({ enabled: true });
+    patrolClock = new Date(2026, 4, 21, 9, 0).getTime();
+    patrolState.messenger.dnd = { start: '00:00', end: '00:00' };
+    patrolState.messenger.rules[0].condition = { metric: 'month_spent', operator: 'gt', threshold: 99999999, unit: 'cent', severity: 'normal', summary: '' };
+    await flakyPatrol.tick();
+    patrolState.messenger.rules[0].condition = { metric: 'month_spent', operator: 'gt', threshold: 100, unit: 'cent', severity: 'normal', summary: '' };
+    const configFail = await flakyPatrol.tick();
+    const configStatus = flakyPatrol.status();
+    ok(
+      flakySends === 1 && configFail.ok === false && configStatus.lastErrorKind === 'config' &&
+        configStatus.lastErrorMessage.indexOf('飞书 Webhook 或签名配置无效') >= 0 &&
+        configStatus.lastErrorMessage.indexOf('hook.example.invalid') < 0 &&
+        configStatus.lastSentAt === '' && configStatus.nextRetryAt !== '',
+      'S7.8.2 飞书 19001 归类为 config 且错误脱敏，不更新 lastSentAt'
+    );
+
+    patrolClock += 60 * 1000;
+    const autoBackoff = await flakyPatrol.tick();
+    const manualRetry = await flakyPatrol.runNow();
+    ok(
+      autoBackoff.skipped === 'backoff' && flakySends === 2 && manualRetry.manual === true && manualRetry.ok === false,
+      'S7.8.2 失败退避只拦自动 tick，手动 run-now 可立即重试'
+    );
+
+    flakyMode = 'ok';
+    patrolClock += 60 * 1000;
+    const manualOk = await flakyPatrol.runNow();
+    const manualCool = await flakyPatrol.runNow();
+    ok(
+      manualOk.counts.sent === 1 && flakySends === 3 && manualCool.counts.sent === 0 &&
+        flakyPatrol.status().lastSentAt !== '',
+      'S7.8.2 手动重试成功后可发送，但紧接着再次手点仍受 10 分钟冷却限制'
     );
 
     const health78 = JSON.parse((await request(serverA.port, 'GET', '/api/health')).text);

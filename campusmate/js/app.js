@@ -13,7 +13,7 @@
     // S7.3：账本月份浏览（null 表示跟随真实当前月），只存在前端会话内存。
     ledgerMonth: null,
     // S7.7：规矩识别中状态与手动检查结果，只存在前端会话内存，不写入存档。
-    rules: { busy: false, busyId: "", results: null }
+    rules: { busy: false, busyId: "", results: null, resultsCollapsed: false }
   };
 
   // S7.3：任务折叠状态只保存在前端会话内存，不写入存档，刷新后默认展开。
@@ -1710,10 +1710,17 @@
 
   // S7.7：手动检查统一读取规矩里的可触发条件；纯前端计算，不写存档、不发推送。
   function onAlertCheck() {
+    // 首次出结果默认展开；之后重新检查保留用户当前的折叠选择。
+    if (app.rules.results === null) app.rules.resultsCollapsed = false;
     app.rules.results = CM.model.evaluateAlertRules(app.state);
     render();
     var hits = app.rules.results.filter(function (item) { return item.matched; }).length;
     toast(hits ? "本次检查命中 " + hits + " 条可触发条件" : "本次检查没有命中可触发条件");
+  }
+
+  function onAlertResultsToggle() {
+    app.rules.resultsCollapsed = !app.rules.resultsCollapsed;
+    render();
   }
 
   /* ---------- S7.8 静默时段编辑 + 飞书自动巡检 ---------- */
@@ -1787,6 +1794,36 @@
         toast(summary.error ? "巡检已执行，但飞书发送失败" : "巡检已完成");
         render();
       });
+    });
+  }
+
+  // S7.8.2：巡检间隔 / 冷却只在点击保存后提交；前端先拦截非法值，服务端 400 原样展示。
+  function onPatrolConfigSave(form) {
+    if (!CM.sync || typeof CM.sync.saveAlertPatrol !== "function") return;
+    var intervalInput = form && form.querySelector ? form.querySelector("#patrolInterval") : null;
+    var cooldownInput = form && form.querySelector ? form.querySelector("#patrolCooldown") : null;
+    var interval = CM.model.parsePatrolMinutes(intervalInput ? intervalInput.value : "");
+    var cooldown = CM.model.parsePatrolMinutes(cooldownInput ? cooldownInput.value : "");
+    if (interval === null || cooldown === null) {
+      CM.sync.setAlertPatrolNotice("巡检间隔和冷却都必须是 1–1440 之间的整数分钟。", "error");
+      toast("频率设置不合法，未提交");
+      render();
+      return;
+    }
+    CM.sync.saveAlertPatrol(interval, cooldown).then(function (res) {
+      if (!res.ok) {
+        CM.sync.setAlertPatrolNotice("频率设置未保存：" + res.error, "error");
+        toast("频率设置保存失败");
+        render();
+        return;
+      }
+      var ui = CM.sync.getAlertPatrolUi();
+      CM.sync.setAlertPatrolNotice(
+        "已保存：每 " + ui.intervalMinutes + " 分钟巡检、冷却 " + ui.cooldownMinutes + " 分钟。",
+        "ok"
+      );
+      toast("频率设置已保存");
+      render();
     });
   }
 
@@ -4481,6 +4518,11 @@
         if (event.target && event.target.id === "dndForm") {
           event.preventDefault();
           onDndSave(event.target);
+          return;
+        }
+        if (event.target && event.target.id === "patrolConfigForm") {
+          event.preventDefault();
+          onPatrolConfigSave(event.target);
         }
       });
 
@@ -4552,6 +4594,12 @@
         if (target.closest("#alertCheckBtn")) {
           event.preventDefault();
           onAlertCheck();
+          return;
+        }
+
+        if (target.closest("#alertResultsToggle")) {
+          event.preventDefault();
+          onAlertResultsToggle();
           return;
         }
 

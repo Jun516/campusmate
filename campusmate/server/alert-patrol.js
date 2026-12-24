@@ -40,11 +40,19 @@ function localClock(date) {
   return hours + ":" + minutes;
 }
 
+// 巡检频率 / 冷却只接受 1–1440 的整数分钟；非法持久化值回退默认。
+function parseMinutes(value) {
+  if (typeof value !== "number" || !Number.isInteger(value) || value < 1 || value > 1440) return null;
+  return value;
+}
+
 function emptyData() {
   return {
     version: 1,
     updatedAt: "",
     enabled: false,
+    intervalMinutes: 5,
+    cooldownMinutes: 30,
     lastRunAt: "",
     lastSentAt: "",
     lastErrorKind: "",
@@ -61,15 +69,27 @@ function createAlertPatrol(options) {
   const nowFn = typeof opts.now === "function" ? opts.now : Date.now;
   const sendImpl = typeof opts.send === "function" ? opts.send : notify.send;
   const lib = opts.lib || shared.load();
-  const tickMs = Number.isFinite(opts.tickMs) && opts.tickMs > 0 ? opts.tickMs : DEFAULT_TICK_MS;
-  const cooldownMs = Number.isFinite(opts.cooldownMs) && opts.cooldownMs >= 0
-    ? opts.cooldownMs : DEFAULT_COOLDOWN_MS;
   const dataFile = opts.dataFile || path.join(cfg.dataDir || path.join(__dirname, "data"), DATA_FILE);
 
+  let configFallback = false;
   let data = loadData();
+  if (Number.isFinite(opts.tickMs) && opts.tickMs > 0) {
+    data.intervalMinutes = Math.max(1, Math.min(1440, Math.round(opts.tickMs / 60000)));
+  }
+  if (Number.isFinite(opts.cooldownMs) && opts.cooldownMs >= 0) {
+    data.cooldownMinutes = Math.max(1, Math.min(1440, Math.round(opts.cooldownMs / 60000)));
+  }
   let timer = null;
   let ticking = false;
   let storageErrorKind = "";
+
+  function intervalMs() {
+    return data.intervalMinutes * 60000;
+  }
+
+  function cooldownValueMs() {
+    return data.cooldownMinutes * 60000;
+  }
 
   function nowMs() {
     return Number(nowFn());
@@ -113,10 +133,15 @@ function createAlertPatrol(options) {
       if (!fs.existsSync(dataFile)) return base;
       const parsed = JSON.parse(fs.readFileSync(dataFile, "utf8"));
       if (!parsed || typeof parsed !== "object") return base;
+      const interval = parseMinutes(parsed.intervalMinutes);
+      const cooldown = parseMinutes(parsed.cooldownMinutes);
+      if (interval === null || cooldown === null) configFallback = true;
       return {
         version: 1,
         updatedAt: String(parsed.updatedAt || ""),
         enabled: parsed.enabled === true,
+        intervalMinutes: interval === null ? 5 : interval,
+        cooldownMinutes: cooldown === null ? 30 : cooldown,
         lastRunAt: String(parsed.lastRunAt || "").slice(0, 40),
         lastSentAt: String(parsed.lastSentAt || "").slice(0, 40),
         lastErrorKind: String(parsed.lastErrorKind || ""),
@@ -144,6 +169,8 @@ function createAlertPatrol(options) {
         version: 1,
         updatedAt: data.updatedAt,
         enabled: data.enabled,
+        intervalMinutes: data.intervalMinutes,
+        cooldownMinutes: data.cooldownMinutes,
         lastRunAt: data.lastRunAt,
         lastSentAt: data.lastSentAt,
         lastErrorKind: data.lastErrorKind,
@@ -199,27 +226,47 @@ function createAlertPatrol(options) {
       channel: "feishu",
       feishuConfigured: feishuConfigured(),
       serverTime: iso(now.getTime()),
-      intervalMinutes: Math.round(tickMs / 60000),
-      cooldownMinutes: Math.round(cooldownMs / 60000),
+      intervalMinutes: data.intervalMinutes,
+      cooldownMinutes: data.cooldownMinutes,
       lastRunAt: data.lastRunAt,
       lastSentAt: data.lastSentAt,
-      lastErrorKind: data.lastErrorKind,
-      lastErrorMessage: data.lastErrorMessage,
+      lastErrorKind: configFallback && !data.lastErrorKind ? "config-fallback" : data.lastErrorKind,
+      lastErrorMessage: configFallback && !data.lastErrorMessage
+        ? "巡检运行配置无效，已回退默认：每 5 分钟巡检 / 30 分钟冷却"
+        : data.lastErrorMessage,
       nextRetryAt: data.nextRetryAt,
       pendingCount: pendingCount,
       rules: ruleStates(),
       localOnly: true,
       storageError: Boolean(storageErrorKind),
-      note: "自动巡检由本机 Node 进程每 5 分钟执行；关闭终端 / 电脑休眠后不会在后台巡检。只推送飞书，QQ 与微信不参与自动预警。"
+      note: "自动巡检由本机 Node 进程每 " + data.intervalMinutes + " 分钟执行，冷却 " +
+        data.cooldownMinutes + " 分钟；关闭终端 / 电脑休眠后不会在后台巡检。只推送飞书，QQ 与微信不参与自动预警。"
     };
+  }
+
+  function restartTimer() {
+    if (!timer) return;
+    stop();
+    start();
   }
 
   function configure(body) {
     const input = body || {};
-    if (typeof input.enabled !== "boolean") {
-      return { status: 400, data: { ok: false, error: "请求体必须包含布尔值 enabled" } };
+    if (Object.prototype.hasOwnProperty.call(input, "enabled") && typeof input.enabled !== "boolean") {
+      return { status: 400, data: { ok: false, error: "enabled 必须是布尔值" } };
     }
-    if (input.enabled && !feishuConfigured()) {
+    const hasInterval = Object.prototype.hasOwnProperty.call(input, "intervalMinutes");
+    const hasCooldown = Object.prototype.hasOwnProperty.call(input, "cooldownMinutes");
+    const interval = hasInterval ? parseMinutes(input.intervalMinutes) : null;
+    const cooldown = hasCooldown ? parseMinutes(input.cooldownMinutes) : null;
+    if (hasInterval && interval === null) {
+      return { status: 400, data: { ok: false, error: "巡检间隔必须是 1–1440 之间的整数分钟" } };
+    }
+    if (hasCooldown && cooldown === null) {
+      return { status: 400, data: { ok: false, error: "预警冷却必须是 1–1440 之间的整数分钟" } };
+    }
+    const nextEnabled = typeof input.enabled === "boolean" ? input.enabled : data.enabled;
+    if (nextEnabled && !feishuConfigured()) {
       return {
         status: 503,
         data: {
@@ -229,16 +276,22 @@ function createAlertPatrol(options) {
         }
       };
     }
-    data.enabled = input.enabled;
+    const intervalChanged = hasInterval && interval !== data.intervalMinutes;
+    data.enabled = nextEnabled;
+    if (hasInterval) data.intervalMinutes = interval;
+    if (hasCooldown) data.cooldownMinutes = cooldown;
+    configFallback = false;
     if (!persist()) {
       return {
         status: 500,
         data: {
           ok: false,
-          error: "自动巡检开关已在内存中更新，但本机运行状态保存失败：重启后可能丢失，请稍后重试或查看服务端日志"
+          error: "自动巡检设置已在内存中更新，但本机运行状态保存失败：重启后可能丢失，请稍后重试或查看服务端日志"
         }
       };
     }
+    // 只重建定时器，不立即触发巡检；已有去重状态与 lastSentAt 保持不变。
+    if (intervalChanged) restartTimer();
     return { status: 200, data: status() };
   }
 
@@ -275,12 +328,20 @@ function createAlertPatrol(options) {
     return c;
   }
 
+  // 飞书业务码 19001（token 无效）/ 19021（签名校验失败）与 HTTP 401/403 都属于配置错误，不做网络重试。
+  const FEISHU_CONFIG_CODES = [19001, 19021];
+  const CONFIG_ERROR_TEXT = "飞书 Webhook 或签名配置无效，请检查 .env 后重启服务";
+
   function classifyFailure(result) {
     const status = Number(result && result.status) || 0;
-    if (status === 401 || status === 403 || status === 400 || status === 404) {
-      return { kind: "config", retryable: false };
+    const upstream = Number(result && result.data && result.data.upstreamCode) || 0;
+    if (FEISHU_CONFIG_CODES.indexOf(upstream) >= 0 || status === 401 || status === 403) {
+      return { kind: "config", retryable: false, message: CONFIG_ERROR_TEXT };
     }
-    return { kind: "network", retryable: true };
+    if (status === 400 || status === 404) {
+      return { kind: "config", retryable: false, message: CONFIG_ERROR_TEXT };
+    }
+    return { kind: "network", retryable: true, message: "" };
   }
 
   function buildLines(items) {
@@ -301,7 +362,8 @@ function createAlertPatrol(options) {
 
     if (!data.enabled && !manual) return { skipped: "disabled" };
     if (!feishuConfigured()) return { skipped: "not-configured" };
-    if (data.nextRetryAt) {
+    // 自动 tick 遵守失败退避；手动 run-now 允许修复配置后立即重试（仍受冷却约束）。
+    if (!manual && data.nextRetryAt) {
       const retryMs = Date.parse(data.nextRetryAt);
       if (Number.isFinite(retryMs) && retryMs > nowValue) return { skipped: "backoff" };
     }
@@ -359,7 +421,7 @@ function createAlertPatrol(options) {
       counts.matched += 1;
       const high = condition.severity === "high";
       const lastSentMs = tracker.lastSentAt ? Date.parse(tracker.lastSentAt) : 0;
-      const cooldownOk = !lastSentMs || !Number.isFinite(lastSentMs) || nowValue - lastSentMs >= cooldownMs;
+      const cooldownOk = !lastSentMs || !Number.isFinite(lastSentMs) || nowValue - lastSentMs >= cooldownValueMs();
       const edge = !tracker.lastMatched || Boolean(tracker.pendingSince);
       if (!cooldownOk) {
         counts.cooldown += 1;
@@ -405,9 +467,10 @@ function createAlertPatrol(options) {
       } else {
         const classified = classifyFailure(result);
         data.lastErrorKind = classified.kind;
-        data.lastErrorMessage = sanitizeMessage((result && result.data && result.data.error) || "飞书预警推送失败");
+        data.lastErrorMessage = classified.message ||
+          sanitizeMessage((result && result.data && result.data.error) || "飞书预警推送失败");
         // 发送失败不更新 lastSentAt；认证 / 配置类错误不紧密重试。
-        data.nextRetryAt = classified.retryable ? iso(nowValue + tickMs) : iso(nowValue + cooldownMs);
+        data.nextRetryAt = classified.retryable ? iso(nowValue + intervalMs()) : iso(nowValue + cooldownValueMs());
         sendError = data.lastErrorMessage;
       }
     }
@@ -446,7 +509,7 @@ function createAlertPatrol(options) {
       }).then(() => {
         ticking = false;
       });
-    }, tickMs);
+    }, intervalMs());
     if (timer && typeof timer.unref === "function") timer.unref();
   }
 
@@ -470,6 +533,8 @@ function createAlertPatrol(options) {
     _debug: function () {
       return {
         enabled: data.enabled,
+        intervalMinutes: data.intervalMinutes,
+        cooldownMinutes: data.cooldownMinutes,
         lastRunAt: data.lastRunAt,
         lastSentAt: data.lastSentAt,
         lastErrorKind: data.lastErrorKind,

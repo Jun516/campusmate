@@ -436,6 +436,7 @@ async function send(cfg, channel, title, lines, options) {
       data: {
         ok: false,
         channel: channel,
+        upstreamCode: Number.isFinite(Number(code)) ? Number(code) : 0,
         error: "飞书返回错误（code=" + String(code) + "）：" + sanitize(body && (body.msg || body.StatusMessage))
       }
     };

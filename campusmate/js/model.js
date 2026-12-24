@@ -752,6 +752,15 @@
     return clockMinutes(value) !== null;
   }
 
+  // S7.8.2：巡检间隔 / 冷却必须是 1–1440 的整数分钟；非法返回 null。
+  function parsePatrolMinutes(value) {
+    var text = typeof value === "number" ? String(value) : (typeof value === "string" ? value.trim() : "");
+    if (!/^\d+$/.test(text)) return null;
+    var num = Number(text);
+    if (!Number.isInteger(num) || num < 1 || num > 1440) return null;
+    return num;
+  }
+
   function setRuleEnabled(state, ruleId, enabled) {
     var rule = findRule(state, ruleId);
     if (!rule) return fail("未找到该规矩");
@@ -1630,6 +1639,7 @@
     setRuleParseResult: setRuleParseResult,
     setDnd: setDnd,
     isValidClock: isValidClock,
+    parsePatrolMinutes: parsePatrolMinutes,
     revertRuleParseResult: revertRuleParseResult,
     evaluateAlertRules: evaluateAlertRules,
     alertRuleText: alertRuleText,

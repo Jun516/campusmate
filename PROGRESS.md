@@ -1347,3 +1347,33 @@
 - `node campusmate/scripts/verify-core.cjs` → **377/377 PASS**
 - `node campusmate/scripts/verify-server.cjs` → **309/309 PASS**
 - `git diff --check` → 通过（仅 LF→CRLF 提示，无 EOF 空行）。
+
+---
+
+## S7.8.2 频率可配置、手动结果折叠与错误分类修复
+
+### 已实现
+
+1. **巡检频率 / 冷却可配置**：运行态新增 `intervalMinutes`（默认 5）与 `cooldownMinutes`（默认 30），保存到 `server/data/alert-patrol.json`；`GET/PUT /api/alerts/patrol` 返回并接受这两个字段，只传 `{enabled}` 的旧调用不覆盖；只接受 1–1440 整数分钟，非法值 400 且不部分保存；非法持久化值回退默认并在状态中说明「运行配置已回退」；间隔变化时平滑重建 setInterval，不立即触发，原有去重与 lastSentAt 保留。
+2. **手动检查结果折叠**：按钮同排新增「收起结果 ▲ / 展开结果 ▼」，状态仅存前端 `app.rules.resultsCollapsed`，含 `aria-expanded` 与可访问名称；无结果不显示按钮，首次出结果默认展开，折叠后隐藏结果容器但保留检查按钮与「可触发 N / 共 M 条」，重新检查 / 重识别 / 增删规矩后保留用户选择。
+3. **飞书配置错误分类**：`notify.send` 失败响应新增 `upstreamCode`（不含 Webhook / secret / URL）；`classifyFailure` 将 19001 / 19021 与 HTTP 401/403、400/404 归为 `config`、`retryable=false`，提示「飞书 Webhook 或签名配置无效，请检查 .env 后重启服务」；网络超时 / 连接失败 / 5xx 仍可重试。
+4. **手动重试绕过失败退避**：自动 tick 继续遵守 `nextRetryAt`，手动 `run-now` 绕过退避可立即重试，但仍受成功发送后的冷却（按配置分钟数）约束，避免连续点击轰炸。
+5. **巡检时间本地化**：`CM.render.formatLocalMinute` 用 `new Date(value)` 按浏览器本地时区输出 `YYYY-MM-DD HH:mm`，无效值显示「尚未发生」；服务端仍存 ISO。
+
+### 测试
+
+- `node campusmate/scripts/verify-core.cjs` → **383/383 PASS**（新增：本地时间格式化、频率合法 / 非法解析、折叠按钮与 aria-expanded、折叠后 hidden 且保留统计、无结果不显示按钮、保存后刷新输入框与文案）。
+- `node campusmate/scripts/verify-server.cjs` → **317/317 PASS**（新增：频率默认值、合法保存并持久化、只传 enabled 不覆盖、0/小数/字符串/1441 返回 400 不部分保存、非法持久化回退、19001 归类 config 且脱敏、自动 tick backoff 与手动重试、成功后冷却仍生效、PUT 频率接口）。
+- 浏览器（390×844，无头 Chrome，未真实请求飞书）：`selfCheck 43/43`；手动检查后出现折叠按钮，折叠后 `aria-expanded=false` 且结果容器 hidden；保存频率 2/45 后输入框与说明刷新为「每 2 分钟巡检、冷却 45 分钟」；`scrollWidth 375 / innerWidth 390`；console error 0。
+- 截图未新增，沿用 `screenshots/s7.8-patrol-*.png`（未跟踪、不提交）。
+
+### 修改文件（S7.8.2）
+
+- 修改：`campusmate/server/alert-patrol.js`、`campusmate/server/notify.js`、`campusmate/js/model.js`、`campusmate/js/render.js`、`campusmate/js/app.js`、`campusmate/js/sync.js`、`campusmate/css/styles.css`、`campusmate/scripts/verify-core.cjs`、`campusmate/scripts/verify-server.cjs`、`campusmate/README.md`、`PROGRESS.md`、`HANDOFF.md`
+- 未改：`server/index.js`（PUT 已透传 body）、`server/push-scheduler.js`、`server/briefing.js`、QQ / 微信模块、`SCHEMA_VERSION`、依赖、数据库、`.env`、`server/data/`
+
+### 已知限制
+
+1. 频率配置只接受整数分钟，最小 1 分钟；不支持 cron 表达式。
+2. 手动 run-now 绕过的是失败退避，不绕过冷却；冷却期内仍不会重复发送。
+3. 折叠状态只存在当前页面内存，刷新后恢复默认展开。

@@ -965,6 +965,8 @@
     var ruleBusyId = String(ruleUi.busyId || "");
     var ruleBusy = Boolean(ruleUi.busy);
     var ruleResults = Array.isArray(ruleUi.results) ? ruleUi.results : null;
+    // S7.8.2：手动检查结果折叠只存在前端内存。
+    var resultsCollapsed = Boolean(ruleUi.resultsCollapsed);
     // S7.8：自动巡检只展示脱敏运行态（不含 Webhook / 密钥）。
     var patrolUi = CM.sync && CM.sync.getAlertPatrolUi ? CM.sync.getAlertPatrolUi() : {
       available: false, loaded: false, enabled: false, feishuConfigured: false,
@@ -976,13 +978,15 @@
       : !patrolUi.feishuConfigured ? badge("飞书未配置", "muted")
         : patrolUi.enabled ? badge("自动巡检已开启", "ok") : badge("自动巡检已关闭", "muted");
     var patrolTime = function (value) {
-      return value ? esc(String(value).replace("T", " ").slice(0, 16)) : "尚未发生";
+      var text = formatLocalMinute(value);
+      return text ? esc(text) : "尚未发生";
     };
     var patrolHint = !patrolUi.available
       ? "本地 Node 后端不可用：自动巡检由 node server/index.js 执行，请启动服务并保持终端窗口不关闭（仅刷新页面不能恢复）。"
       : !patrolUi.feishuConfigured
         ? "飞书 Webhook 未配置：自动巡检无法开启。请先在 campusmate/.env 填写 CAMPUSMATE_FEISHU_WEBHOOK 并重启 node server/index.js。"
-        : "每 5 分钟由本机 Node 进程巡检一次；关闭终端、电脑关机或休眠后不会后台巡检（纯静态页面无法定时预警）。QQ 与微信不参与自动预警。";
+        : "每 " + patrolUi.intervalMinutes + " 分钟由本机 Node 进程巡检一次，冷却 " +
+          patrolUi.cooldownMinutes + " 分钟；关闭终端、电脑关机或休眠后不会后台巡检（纯静态页面无法定时预警）。QQ 与微信不参与自动预警。";
     var readyCount = 0;
 
     var ruleRows = state.messenger.rules.map(function (rule) {
@@ -1038,7 +1042,8 @@
           (result.reason ? '<p class="alert-result-reason">' + esc(result.reason) + "</p>" : "") +
         "</li>";
       }).join("");
-      ruleResultHtml = '<div class="alert-results" id="alertCheckResults" role="status">' +
+      ruleResultHtml = '<div class="alert-results" id="alertCheckResults" role="status"' +
+        (resultsCollapsed ? " hidden" : "") + ">" +
         (readyCount
           ? '<ul class="alert-result-list" data-scroll-key="alertResults">' + ruleResultRows + "</ul>"
           : '<p class="empty-note">暂无可以自动检查的条件，普通备注仍会进入每日简报</p>') +
@@ -1141,6 +1146,12 @@
         "</form>" +
         '<ul class="rule-list" data-scroll-key="rules">' + (ruleRows || '<li class="empty-note">暂无规矩</li>') + "</ul>" +
         '<div class="alert-actions"><button type="button" class="px-btn" id="alertCheckBtn">手动检查可触发条件</button>' +
+          (ruleResults
+            ? '<button type="button" class="mini-btn" id="alertResultsToggle" aria-expanded="' +
+              (resultsCollapsed ? "false" : "true") + '" aria-controls="alertCheckResults" aria-label="' +
+              (resultsCollapsed ? "展开手动检查结果" : "收起手动检查结果") + '">' +
+              (resultsCollapsed ? "展开结果 ▼" : "收起结果 ▲") + "</button>"
+            : "") +
           '<span class="alert-count">可触发 ' + readyCount + " / 共 " + state.messenger.rules.length + " 条</span></div>" +
         ruleResultHtml +
         '<div class="patrol-block" id="alertPatrolBlock">' +
@@ -1151,13 +1162,24 @@
               (patrolUi.available && patrolUi.feishuConfigured && !patrolUi.busy ? "" : " disabled") + ">" +
             "<span>开启自动巡检（仅飞书 · 每 " + patrolUi.intervalMinutes + " 分钟 · 冷却 " + patrolUi.cooldownMinutes + " 分钟）</span>" +
           "</label>" +
-          '<div class="alert-actions">' +
+          '<div class="patrol-actions">' +
             '<button type="button" class="px-btn primary" id="patrolRunBtn"' +
               (patrolUi.available && !patrolUi.busy ? "" : " disabled") + ">" +
               (patrolUi.busy ? "巡检中…" : "立即巡检并推送（会真实发送飞书）") + "</button>" +
             '<button type="button" class="px-btn" id="patrolResetBtn"' +
               (patrolUi.available && !patrolUi.busy ? "" : " disabled") + ">重置巡检状态</button>" +
           "</div>" +
+          '<form class="patrol-config" id="patrolConfigForm" autocomplete="off">' +
+            '<label class="form-label" for="patrolInterval">巡检间隔（分钟）</label>' +
+            '<input type="number" class="px-input patrol-num" id="patrolInterval" min="1" max="1440" step="1" value="' +
+              patrolUi.intervalMinutes + '" aria-label="巡检间隔分钟数">' +
+            '<label class="form-label" for="patrolCooldown">预警冷却（分钟）</label>' +
+            '<input type="number" class="px-input patrol-num" id="patrolCooldown" min="1" max="1440" step="1" value="' +
+              patrolUi.cooldownMinutes + '" aria-label="预警冷却分钟数">' +
+            '<button type="submit" class="px-btn" id="patrolConfigBtn"' +
+              (patrolUi.available && !patrolUi.busy ? "" : " disabled") + ">保存频率设置</button>" +
+          "</form>" +
+          '<p class="card-note">演示调试可设 1 分钟；日常建议 5–30 分钟巡检、30–180 分钟冷却。保存后由服务端返回的最新配置刷新。</p>' +
           '<p class="patrol-status">最近巡检：' + patrolTime(patrolUi.lastRunAt) +
             " · 最近发送：" + patrolTime(patrolUi.lastSentAt) +
             " · 待发送：" + patrolUi.pendingCount + " 条" +
@@ -1658,6 +1680,17 @@
     return d;
   }
 
+  // S7.8.2：后端 ISO 时间按浏览器本地时区展示为 YYYY-MM-DD HH:mm。
+  function formatLocalMinute(value) {
+    if (typeof value !== "string" || !value.trim()) return "";
+    var ms = Date.parse(value);
+    if (!Number.isFinite(ms)) return "";
+    var d = new Date(ms);
+    var pad = function (num) { return String(num).padStart(2, "0"); };
+    return d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-" + pad(d.getDate()) +
+      " " + pad(d.getHours()) + ":" + pad(d.getMinutes());
+  }
+
   CM.render = {
     renderAll: renderAll,
     syncErrorView: syncErrorView,
@@ -1666,6 +1699,7 @@
     scheduleStatusText: scheduleStatusText,
     briefLines: briefLines,
     briefRuleLines: briefRuleLines,
+    formatLocalMinute: formatLocalMinute,
     WECHAT_CARD_NOTE: WECHAT_CARD_NOTE,
     wechatPhaseLabel: wechatPhaseLabel,
     wechatHintText: wechatHintText,
