@@ -1469,3 +1469,44 @@
 - 文案、`role="status"`、`#patrolHintDismiss`、「知道了」关闭、内存态与显示条件均不变；关闭仍复用 `app.js` 事件委托，不新增按钮、不改服务端。
 - 样式复用 `.patrol-newhint`，仅把外边距调整为表单下方（`margin: 6px 0 8px`）。
 - 测试：`verify-core.cjs` 增加渲染顺序断言（`#ruleForm` < `#patrolNewRuleHint` < `.rule-list`），关闭后仍不复活；核心 **387/387**、后端 **328/328**、`git diff --check` 通过。
+
+---
+
+## S7.9 传令鸟排版、月预算编辑与界面去版本号
+
+### 已实现
+
+1. **本月生活费预算可编辑**：`model.setMonthlyBudget(state, yuan)` 复用 `centsFromYuan`，只接受 > 0、最多两位小数、上限 1,000,000 元；相同返回 `unchanged`；非法不改原值。状态页 HP 进度条下新增 `<details id="budgetFormWrap">` 与 `#budgetForm`（`#budgetAmount` / `#budgetSaveBtn`，`inputmode="decimal"`），保存立即刷新 HP、本月剩余、简报与预警评估派生数据；撤销 op `budget-change` 恢复原 `monthlyBudgetCents`。只改当前单一预算，不新增历史月份预算表。
+2. **传令鸟响应式排版**：最外层加 `messenger-grid` 修饰类；≥1101px 使用 12 栅格（预览 4 / 规矩 8、手动推送 4 / 定时简报 8、微信网关整行）；中屏与 390px 单列，表单与按钮可换行，无横向溢出。其他页面继续使用原 `.split-grid`。
+3. **规矩卡片降噪**：三段说明合并两段；写死的「每 5 分钟」改为「可设置巡检频率」；频率建议合并一段；静默说明改为用户语言（普通预警 pending、高优立即发送、日报不读取该静默设置）。
+4. **界面去版本编号**：卡片标题、确认开关、后端与同步标题、存档页阶段清单去掉 `Sx.y` 前缀；自检面板检查名称与详情去前缀（如「聊天确认偏好与存档迁移」「对话直接写入与撤销」「传令鸟推送边界说明」）；导出文件头改为「由 CampusMate 导出功能生成」「-- CampusMate 实验性导出」。代码注释与测试编号保留。
+5. **边界**：未改 `server/`、`SCHEMA_VERSION`、数据库结构、依赖、`.env`、`server/data`、QQ / 微信 / 飞书业务逻辑；现有元素 id 与事件委托保持不变。
+
+### 测试
+
+- `node campusmate/scripts/verify-core.cjs` → **391/391 PASS**（新增预算合法更新、0 / 负数 / 三位小数 / 非数字 / 超上限拒绝且原值不变、相同金额 unchanged、budget-change 撤销、状态页预算表单与当前值渲染；同步更新文案改名断言）。
+- `node campusmate/scripts/verify-server.cjs` → **328/328 PASS**（服务端未改）。
+- 浏览器：1440×900 下 `messenger-grid` 为 12 列，预览/规矩约 4:8、定时简报 8 列、微信整行；预算改为 2500.50 后 HP 立即显示新预算；390×844 `scrollWidth 375 / innerWidth 390`；`selfCheck 43/43`（两种宽度）、console error 0。
+- 截图（未跟踪、不提交）：`screenshots/s7.9-messenger-1440.png`、`screenshots/s7.9-messenger-390.png`。
+- `git diff --check` → 退出码 0（仅 LF→CRLF 提示）。
+
+### 修改文件（S7.9）
+
+- 修改：`campusmate/js/model.js`、`campusmate/js/render.js`、`campusmate/js/app.js`、`campusmate/css/styles.css`、`campusmate/scripts/verify-core.cjs`、`campusmate/README.md`、`PROGRESS.md`、`HANDOFF.md`
+- 未改：`server/`、`SCHEMA_VERSION`、数据库、依赖、`.env`、`server/data`、QQ / 微信 / 飞书既有逻辑
+
+### 已知限制
+
+1. 预算只改当前单一 `monthlyBudgetCents`，历史月份统计口径不变。
+2. 12 栅格仅作用于 `messenger-grid`，其他页面布局不变。
+3. 自检面板只去掉了名称前缀，内部测试描述与用例编号保留。
+
+---
+
+## S7.9.1 继续清理用户可见版本号
+
+- 自检面板剩余名称去前缀：「S6.1 聊天确认偏好与 v5→v6 迁移」→「聊天确认偏好与存档迁移」；「S6.1 对话直接写入与撤销」→「对话直接写入与撤销」；「S6.1 传令鸟定时说明」→「传令鸟推送边界说明」。
+- 导出文件头去前缀：「由 CampusMate S5 导出功能生成」→「由 CampusMate 导出功能生成」；「-- CampusMate S5 实验性导出」→「-- CampusMate 实验性导出」（Markdown / SQL）。
+- 复查 `render.js`、`app.js`、`exporters.js` 中普通用户可见文本，未再发现 `Sx.y` 功能前缀；代码注释、测试编号、开发日志与历史文档保留。
+- 未改业务逻辑、服务端、schema、样式、接口、存储字段与事件 id。
+- 测试：核心 **391/391**、后端 **328/328**、`git diff --check` 退出码 0。

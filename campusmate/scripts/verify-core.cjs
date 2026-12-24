@@ -1878,8 +1878,8 @@ assert(
   assert(
     messengerHtml73.includes('规矩备注与静默时段') && messengerHtml73.includes(d73.ruleTotal + ' 条规矩') &&
       messengerHtml73.includes('「可触发」当前只支持手动检查') && messengerHtml73.includes('data-goto-tab="save"') &&
-      messengerHtml73.includes('静默时段作用于本地早报与 S7.8 自动预警') &&
-      messengerHtml73.includes('S7.1 已配置的飞书每日定时简报本次仍不读取 DND'),
+      messengerHtml73.includes('静默时段作用于本地早报与自动预警') &&
+      messengerHtml73.includes('每日定时简报不读取该静默设置'),
     'S7.3 传令鸟规矩区明确不自动执行、不拦截定时推送，并提供存档设置入口（S7.8 更新文案）'
   );
 
@@ -2189,8 +2189,8 @@ assert(
     messengerHtml75.indexOf('启用中的规矩原文仍会作为「我的关注」进入每日飞书简报') >= 0 &&
       messengerHtml75.indexOf('「可触发」当前只支持手动检查') >= 0 &&
       messengerHtml75.indexOf('飞书自动巡检') >= 0 &&
-      messengerHtml75.indexOf('静默时段作用于本地早报与 S7.8 自动预警') >= 0 &&
-      messengerHtml75.indexOf('S7.1 已配置的飞书每日定时简报本次仍不读取 DND') >= 0,
+      messengerHtml75.indexOf('静默时段作用于本地早报与自动预警') >= 0 &&
+      messengerHtml75.indexOf('每日定时简报不读取该静默设置') >= 0,
     'S7.5 传令鸟文案说明启用规矩进入每日简报，同时保留不自动巡检与静默边界（S7.8 更新）'
   );
 
@@ -2677,8 +2677,8 @@ assert(
   assert(
     patrolHtml.indexOf('id="dndForm"') >= 0 && patrolHtml.indexOf('id="dndStart"') >= 0 &&
       patrolHtml.indexOf('id="dndEnd"') >= 0 && patrolHtml.indexOf('id="dndSaveBtn"') >= 0 &&
-      patrolHtml.indexOf('静默时段作用于本地早报与 S7.8 自动预警') >= 0 &&
-      patrolHtml.indexOf('S7.1 已配置的飞书每日定时简报本次仍不读取 DND') >= 0,
+      patrolHtml.indexOf('静默时段作用于本地早报与自动预警') >= 0 &&
+      patrolHtml.indexOf('每日定时简报不读取该静默设置') >= 0,
     'S7.8 静默时段可编辑，并说明只作用于早报与自动预警（S7.1 日报不变）'
   );
   assert(
@@ -2852,6 +2852,44 @@ assert(
       hintHtml.indexOf('id="patrolNewRuleHint"') < hintHtml.indexOf('class="rule-list"') &&
       hintDismissedHtml.indexOf('id="patrolNewRuleHint"') < 0,
     'S7.8.5 提示位于规矩表单之后、列表之前，关闭后重新 render 不复活'
+  );
+
+  /* ---------- 本月生活费预算编辑 ---------- */
+  const budgetState = freshState();
+  const budgetBefore = budgetState.finance.monthlyBudgetCents;
+  const budgetSaved = CM.model.setMonthlyBudget(budgetState, '2345.67');
+  const budgetSame = CM.model.setMonthlyBudget(budgetState, '2345.67');
+  const budgetInvalid = ['0', '-1', '1.234', 'abc', '1000000.01'].map(function (value) {
+    return CM.model.setMonthlyBudget(budgetState, value);
+  });
+  assert(
+    budgetSaved.ok === true && budgetSaved.unchanged === false &&
+      budgetSaved.prev === budgetBefore && budgetSaved.budgetCents === 234567 &&
+      budgetState.finance.monthlyBudgetCents === 234567 &&
+      CM.render.derive(budgetState).budget === 234567,
+    '预算合法金额可更新，并立即影响派生预算'
+  );
+  assert(
+    budgetSame.ok === true && budgetSame.unchanged === true &&
+      budgetInvalid.every(function (item) { return item.ok === false && typeof item.error === 'string'; }) &&
+      budgetState.finance.monthlyBudgetCents === 234567,
+    '预算 0 / 负数 / 三位小数 / 非数字 / 超上限被拒绝且原值不变'
+  );
+  CM.model.undo(budgetState, { ops: [{ kind: 'budget-change', prevCents: budgetBefore }] });
+  assert(
+    budgetState.finance.monthlyBudgetCents === budgetBefore,
+    'budget-change 撤销恢复原月预算'
+  );
+  CM.render.renderAll(budgetState, { ruleUi: { busy: false, busyId: '', results: null } });
+  const budgetHtml = fakePanels['panel-status'].innerHTML;
+  assert(
+    budgetHtml.indexOf('id="budgetForm"') >= 0 &&
+      budgetHtml.indexOf('id="budgetAmount"') >= 0 &&
+      budgetHtml.indexOf('id="budgetSaveBtn"') >= 0 &&
+      budgetHtml.indexOf('inputmode="decimal"') >= 0 &&
+      budgetHtml.indexOf('value="' + (budgetBefore / 100).toFixed(2) + '"') >= 0 &&
+      budgetHtml.indexOf('修改本月生活费预算') >= 0,
+    '状态页渲染预算编辑表单并显示当前元金额'
   );
 
   console.log(`\n${passed} assertions passed`);

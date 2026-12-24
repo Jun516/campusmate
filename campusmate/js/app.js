@@ -1737,6 +1737,25 @@
     });
   }
 
+  function onBudgetSave(form) {
+    var input = form && form.querySelector ? form.querySelector("#budgetAmount") : null;
+    var result = CM.model.setMonthlyBudget(app.state, input ? input.value : "");
+    if (!result.ok) {
+      toast(result.error);
+      render();
+      return;
+    }
+    if (result.unchanged) {
+      toast("预算没有变化");
+      return;
+    }
+    commitWrite({
+      undo: { label: "本月预算", ops: [{ kind: "budget-change", prevCents: result.prev }] },
+      note: "本月生活费预算已更新为 " + (result.budgetCents / 100).toFixed(2) + " 元，可在下方撤销。",
+      toast: "预算已保存"
+    });
+  }
+
   function onDndSave(form) {
     var start = form && form.querySelector ? form.querySelector("#dndStart") : null;
     var end = form && form.querySelector ? form.querySelector("#dndEnd") : null;
@@ -3521,7 +3540,7 @@
       ["sqlite", "file", "local"].indexOf(syncInfo.mode) >= 0 &&
       Boolean(syncInfo.capabilities) && typeof syncInfo.capabilities.ai === "boolean";
     push(
-      "S6 后端同步模式",
+      "后端同步模式",
       syncModeOk,
       syncModeOk
         ? (syncInfo.available
@@ -3581,7 +3600,7 @@
       v5PrefMigrated.schemaVersion === CM.storage.SCHEMA_VERSION &&
       badChatNorm.preferences.confirmChatWrites === true;
     push(
-      "S6.1 聊天确认偏好与 v5→v6 迁移",
+      "聊天确认偏好与存档迁移",
       chatPolicyOk,
       chatPolicyOk
         ? "默认开启；关闭后仅聊天跳过确认；全局偏好关闭时非账务全部跳过；账务/删除始终强制；v5 缺字段回退开启；非法值回退开启"
@@ -3600,7 +3619,7 @@
       : null;
     var chatSkipOk = chatSkipNeeds && chatSkipWrite.ok && Boolean(chatSkipUndo && chatSkipUndo.ok);
     push(
-      "S6.1 对话直接写入与撤销",
+      "对话直接写入与撤销",
       chatSkipOk,
       chatSkipOk
         ? "关闭聊天确认后可直接追加 user/bot 消息，并通过 messages-remove 整轮回滚"
@@ -3662,7 +3681,7 @@
     } else {
       scrollDetail = "未找到 .chat-window，无法验证滚动";
     }
-    push("S6.1 聊天吸底与滚动保持", scrollOk, scrollDetail);
+    push("聊天吸底与滚动保持", scrollOk, scrollDetail);
 
     var messengerPanel = document.getElementById("panel-messenger");
     var messengerText = messengerPanel ? messengerPanel.textContent : "";
@@ -3676,7 +3695,7 @@
       Boolean(document.getElementById("patrolRunBtn")) &&
       rulePlaceholder.indexOf("本月生活费余额低于 300 元") >= 0;
     push(
-      "S6.1 传令鸟定时说明",
+      "传令鸟推送边界说明",
       timerCopyOk,
       timerCopyOk
         ? "规矩区明确标注可触发条件只做手动检查、不自动巡检；群机器人保持「单向 · 手动触发」"
@@ -3810,7 +3829,7 @@
     } catch (err) {
       policyDetail = "冲突策略异常：" + err.message;
     }
-    push("S6.2 同步冲突策略", policyOk, policyDetail);
+    push("同步冲突策略", policyOk, policyDetail);
 
     // S6.2：覆盖前备份可写可读可恢复（读写后还原真实备份，避免影响用户存档）
     var backupOk = false;
@@ -3843,7 +3862,7 @@
         /* 还原失败不影响当前状态 */
       }
     }
-    push("S6.2 覆盖前备份可恢复", backupOk, backupDetail);
+    push("覆盖前备份可恢复", backupOk, backupDetail);
 
     // S6.2：失败状态分类与同步状态字段（400 不重试、5xx/超时可重试、无敏感信息）
     var failureOk = false;
@@ -3894,7 +3913,7 @@
     } catch (err) {
       failureDetail = "失败状态异常：" + err.message;
     }
-    push("S6.2 同步失败状态", failureOk, failureDetail);
+    push("同步失败状态", failureOk, failureDetail);
 
     // S6.3：旧 wecom 推送选择安全回退飞书；下拉只保留飞书/QQ；账目与演示渠道不受影响
     var channelFallbackOk = false;
@@ -3932,7 +3951,7 @@
     } catch (err) {
       channelFallbackDetail = "推送渠道回退异常：" + err.message;
     }
-    push("S6.3 推送渠道回退与下拉", channelFallbackOk, channelFallbackDetail);
+    push("推送渠道回退与下拉", channelFallbackOk, channelFallbackDetail);
 
     // S6.3：QQ 未配置 / 受限说明 / mock 成功 / 凭证失效 / 频控 / 额度错误文案
     var notifyCopyOk = false;
@@ -3979,7 +3998,7 @@
     } catch (err) {
       notifyCopyDetail = "推送文案异常：" + err.message;
     }
-    push("S6.3 QQ 配置与平台错误文案", notifyCopyOk, notifyCopyDetail);
+    push("QQ 配置与平台错误文案", notifyCopyOk, notifyCopyDetail);
 
     // S6.4：微信双向网关卡片、阶段文案与实验性边界
     var wechatUiOk = false;
@@ -4022,7 +4041,7 @@
     } catch (err) {
       wechatUiDetail = "微信网关卡片异常：" + err.message;
     }
-    push("S6.4 微信网关卡片与状态文案", wechatUiOk, wechatUiDetail);
+    push("微信网关卡片与状态文案", wechatUiOk, wechatUiDetail);
 
     // S6.4：网关状态不落主存档、不含 botToken / context_token / 原始用户 ID
     var wechatSafeOk = false;
@@ -4053,7 +4072,7 @@
     } catch (err) {
       wechatSafeDetail = "微信网关脱敏异常：" + err.message;
     }
-    push("S6.4 微信网关脱敏与本地存储", wechatSafeOk, wechatSafeDetail);
+    push("微信网关脱敏与本地存储", wechatSafeOk, wechatSafeDetail);
 
     // S6.5：乐观锁 revision、409 分类、冲突横幅与补存备份
     var lockOk = false;
@@ -4079,7 +4098,7 @@
     } catch (err) {
       lockDetail = "乐观锁自检异常：" + err.message;
     }
-    push("S6.5 乐观锁与冲突处理", lockOk, lockDetail);
+    push("乐观锁与冲突处理", lockOk, lockDetail);
 
     // S6.6：微信受限模型问答的能力边界必须诚实标注
     var wechatAiOk = false;
@@ -4099,7 +4118,7 @@
     } catch (err) {
       wechatAiDetail = "微信问答自检异常：" + err.message;
     }
-    push("S6.6 微信受限模型问答说明", wechatAiOk, wechatAiDetail);
+    push("微信受限模型问答说明", wechatAiOk, wechatAiDetail);
 
     // S7.1：飞书定时推送卡片、共用简报纯函数与「本机调度 / 不补发 / 非 cron」说明
     var scheduleOk = false;
@@ -4140,7 +4159,7 @@
     } catch (err) {
       scheduleDetail = "定时推送自检异常：" + err.message;
     }
-    push("S7.1 飞书定时推送卡片与简报", scheduleOk, scheduleDetail);
+    push("飞书定时推送卡片与简报", scheduleOk, scheduleDetail);
 
     // S7.2：长列表滚动容器、订阅/任务/子步骤录入与删除入口、本月账目口径、NOW 双向跳转
     var listOk = false;
@@ -4177,11 +4196,11 @@
     } catch (err) {
       listDetail = "长列表自检异常：" + err.message;
     }
-    push("S7.2 长列表与订阅任务录入", listOk, listDetail);
+    push("长列表与订阅任务录入", listOk, listDetail);
 
     // S7.3：自定义分类 / 补记日期与月份浏览 / 任务折叠 / 日记自定义心情 / NOW 星标与传令鸟诚实文案
     var s73Ok = false;
-    var s73Detail = "S7.3 能力不可用";
+    var s73Detail = "能力不可用";
     try {
       var probe73 = clone();
       // 自检用副本：挑一个当前不存在的分类名，避免真实存档已有同名分类时误判失败。
@@ -4212,15 +4231,15 @@
       var messengerText = messengerNode ? String(messengerNode.textContent || "") : "";
       var copy73Ok = messengerText.indexOf("规矩备注与静默时段") >= 0 &&
         messengerText.indexOf("「可触发」当前只支持手动检查") >= 0 &&
-        messengerText.indexOf("静默时段作用于本地早报与 S7.8 自动预警") >= 0 &&
-        messengerText.indexOf("S7.1 已配置的飞书每日定时简报本次仍不读取 DND") >= 0;
+        messengerText.indexOf("静默时段作用于本地早报与自动预警") >= 0 &&
+        messengerText.indexOf("每日定时简报不读取该静默设置") >= 0;
       s73Ok = model73Ok && ui73Ok && copy73Ok;
       s73Detail = "自定义分类=" + model73Ok + " / 补记日期与月份条=" + ui73Ok +
         " / 传令鸟诚实文案=" + copy73Ok + " / NOW 星标=" + Boolean(document.querySelector(".now-star"));
     } catch (err) {
-      s73Detail = "S7.3 自检异常：" + err.message;
+      s73Detail = "自检异常：" + err.message;
     }
-    push("S7.3 自定义分类与补记日期", s73Ok, s73Detail);
+    push("自定义分类与补记日期", s73Ok, s73Detail);
 
     var ok = checks.every(function (check) { return check.pass; });
     var result = { ok: ok, checks: checks, checkedAt: nowIso() };
@@ -4344,6 +4363,10 @@
 
       statusPanel.addEventListener("submit", function (event) {
         if (event.target && event.target.id === "subForm") onSubAdd(event);
+        if (event.target && event.target.id === "budgetForm") {
+          event.preventDefault();
+          onBudgetSave(event.target);
+        }
       });
     }
 

@@ -1,25 +1,44 @@
-# 当前交接：S7.8.5.1 新规则巡检提示位置调整（等待提交）
+# 当前交接：S7.9.1 界面版本号继续清理（含 S7.9 排版与预算，等待提交）
 
 > 每个新 TRAE 对话开始时，先完整阅读 `PROGRESS.md`、本文件和 `campusmate/README.md`。
 
 ## 一句话状态
 
-S1–S7.8.5.1 已完成；S7.7 `a46704e`、S7.8 + S7.8.1 `6a83e03`、S7.8.2 `a914350`、S7.8.4 `13f95e2` 已提交，**S7.8.5 + S7.8.5.1 基于 `13f95e2` 改在工作区未提交**。复跑核心 **387/387**、后端 **328/328**、浏览器 `selfCheck` **43/43**（390×844，无横向溢出，console error 0）。
+S1–S7.9.1 已完成；S7.8.5.1 已提交为 `788d2f2`，**S7.9 基于 `788d2f2` 改在工作区未提交**。复跑核心 **391/391**、后端 **328/328**、浏览器 `selfCheck` **43/43**（1440×900 与 390×844，无横向溢出，console error 0）。
 
 ## 当前基线
 
-- Git 提交基线：`13f95e2`（S7.8.4）；S7.8.5 改动位于工作区，未 `git add` / `commit`；`scripts/qq-listen-openid.cjs` 与各阶段截图仍为未跟踪文件。
-- 存档：单 Key `campusmate_trae_v1_state`，`schemaVersion=6`（S7.8.5 只加前端内存提示，未改 schema / 数据库表 / 依赖）。
+- Git 提交基线：`788d2f2`（S7.8.5.1）；S7.9 改动位于工作区，未 `git add` / `commit`；`scripts/qq-listen-openid.cjs` 与各阶段截图仍为未跟踪文件。
+- 存档：单 Key `campusmate_trae_v1_state`，`schemaVersion=6`（S7.9 未改 schema / 数据库表 / 依赖，只新增 `budget-change` 撤销 op 与前端排版）。
 - 并发控制：服务端单调 `revision`（SQLite `state_meta` 表 / JSON 外层），`PUT /api/state` 走 `baseRevision` 乐观锁，旧 revision 返回 **409**；巡检只读 state，不推进 revision。
 - 真实推送渠道：**飞书 / QQ**；S7.1 定时调度、S7.5 简报规矩、S7.5.1/S7.5.2 解锁逻辑未改动。S7.8 自动巡检只接飞书，QQ / 微信不参与。
-- 微信：真实双向能力只通过传令鸟页「微信双向网关（实验）」卡片，默认关闭；S7.8.5 未改微信 / QQ / 飞书协议、账本分类、日记心情。
+- 微信：真实双向能力只通过传令鸟页「微信双向网关（实验）」卡片，默认关闭；S7.9 未改微信 / QQ / 飞书协议与业务逻辑。
 - 自动化基线：
-  - `node campusmate/scripts/verify-core.cjs` → **387/387 PASS**
+  - `node campusmate/scripts/verify-core.cjs` → **391/391 PASS**
   - `node campusmate/scripts/verify-server.cjs` → **328/328 PASS**
-  - 浏览器 `CM.debug.selfCheck()` → **43/43 PASS**（390 时 scrollWidth=375、innerWidth=390；console error 0、未捕获异常 0）
-- **`js/render.js`、`js/app.js`、`css/styles.css` 变更**：刷新网页（Ctrl+F5）即可；若本机 Node 服务未重启过 S7.8.4，需先重启 `node server/index.js`。
+  - 浏览器 `CM.debug.selfCheck()` → **43/43 PASS**（1440×900 与 390×844：390 时 scrollWidth=375、innerWidth=390；console error 0）
+- **仅 `js/model.js`、`js/render.js`、`js/app.js`、`css/styles.css` 变更**：刷新网页（Ctrl+F5）即可；`server/` 无改动，无需重启 Node。
 
-## S7.8.5 已实现内容（待提交）
+## S7.9 已实现内容（待提交）
+
+1. **月预算编辑**：`model.setMonthlyBudget`（复用 `centsFromYuan`，>0 / 两位小数 / 上限 1,000,000 元，相同返回 unchanged）；状态页 HP 下新增 `#budgetForm` 折叠表单（`#budgetAmount`、`#budgetSaveBtn`、`inputmode="decimal"`）；保存刷新 HP / 本月剩余 / 简报 / 预警评估，`budget-change` 单步撤销。只改当前单一 `monthlyBudgetCents`。
+2. **传令鸟 12 栅格**：`.messenger-grid` 在 ≥1101px 为 12 列（预览 4 / 规矩 8、手动推送 4 / 定时简报 8、微信整行），中屏与 390px 单列；其他页面不受影响。
+3. **信息降噪**：规矩说明合并两段；「每 5 分钟」改为「可设置巡检频率」；频率建议合并一段；静默说明改为普通预警 pending / 高优立即发送 / 日报不读取该静默设置。
+4. **界面去版本编号**：卡片标题、确认开关、后端与同步标题、存档页阶段清单去掉 `Sx.y`；自检面板名称（「聊天确认偏好与存档迁移」「对话直接写入与撤销」「传令鸟推送边界说明」等）与导出文件头（「由 CampusMate 导出功能生成」「-- CampusMate 实验性导出」）也不再带版本号；代码注释与测试编号保留。S7.9.1 继续清理了剩余自检名称与 Markdown/SQL 导出头。
+
+## S7.9 测试结果
+
+- 核心 **391/391**：预算合法更新、0 / 负数 / 三位小数 / 非数字 / 超上限拒绝且原值不变、相同 unchanged、budget-change 撤销、状态页表单渲染；文案改名断言同步更新。
+- 后端 **328/328**（未改服务端）。
+- 浏览器：1440 12 列比例正确，预算 2500.50 保存后 HP 立即刷新；390 无横向溢出；`selfCheck 43/43` × 2；console error 0。
+- 截图（未提交）：`screenshots/s7.9-messenger-1440.png`、`screenshots/s7.9-messenger-390.png`。
+
+## S7.9 修改文件清单
+
+- 修改：`campusmate/js/model.js`、`campusmate/js/render.js`、`campusmate/js/app.js`、`campusmate/css/styles.css`、`campusmate/scripts/verify-core.cjs`、`campusmate/README.md`、`PROGRESS.md`、`HANDOFF.md`
+- 未改：`server/`、`SCHEMA_VERSION`、数据库、依赖、`.env`、`server/data`、QQ / 微信 / 飞书既有逻辑
+
+## S7.8.5 已实现内容（已提交 `788d2f2`）
 
 1. **一次性提示**：巡检 `available && enabled`、飞书已配置、新增规矩识别为 `ready` 时，在规矩表单下方、规矩列表上方显示「新规则会在下一次自动巡检时建立基线；若想立即验证，可点击下方‘立即巡检并推送’。」；`repeatWhileMatched` 开启时追加冷却提醒说明。S7.8.5.1 将提示从自动巡检卡片内移出，避免规则多或结果展开时不在视口。
 2. **关闭与状态**：只有「知道了」按钮，点击清空内存 `app.rules.patrolHint` 并重新 render；不写 localStorage、不升级 schema，刷新不恢复。

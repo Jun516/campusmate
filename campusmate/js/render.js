@@ -426,6 +426,16 @@
                 '<div class="bar-fill ' + d.hpClass + '" style="width:' + d.hpPct.toFixed(2) + '%"></div>' +
               "</div>" +
             "</div>" +
+            '<details class="budget-edit" id="budgetFormWrap">' +
+              '<summary class="mini-btn">修改本月生活费预算</summary>' +
+              '<form class="budget-form" id="budgetForm" autocomplete="off">' +
+                '<label class="form-label" for="budgetAmount">预算金额（元）</label>' +
+                '<input type="text" class="px-input" id="budgetAmount" inputmode="decimal" value="' +
+                  esc((d.budget / 100).toFixed(2)) + '" aria-label="本月生活费预算金额">' +
+                '<button type="submit" class="px-btn" id="budgetSaveBtn">保存预算</button>' +
+              "</form>" +
+              '<p class="card-note">保存后立即影响 HP、本月剩余、每日简报与预警评估；只修改当前单一月预算，可在下方撤销一步。</p>' +
+            "</details>" +
             '<div class="bar-row">' +
               '<div class="bar-label"><span>EXP · 本周学习进度</span>' +
               '<span class="bar-value">' + esc(hours(d.studyHours)) + "h / " + esc(hours(d.weeklyGoal)) + "h</span></div>" +
@@ -1096,8 +1106,8 @@
         (seed.CHANNELS[briefing.channel] || "飞书") + (briefing.silent ? " · 静默仅落库" : " · 允许推送")
       : "尚无早报记录";
 
-    return '<div class="split-grid">' +
-      '<article class="px-card">' +
+    return '<div class="split-grid messenger-grid">' +
+      '<article class="px-card messenger-preview">' +
         cardHead("传令鸟预览", badge("本地渲染 · 不发送", "honest")) +
         '<div class="channel-pills">' + pills + "</div>" +
         '<div class="phone-mock">' +
@@ -1120,12 +1130,10 @@
         "</div>" +
       "</article>" +
 
-      '<article class="px-card">' +
+      '<article class="px-card messenger-rules">' +
         cardHead("规矩备注与静默时段", badge(d.ruleTotal + " 条规矩", d.ruleTotal ? "ok" : "muted")) +
-        '<p class="card-note rule-disclaimer">所有规矩都会先保存原文；能被程序判断的会额外标记「可触发」，其余标记「仅备注」或「识别失败」，原文不会丢。</p>' +
-        '<p class="card-note rule-disclaimer">「可触发」当前只支持手动检查；需要自动巡检时在下方开启「飞书自动巡检」（每 5 分钟，需本机 Node 服务保持运行）。' +
-          "可触发条件目前只覆盖本月预算剩余、今日支出、本月支出、未来 N 天内订阅扣费。</p>" +
-        '<p class="card-note rule-disclaimer">启用中的规矩原文仍会作为「我的关注」进入每日飞书简报；分类自动学习规则位于「存档设置」。</p>' +
+        '<p class="card-note rule-disclaimer">所有规矩都会先保存原文；能被程序判断的会额外标记「可触发」，其余标记「仅备注」或「识别失败」，原文不会丢。启用中的规矩原文仍会作为「我的关注」进入每日飞书简报。</p>' +
+        '<p class="card-note rule-disclaimer">「可触发」当前只支持手动检查；需要自动巡检时在下方开启「飞书自动巡检」（可设置巡检频率，需本机 Node 服务保持运行）。可触发条件目前只覆盖本月预算剩余、今日支出、本月支出、未来 N 天内订阅扣费。</p>' +
         '<div class="io-actions rule-goto"><button type="button" class="px-btn" data-goto-tab="save">去存档设置看分类规则</button></div>' +
         '<div class="dnd-summary">' +
           '<span class="dnd-block"><span class="dnd-label">静默时段判定</span>' +
@@ -1139,7 +1147,7 @@
           '<input type="time" class="px-input dnd-input" id="dndEnd" value="' + esc(state.messenger.dnd.end) + '" aria-label="静默结束时间">' +
           '<button type="submit" class="px-btn" id="dndSaveBtn">保存静默时段</button>' +
         "</form>" +
-        '<p class="card-note">静默时段作用于本地早报与 S7.8 自动预警：普通预警在静默期内只记 pending、不发送；高优预警在静默期内仍立即发送。S7.1 已配置的飞书每日定时简报本次仍不读取 DND，避免改动已验收的日报调度。跨零点的时段同样判定为静默，起止相同视为不静默。</p>' +
+        '<p class="card-note">静默时段作用于本地早报与自动预警：普通预警在静默期内只记 pending、不发送；高优预警仍立即发送。每日定时简报不读取该静默设置。跨零点同样判定为静默，起止相同视为不静默。</p>' +
         '<form class="rule-add-form" id="ruleForm" autocomplete="off">' +
           '<input type="text" class="px-input" id="ruleText" maxlength="' + seed.RULE_TEXT_MAX +
             '" placeholder="新增规矩，例：本月生活费余额低于 300 元时高优提醒" aria-label="新增规矩">' +
@@ -1163,7 +1171,7 @@
           '<span class="alert-count">可触发 ' + readyCount + " / 共 " + state.messenger.rules.length + " 条</span></div>" +
         ruleResultHtml +
         '<div class="patrol-block" id="alertPatrolBlock">' +
-          '<div class="patrol-head"><span class="patrol-title">S7.8 · 飞书自动巡检</span>' + patrolBadge + "</div>" +
+          '<div class="patrol-head"><span class="patrol-title">飞书自动巡检</span>' + patrolBadge + "</div>" +
           '<p class="card-note">' + esc(patrolHint) + "</p>" +
           '<label class="schedule-check" for="patrolEnabled">' +
             '<input type="checkbox" id="patrolEnabled"' + (patrolUi.enabled ? " checked" : "") +
@@ -1192,8 +1200,7 @@
             '<button type="submit" class="px-btn" id="patrolConfigBtn"' +
               (patrolUi.available && !patrolUi.busy ? "" : " disabled") + ">保存频率设置</button>" +
           "</form>" +
-          '<p class="card-note">关闭时仅在新命中时提醒；开启后条件持续成立也会按冷却重复发送。1 分钟仅建议演示调试，日常建议 30 分钟以上。</p>' +
-          '<p class="card-note">演示调试可设 1 分钟；日常建议 5–30 分钟巡检、30–180 分钟冷却。保存后由服务端返回的最新配置刷新。</p>' +
+          '<p class="card-note">关闭时仅在新命中时提醒；开启后条件持续成立也会按冷却重复发送。演示调试可设 1 分钟，日常建议 5–30 分钟巡检、30–180 分钟冷却；保存后由服务端返回值刷新。</p>' +
           '<p class="patrol-status">最近巡检：' + patrolTime(patrolUi.lastRunAt) +
             " · 最近发送：" + patrolTime(patrolUi.lastSentAt) +
             " · 待发送：" + patrolUi.pendingCount + " 条" +
@@ -1204,8 +1211,8 @@
         '<p class="disabled-hint">新增时原文先保存，AI 只附加可触发条件；识别失败也不会丢原文。新增、启停、删除、重新识别均可撤销，删除二次确认，且不会删除账目、日记或历史消息。</p>' +
       "</article>" +
 
-      '<article class="px-card">' +
-        cardHead("S6 · 群机器人手动推送", badge("单向 · 手动触发", "honest")) +
+      '<article class="px-card messenger-manual">' +
+        cardHead("群机器人手动推送", badge("单向 · 手动触发", "honest")) +
         '<p class="card-note">飞书自定义机器人 / QQ 官方机器人单向推送。Webhook、签名密钥与 QQ AppSecret 只存在服务端 .env，前端只能看到是否已配置。</p>' +
         '<div class="notify-row">' +
           '<label class="form-label" for="notifyChannel">推送渠道</label>' +
@@ -1222,8 +1229,8 @@
         '<p class="disabled-hint" id="notifyHint">' + esc(notifyHint) + "</p>" +
       "</article>" +
 
-      '<article class="px-card" id="notifyScheduleCard">' +
-        cardHead("S7.1 · 定时主动推送 · 飞书", badge(scheduleStatusText(scheduleUi),
+      '<article class="px-card messenger-schedule" id="notifyScheduleCard">' +
+        cardHead("每日定时简报 · 飞书", badge(scheduleStatusText(scheduleUi),
           scheduleUi.enabled && scheduleUi.feishuConfigured ? "ok" : "muted")) +
         '<p class="card-note">只做飞书每日简报：到点由本机 Node 后端生成并发送一次。QQ 仍为手动推送，微信网关不做定时主动推送。</p>' +
         '<div class="schedule-row">' +
@@ -1269,7 +1276,7 @@
         '<p class="disabled-hint" id="scheduleHint">' + esc(scheduleHintText(scheduleUi)) + "</p>" +
       "</article>" +
 
-      '<article class="px-card span-all" id="wechatGatewayCard">' +
+      '<article class="px-card span-all messenger-wechat" id="wechatGatewayCard">' +
         cardHead("微信双向网关（实验）", badge("仅本机 · 实验性", "honest")) +
         '<p class="card-note" id="wechatCardNote">' + esc(WECHAT_CARD_NOTE) + "</p>" +
         '<div class="wechat-status-row">' +
@@ -1583,7 +1590,7 @@
       '<div class="pref-block">' +
         '<label class="pref-label" for="prefChatConfirm">' +
           '<input type="checkbox" id="prefChatConfirm"' + (chatPref ? " checked" : "") + ">" +
-          "<span>普通对话写入前确认（S6.1 独立开关）</span>" +
+          "<span>普通对话写入前确认</span>" +
         "</label>" +
         '<p class="pref-hint">关闭后普通问答（本地规则或大模型普通回复）直接追加 user/bot 消息并可撤销；大模型记账建议、小票、删除与导入仍强制确认。仅在「统一确认偏好」开启时生效。</p>' +
       "</div>" +
@@ -1606,7 +1613,7 @@
         "</div>" +
       "</div>" +
       '<div class="io-block s5-block">' +
-        '<div class="briefing-head"><span class="briefing-title">S5 · 本地后端与导出</span>' +
+        '<div class="briefing-head"><span class="briefing-title">本地后端与导出</span>' +
           badge("实验性 · 不接外部推送", "honest") + "</div>" +
         '<p class="io-hint">导出内容由浏览器本地生成，双击 index.html（file://）同样可用；本地后端只监听 127.0.0.1，' +
           "不接真实 OCR、大模型或第三方推送，也不会发起出站网络请求。</p>" +
@@ -1629,7 +1636,7 @@
         "</details>" +
       "</div>" +
       '<div class="io-block s6-block">' +
-        '<div class="briefing-head"><span class="briefing-title">S6 · 状态同步与真实能力</span>' +
+        '<div class="briefing-head"><span class="briefing-title">状态同步与真实能力</span>' +
           badge(syncModeText, syncActive ? "ok" : "muted") + "</div>" +
         '<p class="io-hint">' + esc(syncHint) + "</p>" +
         syncNotices +
@@ -1657,12 +1664,12 @@
       "</div>" +
       renderSelfCheck(ctx && ctx.selfCheck) +
       '<div class="scope-list">' +
-        "<div><b>S1 已完成：</b>掌机外壳、三皮肤/三档位、五页结构、单 Key 存储、损坏备份、自检。</div>" +
-        "<div><b>S2 已完成：</b>自然语言确认卡、手动记账、小票模拟、A/B/Y 快捷与撤销、任务勾选与拆解、XP 幂等与每日上限。</div>" +
-        "<div><b>S3 已完成：</b>今日冒险摘要（派生）、NOW 纸条编辑落库、手动日记增删、长期规矩增删启停、统一确认与撤销复用。</div>" +
-        "<div><b>S4 已完成：</b>传令鸟早报落库与按日去重、静默时段判定、渠道切换、本地规则问答、订阅待确认账单、导入分流与旧档位恢复。</div>" +
-        "<div><b>S5 已完成：</b>可选本地后端骨架与 .env.example、Markdown/SQLite 导出、实验性 Webhook 载荷（仅本地预览，不接真实推送）。</div>" +
-        "<div><b>S6 已完成：</b>SQLite 状态同步（覆盖前留 10 版备份）、大模型问答代理（失败回退本地）、小票视觉 OCR（草稿进确认卡）、飞书/QQ 单向手动推送、修正分类后的记账规则学习。</div>" +
+        "<div><b>掌机外壳与基础存档：</b>三皮肤/三档位、五页结构、单 Key 存储、损坏备份、自检。</div>" +
+        "<div><b>日常记录：</b>自然语言确认卡、手动记账、小票模拟、A/B/Y 快捷与撤销、任务勾选与拆解、XP 幂等与每日上限。</div>" +
+        "<div><b>游戏化与长期规矩：</b>今日冒险摘要（派生）、NOW 纸条编辑落库、手动日记增删、长期规矩增删启停、统一确认与撤销复用。</div>" +
+        "<div><b>传令鸟：</b>早报落库与按日去重、静默时段判定、渠道切换、本地规则问答、订阅待确认账单、导入分流与旧档位恢复。</div>" +
+        "<div><b>本地后端与导出：</b>可选本地后端骨架与 .env.example、Markdown/SQLite 导出、实验性 Webhook 载荷（仅本地预览，不接真实推送）。</div>" +
+        "<div><b>状态同步与真实能力：</b>SQLite 状态同步（覆盖前留 10 版备份）、大模型问答代理（失败回退本地）、小票视觉 OCR（草稿进确认卡）、飞书/QQ 单向手动推送、修正分类后的记账规则学习。</div>" +
       "</div>" +
     "</article>";
   }

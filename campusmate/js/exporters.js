@@ -275,7 +275,7 @@
 
     lines.push("---");
     lines.push("");
-    lines.push("由 CampusMate S5 导出功能生成（客户端纯本地生成，无网络请求）。");
+    lines.push("由 CampusMate 导出功能生成（客户端纯本地生成，无网络请求）。");
     lines.push("");
 
     return lines.join("\n");
@@ -298,7 +298,7 @@
     var generatedAt = options.generatedAt || new Date().toISOString();
     var lines = [];
 
-    lines.push("-- CampusMate S5 实验性导出：SQLite 建库脚本");
+    lines.push("-- CampusMate 实验性导出：SQLite 建库脚本");
     lines.push("-- 生成时间：" + stamp(generatedAt) + " · schemaVersion v" + (s.schemaVersion || "未知"));
     lines.push("-- 金额字段统一为整数分（_cents INTEGER），日期字段为 ISO 字符串（TEXT）。");
     lines.push("-- 用法：sqlite3 campusmate.sqlite3 < campusmate-export.sql");

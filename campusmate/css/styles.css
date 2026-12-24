@@ -3168,3 +3168,37 @@ ul { margin: 0; padding: 0; list-style: none; }
   .patrol-newhint { flex-direction: column; align-items: stretch; }
   .patrol-newhint .mini-btn { align-self: flex-end; }
 }
+
+/* ---------- 传令鸟响应式排版 + 本月预算编辑 ---------- */
+.messenger-grid { grid-template-columns: minmax(0, 1fr); }
+.messenger-grid .span-left,
+.messenger-grid .span-right { grid-column: auto; }
+@media (min-width: 1101px) {
+  .messenger-grid { grid-template-columns: repeat(12, minmax(0, 1fr)); }
+  .messenger-grid .messenger-preview { grid-column: span 4; }
+  .messenger-grid .messenger-rules { grid-column: span 8; }
+  .messenger-grid .messenger-manual { grid-column: span 4; }
+  .messenger-grid .messenger-schedule { grid-column: span 8; }
+  .messenger-grid .messenger-wechat { grid-column: 1 / -1; }
+}
+
+.budget-edit { margin: 8px 0 10px; }
+.budget-edit > summary {
+  display: inline-block;
+  cursor: pointer;
+  list-style: none;
+}
+.budget-edit > summary::-webkit-details-marker { display: none; }
+.budget-form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin-top: 8px;
+}
+.budget-form .px-input { flex: 0 1 140px; min-width: 0; }
+.budget-form .form-label { font-size: 12px; opacity: 0.8; }
+@media (max-width: 560px) {
+  .budget-form .px-input,
+  .budget-form .px-btn { flex: 1 1 100%; }
+}

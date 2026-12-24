@@ -752,7 +752,27 @@
     return clockMinutes(value) !== null;
   }
 
-  // S7.8.2：巡检间隔 / 冷却必须是 1–1440 的整数分钟；非法返回 null。
+  // 本月生活费预算：复用 centsFromYuan；必须 > 0、最多两位小数、上限 1,000,000 元。
+  function setMonthlyBudget(state, yuan) {
+    if (!state || !state.finance) return fail("存档缺少财务数据");
+    var cents = centsFromYuan(yuan);
+    if (cents === null) return fail("预算必须是大于 0 的金额，最多两位小数");
+    if (cents <= 0) return fail("预算必须大于 0 元");
+    if (cents > 100000000) return fail("预算不能超过 1,000,000 元");
+    var prev = Number(state.finance.monthlyBudgetCents) || 0;
+    if (cents === prev) return { ok: true, unchanged: true, prev: prev, budgetCents: cents };
+    state.finance.monthlyBudgetCents = cents;
+    return { ok: true, unchanged: false, prev: prev, budgetCents: cents };
+  }
+
+  function revertBudget(state, prevCents) {
+    if (!state || !state.finance) return fail("存档缺少财务数据");
+    var prev = Number(prevCents);
+    if (!Number.isInteger(prev) || prev <= 0) return fail("预算撤销数据无效");
+    state.finance.monthlyBudgetCents = prev;
+    return { ok: true, budgetCents: prev };
+  }
+
   function parsePatrolMinutes(value) {
     var text = typeof value === "number" ? String(value) : (typeof value === "string" ? value.trim() : "");
     if (!/^\d+$/.test(text)) return null;
@@ -1562,6 +1582,8 @@
         result = revertRuleParseResult(state, op.id, op.prev);
       } else if (op.kind === "dnd-change") {
         result = revertDnd(state, op.prev);
+      } else if (op.kind === "budget-change") {
+        result = revertBudget(state, op.prevCents);
       } else if (op.kind === "learned-rule-toggle") {
         result = setLearnedRuleEnabled(state, op.id, op.prev);
       } else if (op.kind === "learned-rule-remove") {
@@ -1638,6 +1660,7 @@
     validateAlertRuleDraft: validateAlertRuleDraft,
     setRuleParseResult: setRuleParseResult,
     setDnd: setDnd,
+    setMonthlyBudget: setMonthlyBudget,
     isValidClock: isValidClock,
     parsePatrolMinutes: parsePatrolMinutes,
     revertRuleParseResult: revertRuleParseResult,
