@@ -1540,3 +1540,80 @@
 
 - 修改：`campusmate/js/render.js`、`campusmate/css/styles.css`、`campusmate/scripts/verify-core.cjs`、`campusmate/README.md`、`PROGRESS.md`、`HANDOFF.md`
 - 未改：服务端巡检逻辑 / 调度 / 冷却 / DND / 飞书发送、`parser.js`、`sync.js` 的 `receiptOcr`、`/api/ai/receipt-ocr`、`SCHEMA_VERSION`、数据库、依赖、`.env`、`server/data`
+
+---
+
+## S8.1 本机集成配置中心（网页写入 .env）
+
+### 产品形态
+
+- 存档设置页新增「集成配置」卡片，按模型 API、飞书机器人、QQ 机器人、微信网关四个分组填写；每组显示「已配置 / 未配置 / 需重启生效」状态。
+- 传令鸟卡片新增上下文入口：「配置模型 API」「配置飞书」「配置 QQ」「配置微信」，点击后切换到存档设置页、滚动并高亮对应分组，不复制多份密钥表单。
+- 密钥字段使用 `password` 输入框，不预填明文；留空表示保留原值，只有显式点击「清除」才在保存时清空。
+- 后端不可用或 `file://` 静态打开时只显示「需启动本机 Node 服务后才能写入 .env」，不写 localStorage 冒充已保存。
+
+### 服务端
+
+- 新增零依赖模块 `campusmate/server/integration-config.js`：GET 返回脱敏状态（`hasApiKey / hasWebhook / hasSecret / hasAppSecret` 与非敏感字段），PUT 按 `{ group, values, clear }` 保存。
+- 白名单 key 限定为 11 个 `CAMPUSMATE_*` 配置项，禁止修改 `HOST / PORT / LOCAL_TOKEN / DATA_DIR`。
+- 校验 URL、飞书官方域名、http 仅本机、布尔值 1/0/true/false、禁止换行与未知字段；任一非法返回 400 且不写文件。
+- 保留原注释、空行、未知 key 与顺序；临时文件 + rename 原子替换，Windows 瞬时 EPERM/EBUSY/EACCES 有限重试；只管理 `campusmate/.env`。
+- `GET / PUT /api/integrations/config` 经过现有 `X-CampusMate-Token` 中间件，并限制回环访问；保存成功返回 `{ ok: true, restartRequired: true }`，不自动重启。
+
+### 测试与验收
+
+- `node campusmate/scripts/verify-core.cjs` → **399/399 PASS**（四分组与四个上下文入口、password 不含真实值、三种状态徽章、失败中文错误与重启说明、后端不可用降级、配置不进入 normalize 后 state）。
+- `node campusmate/scripts/verify-server.cjs` → **337/337 PASS**（临时 envFile：GET 不泄露密钥、新增/更新保留注释与未知 key、空密钥保留、显式 clear 才删除、非法 URL/换行/非白名单/非官方域名拒绝且文件不变、parseEnvFile 回读、非回环 403、Token 中间件 401）。
+- 无头 Chrome 1440×900 / 390×844：四分组与 5 个上下文入口存在，密钥输入框无值，`selfCheck 44/44`，console error 0；390 下 `innerWidth 390 / document.scrollWidth 390`，表单单列、按钮换行、无横向溢出；上下文跳转后存档页激活且目标分组高亮。
+- 截图（未跟踪、不提交）：`screenshots/s8.1-integration-1440.png`、`screenshots/s8.1-jump-1440.png`、`screenshots/s8.1-integration-390.png`。
+- `git diff --check` → 退出码 0。
+
+### 修改文件（S8.1）
+
+- 新增：`campusmate/server/integration-config.js`
+- 修改：`campusmate/server/index.js`、`campusmate/js/sync.js`、`campusmate/js/render.js`、`campusmate/js/app.js`、`campusmate/css/styles.css`、`campusmate/scripts/verify-core.cjs`、`campusmate/scripts/verify-server.cjs`、`campusmate/.env.example`、`campusmate/README.md`、`PROGRESS.md`、`HANDOFF.md`
+- 未改：`SCHEMA_VERSION`、数据库表结构、QQ / 微信 / 飞书发送逻辑、现有巡检规则与调度器；未执行 Git add / commit。
+
+### 已知限制
+
+- 网页配置仅本机自部署可用，不支持公网多租户；保存后必须手动重启 Node 进程才生效。
+- 当前进程仍使用旧配置，因此页面会持续提示重启；重启后 `pendingRestart` 才会消失。
+- 上级目录 `.env` 不在本配置中心管理范围内。
+
+---
+
+## S8.1.1 集成配置「清除后又输入新值」状态冲突修正
+
+### 问题
+
+点击密钥字段「清除」后，clear 标记会一直保留；如果用户又在密码框输入新值，保存时服务端先应用 values 再应用 clear，同一字段的新值会被 clear 覆盖为空。
+
+### 修正
+
+- `campusmate/js/app.js`：savePanel 的 input 委托监听 `data-integration-secret="1"` 输入框；值非空时从 `CM.sync` 的 `clear[group]` 移除该字段，并直接更新当前字段的「清除 / 取消清除」按钮、清空提示与 placeholder；不写 drafts，不整页 render，密码框保持焦点。删空输入不自动重新加入 clear，空值仍表示保留原密钥。
+- `campusmate/js/render.js`：清除态密钥框不再 `disabled`（否则无法重新输入），改为可编辑并提示「保存后将清空，输入新值可取消」；清空提示带稳定 `data-integration-hint-field`，供局部更新。
+- `campusmate/server/integration-config.js`：防御校验——同一字段同时出现在非空 values 与 clear 列表时返回 400「同一字段不能同时填写新值并清除」，且不写 .env。
+- 前端正常交互（输入新值即取消 clear）不会触发该 400，该错误仅用于 API 层防歧义。
+
+### 测试与验收
+
+- `node campusmate/scripts/verify-core.cjs` → **400/400 PASS**（新增：清除态密钥框非禁用、显示取消清除与清空提示）。
+- `node campusmate/scripts/verify-server.cjs` → **338/338 PASS**（新增：同一字段同时传新值与 clear 返回 400 且临时 .env 文件不变）。
+- 无头 Chrome 事件级验证（临时 envFile）：
+  - 点击清除后：`clear=["apiKey"]`、按钮「取消清除」、提示可见、输入框可用；
+  - 输入新值后：`clear=[]`、`drafts.llm` 无 apiKey、按钮恢复「清除」、提示隐藏、placeholder 恢复「已配置，留空表示不修改」、密码框保持焦点；
+  - 保存后：临时 .env 写入新值且没有空的 `CAMPUSMATE_LLM_API_KEY=`，提示重启；console error 0。
+- `git diff --check` → 退出码 0。
+
+### 修改文件（S8.1.1）
+
+- 修改：`campusmate/js/app.js`、`campusmate/js/render.js`、`campusmate/server/integration-config.js`、`campusmate/scripts/verify-core.cjs`、`campusmate/scripts/verify-server.cjs`、`PROGRESS.md`、`HANDOFF.md`
+- 未改：其他配置校验与白名单、SCHEMA_VERSION、数据库、QQ / 微信 / 飞书发送逻辑、巡检规则；未执行 Git 写操作。
+
+---
+
+## S8.1.2 集成配置文档计数与交互说明修正
+
+- `campusmate/README.md`：第 10 节核心断言计数更新为 **400**，后端计数更新为 **338**；测试范围补上「S8.1.1 清除密钥与输入新值冲突处理」；7.16 节补充「点击清除后直接输入新密钥会自动取消清除标记；同一字段不能同时提交非空新值和 clear，后端返回 400」。
+- `PROGRESS.md` 追加本记录；`HANDOFF.md` 已是 400/338，无需重复修改。
+- 未改任何 `.js`、样式、测试或服务端逻辑；未执行 Git 写操作。

@@ -1586,6 +1586,135 @@
     return patrolRequest("POST", "/api/alerts/patrol/reset-dedupe", { confirm: true });
   }
 
+  /* ---------- S8.1 本机集成配置中心（只存脱敏状态与草稿，不存密钥） ---------- */
+  var integrationUi = {
+    loaded: false,
+    busyGroup: "",
+    restartRequired: false,
+    groups: null,
+    // 仅保存非密钥字段的页面草稿，避免重渲染丢失输入；密钥始终只停留在输入框里。
+    drafts: Object.create(null),
+    // 用户显式点击「清除」的字段，保存成功后清空。
+    clear: Object.create(null),
+    notice: { group: "", text: "", tone: "" }
+  };
+
+  function integrationGroupData(group) {
+    return integrationUi.groups && integrationUi.groups[group] ? integrationUi.groups[group] : null;
+  }
+
+  function applyIntegrationConfig(data) {
+    var d = data && typeof data === "object" ? data : {};
+    if (d.groups && typeof d.groups === "object") integrationUi.groups = d.groups;
+    integrationUi.restartRequired = d.restartRequired === true;
+    integrationUi.loaded = true;
+    return integrationUi;
+  }
+
+  function getIntegrationUi() {
+    return {
+      available: Boolean(info.available),
+      loaded: integrationUi.loaded,
+      busyGroup: integrationUi.busyGroup,
+      restartRequired: integrationUi.restartRequired,
+      groups: integrationUi.groups,
+      drafts: integrationUi.drafts,
+      clear: integrationUi.clear,
+      notice: {
+        group: integrationUi.notice.group,
+        text: integrationUi.notice.text,
+        tone: integrationUi.notice.tone
+      }
+    };
+  }
+
+  function setIntegrationNotice(group, text, tone) {
+    integrationUi.notice = {
+      group: String(group == null ? "" : group),
+      text: String(text == null ? "" : text),
+      tone: tone === "ok" || tone === "error" ? tone : ""
+    };
+    return integrationUi.notice;
+  }
+
+  function setIntegrationDraft(group, field, value) {
+    if (!group || !field) return;
+    if (!integrationUi.drafts[group]) integrationUi.drafts[group] = Object.create(null);
+    integrationUi.drafts[group][field] = String(value == null ? "" : value);
+  }
+
+  function setIntegrationClear(group, field, on) {
+    if (!group || !field) return;
+    if (!integrationUi.clear[group]) integrationUi.clear[group] = [];
+    var list = integrationUi.clear[group];
+    var index = list.indexOf(field);
+    if (on && index < 0) list.push(field);
+    if (!on && index >= 0) list.splice(index, 1);
+  }
+
+  function clearIntegrationTransient(group) {
+    var g = group || "";
+    if (g) {
+      delete integrationUi.drafts[g];
+      delete integrationUi.clear[g];
+      return;
+    }
+    integrationUi.drafts = Object.create(null);
+    integrationUi.clear = Object.create(null);
+  }
+
+  function loadIntegrationConfig() {
+    if (!info.available) {
+      integrationUi.loaded = true;
+      return Promise.resolve({
+        ok: false,
+        available: false,
+        status: 0,
+        error: info.lastError || "本地后端不可用：需启动本机 Node 服务后才能写入 .env"
+      });
+    }
+    return request("GET", "/api/integrations/config", undefined, TIMEOUT_DEFAULT).then(function (data) {
+      applyIntegrationConfig(data);
+      return { ok: true, available: true, data: data };
+    }).catch(function (err) {
+      integrationUi.loaded = true;
+      return { ok: false, available: true, status: err.status || 0, error: describeError(err), data: err.data || null };
+    });
+  }
+
+  function saveIntegrationConfig(group, values, clear) {
+    if (!info.available) {
+      return Promise.resolve({
+        ok: false,
+        available: false,
+        status: 0,
+        error: "需启动本机 Node 服务后才能写入 .env"
+      });
+    }
+    integrationUi.busyGroup = String(group || "");
+    return request("PUT", "/api/integrations/config", {
+      group: String(group || ""),
+      values: values && typeof values === "object" ? values : {},
+      clear: Array.isArray(clear) ? clear : []
+    }, TIMEOUT_DEFAULT).then(function (data) {
+      integrationUi.busyGroup = "";
+      applyIntegrationConfig(data);
+      clearIntegrationTransient(group);
+      setIntegrationNotice(group, (data && data.message) ||
+        "已写入 .env。保存后在 Node 终端 Ctrl+C，再运行 node server/index.js；重启后再用现有测试推送。", "ok");
+      return { ok: true, available: true, data: data };
+    }).catch(function (err) {
+      integrationUi.busyGroup = "";
+      return {
+        ok: false,
+        available: true,
+        status: err.status || 0,
+        error: describeError(err),
+        data: err.data || null
+      };
+    });
+  }
+
   function getInfo() {
     return {
       supported: info.supported,
@@ -1696,6 +1825,13 @@
     resetAlertPatrolDedupe: resetAlertPatrolDedupe,
     getAlertPatrolUi: getAlertPatrolUi,
     setAlertPatrolNotice: setAlertPatrolNotice,
+    loadIntegrationConfig: loadIntegrationConfig,
+    saveIntegrationConfig: saveIntegrationConfig,
+    getIntegrationUi: getIntegrationUi,
+    setIntegrationNotice: setIntegrationNotice,
+    setIntegrationDraft: setIntegrationDraft,
+    setIntegrationClear: setIntegrationClear,
+    integrationGroupData: integrationGroupData,
     getInfo: getInfo,
     _configure: configureTest
   };

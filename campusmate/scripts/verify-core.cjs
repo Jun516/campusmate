@@ -2932,6 +2932,100 @@ assert(
     'S7.9.2 道具账本页小票识别入口已下线，历史 receipt 来源仍正常展示'
   );
 
+  /* ---------- S8.1 本机集成配置中心渲染断言 ---------- */
+  const integrationGroups = {
+    llm: { configured: true, pendingRestart: false, baseUrl: 'https://api.deepseek.com/v1', model: 'deepseek-chat', visionModel: '', hasApiKey: true },
+    feishu: { configured: false, pendingRestart: true, hasWebhook: true, hasSecret: false },
+    qq: { configured: false, pendingRestart: false, appId: '1024', groupOpenId: '', hasAppSecret: true },
+    wechat: { configured: false, pendingRestart: false, enabled: false, baseUrl: 'https://ilinkai.weixin.qq.com' }
+  };
+  const integrationCtx = {
+    ruleUi: { busy: false, busyId: '', results: null },
+    integrationUi: {
+      available: true, loaded: true, busyGroup: '', restartRequired: true,
+      groups: integrationGroups, drafts: {}, clear: {},
+      notice: { group: 'feishu', text: '保存失败：飞书 Webhook 域名非法', tone: 'error' }
+    }
+  };
+  const integrationState = freshState();
+  CM.render.renderAll(integrationState, integrationCtx);
+  const integrationSaveHtml = fakePanels['panel-save'].innerHTML;
+  const integrationMessengerHtml = fakePanels['panel-messenger'].innerHTML;
+  const integrationAllHtml = integrationSaveHtml + integrationMessengerHtml;
+  assert(
+    CM.render.INTEGRATION_ORDER.length === 4 &&
+      CM.render.INTEGRATION_ORDER.every(function (group) {
+        return integrationSaveHtml.indexOf('data-integration-group="' + group + '"') >= 0;
+      }) &&
+      ['llm', 'feishu', 'qq', 'wechat'].every(function (group) {
+        return integrationAllHtml.indexOf('data-integration-goto="' + group + '"') >= 0;
+      }),
+    'S8.1 集成配置渲染四个分组，并在传令鸟卡片提供四个上下文跳转入口'
+  );
+  const passwordTags = integrationSaveHtml.match(/<input[^>]*type="password"[^>]*>/g) || [];
+  assert(
+    passwordTags.length >= 4 &&
+      passwordTags.every(function (tag) { return tag.indexOf('value=') < 0; }) &&
+      integrationSaveHtml.indexOf('已配置，留空表示不修改') >= 0 &&
+      integrationSaveHtml.indexOf('未配置') >= 0 &&
+      integrationSaveHtml.indexOf('保存本组配置') >= 0,
+    'S8.1 密钥输入框为 password 且不含真实值，占位文案区分已配置 / 未配置'
+  );
+  assert(
+    integrationSaveHtml.indexOf('>已配置<') >= 0 &&
+      integrationSaveHtml.indexOf('>需重启生效<') >= 0 &&
+      integrationSaveHtml.indexOf('>未配置<') >= 0,
+    'S8.1 分组状态显示已配置 / 需重启生效 / 未配置'
+  );
+  assert(
+    integrationSaveHtml.indexOf('保存失败：飞书 Webhook 域名非法') >= 0 &&
+      integrationSaveHtml.indexOf('is-error') >= 0 &&
+      CM.render.INTEGRATION_RESTART_NOTE.indexOf('Ctrl+C') >= 0 &&
+      CM.render.INTEGRATION_RESTART_NOTE.indexOf('node server/index.js') >= 0 &&
+      integrationSaveHtml.indexOf('target="_blank"') >= 0 &&
+      integrationSaveHtml.indexOf('rel="noopener noreferrer"') >= 0,
+    'S8.1 保存失败展示服务端中文错误，重启说明与官方引导链接存在'
+  );
+
+  CM.render.renderAll(freshState(), {
+    ruleUi: { busy: false, busyId: '', results: null },
+    integrationUi: {
+      available: true, loaded: true, busyGroup: '', restartRequired: false,
+      groups: integrationGroups, drafts: {}, clear: { llm: ['apiKey'] },
+      notice: { group: '', text: '', tone: '' }
+    }
+  });
+  const clearedSecretHtml = fakePanels['panel-save'].innerHTML;
+  const clearedSecretTag = /<input[^>]*id="integration-llm-apiKey"[^>]*>/.exec(clearedSecretHtml);
+  assert(
+    Boolean(clearedSecretTag) && clearedSecretTag[0].indexOf('disabled') < 0 &&
+      clearedSecretHtml.indexOf('placeholder="保存后将清空，输入新值可取消"') >= 0 &&
+      clearedSecretHtml.indexOf('>取消清除<') >= 0 &&
+      clearedSecretHtml.indexOf('data-integration-hint-field="apiKey">保存后将清空该字段<') >= 0,
+    'S8.1.1 清除态密钥框仍可输入（非禁用），并显示取消清除与清空提示'
+  );
+
+  CM.render.renderAll(freshState(), {
+    ruleUi: { busy: false, busyId: '', results: null },
+    integrationUi: { available: false, loaded: true, groups: null, drafts: {}, clear: {}, notice: { group: '', text: '', tone: '' } }
+  });
+  const integrationOfflineHtml = fakePanels['panel-save'].innerHTML;
+  assert(
+    integrationOfflineHtml.indexOf('需启动本机 Node 服务后才能写入 .env') >= 0 &&
+      integrationOfflineHtml.indexOf('不会把配置写进 localStorage 冒充已保存') >= 0 &&
+      integrationOfflineHtml.indexOf('data-integration-group=') < 0,
+    'S8.1 后端不可用时显示 .env 写入降级提示，不渲染表单也不写 localStorage'
+  );
+
+  const leakState = freshState();
+  leakState.integrationConfig = { apiKey: 'sk-should-not-persist', webhook: 'https://open.feishu.cn/secret' };
+  const leakNorm = CM.storage.normalize(leakState);
+  assert(
+    !Object.prototype.hasOwnProperty.call(leakNorm.state, 'integrationConfig') &&
+      JSON.stringify(leakNorm.state).indexOf('sk-should-not-persist') < 0,
+    'S8.1 集成配置不进入 normalize 后的业务 state'
+  );
+
   console.log(`\n${passed} assertions passed`);
 })().catch((err) => {
   console.error('FAILED', err && err.stack ? err.stack : err);

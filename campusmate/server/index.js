@@ -30,6 +30,7 @@ const notify = require("./notify.js");
 const { createWechatGateway } = require("./wechat-gateway.js");
 const { createPushScheduler } = require("./push-scheduler.js");
 const { createAlertPatrol } = require("./alert-patrol.js");
+const { createIntegrationConfig } = require("./integration-config.js");
 
 const MIME = {
   ".html": "text/html; charset=utf-8",
@@ -308,6 +309,8 @@ function healthPayload(cfg, store, wechat) {
       "GET /api/health",
       "GET /api/state",
       "PUT /api/state",
+      "GET /api/integrations/config",
+      "PUT /api/integrations/config",
       "POST /api/ai/chat",
       "POST /api/ai/alert-rule/parse",
       "POST /api/ai/receipt-ocr",
@@ -342,6 +345,8 @@ function channelOf(body) {
 }
 
 function createHandler(cfg, store, wechat, scheduler, patrol) {
+  // S8.1：集成配置中心只读写 campusmate/.env；测试可注入临时 envFile。
+  const integration = createIntegrationConfig({ envFile: cfg.integrationEnvFile });
   return function handler(req, res) {
     let pathname = "/";
     try {
@@ -363,6 +368,31 @@ function createHandler(cfg, store, wechat, scheduler, patrol) {
     if (pathname.startsWith("/api/")) {
       if (!requireToken(cfg, req)) {
         sendJson(res, 401, { ok: false, error: "缺少或错误的 X-CampusMate-Token（见 .env.example）" });
+        return;
+      }
+
+      if (pathname === "/api/integrations/config") {
+        // 只允许本机回环访问：配置中心会写入 .env，不能暴露给局域网。
+        if (!isLoopback(req)) {
+          sendJson(res, 403, { ok: false, error: "集成配置接口只允许本机回环访问" });
+          return;
+        }
+        if (req.method === "GET" || req.method === "HEAD") {
+          sendJson(res, 200, integration.get());
+          return;
+        }
+        if (req.method !== "PUT") {
+          sendJson(res, 405, { ok: false, error: "只接受 GET / PUT" }, { Allow: "GET, PUT" });
+          return;
+        }
+        readJsonBody(req, cfg.bodyLimit).then((body) => {
+          try {
+            const result = integration.update(body);
+            sendJson(res, result.status, result.data);
+          } catch (err) {
+            sendJson(res, err.status || 500, { ok: false, error: err.message });
+          }
+        }).catch((err) => sendJson(res, err.status || 500, { ok: false, error: err.message }));
         return;
       }
 

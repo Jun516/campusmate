@@ -1115,7 +1115,8 @@
         cardHead("规矩备注与静默时段", badge(d.ruleTotal + " 条规矩", d.ruleTotal ? "ok" : "muted")) +
         '<p class="card-note rule-disclaimer">所有规矩都会先保存原文；能被程序判断的会额外标记「可触发」，其余标记「仅备注」或「识别失败」，原文不会丢。启用中的规矩原文仍会作为「我的关注」进入每日飞书简报。</p>' +
         '<p class="card-note rule-disclaimer">「可触发」当前只支持手动检查；需要自动巡检时在下方开启「飞书自动巡检」（可设置巡检频率，需本机 Node 服务保持运行）。可触发条件目前只覆盖本月预算剩余、今日支出、本月支出、未来 N 天内订阅扣费。</p>' +
-        '<div class="io-actions rule-goto"><button type="button" class="px-btn" data-goto-tab="save">去存档设置看分类规则</button></div>' +
+        '<div class="io-actions rule-goto"><button type="button" class="px-btn" data-goto-tab="save">去存档设置看分类规则</button>' +
+          integrationJumpButton("llm") + "</div>" +
         '<div class="dnd-summary">' +
           '<span class="dnd-block"><span class="dnd-label">静默时段判定</span>' +
             '<span class="dnd-time">' + esc(state.messenger.dnd.start) + " — " + esc(state.messenger.dnd.end) + "</span></span>" +
@@ -1195,6 +1196,7 @@
       '<article class="px-card messenger-manual">' +
         cardHead("群机器人手动推送", badge("单向 · 手动触发", "honest")) +
         '<p class="card-note">飞书自定义机器人 / QQ 官方机器人单向推送。Webhook、签名密钥与 QQ AppSecret 只存在服务端 .env，前端只能看到是否已配置。</p>' +
+        '<div class="io-actions integration-entries">' + integrationJumpButtons(["feishu", "qq"]) + "</div>" +
         '<div class="notify-row">' +
           '<label class="form-label" for="notifyChannel">推送渠道</label>' +
           '<select class="px-select" id="notifyChannel" aria-label="选择推送渠道">' +
@@ -1255,11 +1257,13 @@
             esc(scheduleUi.lastErrorMessage || "已脱敏，不包含 Webhook 或密钥") + "</p>"
           : "") +
         '<p class="disabled-hint" id="scheduleHint">' + esc(scheduleHintText(scheduleUi)) + "</p>" +
+        '<div class="io-actions integration-entries">' + integrationJumpButton("feishu") + "</div>" +
       "</article>" +
 
       '<article class="px-card span-all messenger-wechat" id="wechatGatewayCard">' +
         cardHead("微信双向网关（实验）", badge("仅本机 · 实验性", "honest")) +
         '<p class="card-note" id="wechatCardNote">' + esc(WECHAT_CARD_NOTE) + "</p>" +
+        '<div class="io-actions integration-entries">' + integrationJumpButton("wechat") + "</div>" +
         '<div class="wechat-status-row">' +
           '<span class="wechat-status-item">运行阶段 ' +
             badge(wechatPhaseLabel(wechatUi.phase), wechatUi.phase === "polling" ? "ok" :
@@ -1373,6 +1377,232 @@
       : "已保留最新待保存内容，可立即重试；") + "本地存档未被修改。";
     view.badge = syncInfo.nextRetryAt ? "自动重试中" : "可立即重试";
     return view;
+  }
+
+  /* ---------- S8.1 本机集成配置中心（只渲染脱敏状态，不接触密钥值） ---------- */
+
+  var INTEGRATION_ORDER = ["llm", "feishu", "qq", "wechat"];
+  var INTEGRATION_LABELS = {
+    llm: "模型 API",
+    feishu: "飞书机器人",
+    qq: "QQ 机器人",
+    wechat: "微信网关"
+  };
+  var INTEGRATION_ENTRY_LABELS = {
+    llm: "配置模型 API",
+    feishu: "配置飞书",
+    qq: "配置 QQ",
+    wechat: "配置微信"
+  };
+  var INTEGRATION_DOCS = {
+    llm: [
+      { href: "https://api-docs.deepseek.com/zh-cn/quick_start/your_first_api_call.md", text: "DeepSeek 快速开始" },
+      { href: "https://platform.deepseek.com/api_keys", text: "获取 API Key" }
+    ],
+    feishu: [
+      { href: "https://open.larkoffice.com/document/client-docs/bot-v3/add-custom-bot?lang=zh-CN", text: "飞书自定义机器人文档" }
+    ],
+    qq: [
+      { href: "https://bot.q.qq.com/wiki/develop/api-v2/", text: "QQ 机器人开放文档" }
+    ],
+    wechat: []
+  };
+  var INTEGRATION_UNAVAILABLE_NOTE = "需启动本机 Node 服务后才能写入 .env";
+  var INTEGRATION_RESTART_NOTE = "保存后在 Node 终端 Ctrl+C，再运行 node server/index.js；重启后再用现有测试推送。";
+
+  function integrationStatus(data) {
+    if (data && data.pendingRestart) return { text: "需重启生效", tone: "warn" };
+    if (data && data.configured) return { text: "已配置", tone: "ok" };
+    return { text: "未配置", tone: "muted" };
+  }
+
+  function integrationJumpButton(key, label) {
+    return '<button type="button" class="mini-btn integration-jump" data-integration-goto="' +
+      esc(key) + '">' + esc(label || INTEGRATION_ENTRY_LABELS[key] || "打开配置") + "</button>";
+  }
+
+  function integrationJumpButtons(keys) {
+    return (Array.isArray(keys) ? keys : INTEGRATION_ORDER).map(function (key) {
+      return integrationJumpButton(key);
+    }).join("");
+  }
+
+  function integrationDocsHtml(group) {
+    var docs = INTEGRATION_DOCS[group] || [];
+    var links = docs.map(function (doc) {
+      return '<a href="' + esc(doc.href) + '" target="_blank" rel="noopener noreferrer">' + esc(doc.text) + "</a>";
+    }).join(" · ");
+    var lines = [];
+    if (group === "llm") {
+      lines.push("兼容 OpenAI 的 /chat/completions 服务；也可填写其他兼容服务地址。");
+      lines.push("视觉模型（visionModel）用于小票 OCR，留空则 OCR 不可用。");
+    }
+    if (group === "feishu") {
+      lines.push("安全设置可使用签名或关键词；若使用关键词，请包含 CampusMate。");
+    }
+    if (group === "qq") {
+      lines.push("AppID / AppSecret 来自 QQ 开放平台；group_openid 仍需通过现有一次性监听脚本或官方事件获取，网页不会自动换取。");
+    }
+    if (group === "wechat") {
+      lines.push("这里只配置实验开关与服务地址，不提供非官方申请链接；扫码、配对和 context_token 仍由现有微信网关页面管理，登录态保存在 server/data/wechat-gateway.json。");
+    }
+    return '<p class="io-hint integration-docs">' +
+      (links ? "获取配置：" + links + "。" : "") +
+      esc(lines.join(" ")) + "</p>";
+  }
+
+  function integrationPlaceholder(has, secret) {
+    if (secret) return has ? "已配置，留空表示不修改" : "未配置";
+    return "";
+  }
+
+  function integrationFieldHtml(group, name, label, value, options) {
+    var opts = options || {};
+    var id = "integration-" + group + "-" + name;
+    var cleared = Boolean(opts.cleared);
+    var placeholder = cleared ? "保存后将清空，输入新值可取消" : (opts.placeholder || "");
+    var attrs = ' class="px-input" id="' + id + '" data-integration-field="' + esc(name) + '"';
+    if (opts.secret) {
+      attrs += ' type="password" autocomplete="new-password" data-integration-secret="1"';
+    } else {
+      attrs += ' type="' + esc(opts.type || "text") + '" value="' + esc(value == null ? "" : value) + '"';
+    }
+    attrs += ' placeholder="' + esc(placeholder) + '"';
+    var control = '<input' + attrs + ">";
+    var clearBtn = opts.secret
+      ? '<button type="button" class="mini-btn integration-clear' + (cleared ? " is-cleared" : "") +
+        '" data-integration-clear="' + esc(group) + '" data-integration-clear-field="' + esc(name) +
+        '" aria-pressed="' + (cleared ? "true" : "false") + '">' +
+        (cleared ? "取消清除" : "清除") + "</button>"
+      : "";
+    var clearHint = opts.secret
+      ? '<span class="integration-field-hint" data-integration-hint-field="' + esc(name) + '"' +
+        (cleared ? "" : " hidden") + ">" + (cleared ? "保存后将清空该字段" : "") + "</span>"
+      : "";
+    return '<label class="integration-field" for="' + id + '">' +
+      '<span class="form-label">' + esc(label) + "</span>" +
+      '<span class="integration-control">' + control + clearBtn + "</span>" +
+      clearHint +
+    "</label>";
+  }
+
+  function integrationDraftValue(ui, group, name, fallback) {
+    var drafts = ui && ui.drafts && ui.drafts[group];
+    if (drafts && Object.prototype.hasOwnProperty.call(drafts, name)) return drafts[name];
+    return fallback == null ? "" : fallback;
+  }
+
+  function integrationGroupHtml(group, ui) {
+    var data = ui && ui.groups ? ui.groups[group] : null;
+    var status = integrationStatus(data);
+    var busy = ui && ui.busyGroup === group;
+    var clearedList = (ui && ui.clear && ui.clear[group]) || [];
+    var notice = ui && ui.notice && ui.notice.group === group ? ui.notice : null;
+    var noticeClass = "integration-notice" +
+      (notice && notice.tone === "ok" ? " is-ok" : notice && notice.tone === "error" ? " is-error" : "");
+    var fields = [];
+
+    if (group === "llm") {
+      fields.push(integrationFieldHtml("llm", "baseUrl", "BASE URL",
+        integrationDraftValue(ui, "llm", "baseUrl", data && data.baseUrl),
+        { placeholder: "https://api.deepseek.com/v1" }));
+      fields.push(integrationFieldHtml("llm", "apiKey", "API Key", "",
+        { secret: true, cleared: clearedList.indexOf("apiKey") >= 0,
+          placeholder: integrationPlaceholder(data && data.hasApiKey, true) }));
+      fields.push(integrationFieldHtml("llm", "model", "文本模型",
+        integrationDraftValue(ui, "llm", "model", data && data.model),
+        { placeholder: "deepseek-chat" }));
+      fields.push(integrationFieldHtml("llm", "visionModel", "视觉模型（可选）",
+        integrationDraftValue(ui, "llm", "visionModel", data && data.visionModel),
+        { placeholder: "留空则小票 OCR 不可用" }));
+    }
+
+    if (group === "feishu") {
+      fields.push(integrationFieldHtml("feishu", "webhook", "Webhook", "",
+        { secret: true, cleared: clearedList.indexOf("webhook") >= 0,
+          placeholder: integrationPlaceholder(data && data.hasWebhook, true) }));
+      fields.push(integrationFieldHtml("feishu", "secret", "签名密钥（可选）", "",
+        { secret: true, cleared: clearedList.indexOf("secret") >= 0,
+          placeholder: integrationPlaceholder(data && data.hasSecret, true) }));
+    }
+
+    if (group === "qq") {
+      fields.push(integrationFieldHtml("qq", "appId", "AppID",
+        integrationDraftValue(ui, "qq", "appId", data && data.appId),
+        { placeholder: "来自 QQ 开放平台" }));
+      fields.push(integrationFieldHtml("qq", "appSecret", "AppSecret", "",
+        { secret: true, cleared: clearedList.indexOf("appSecret") >= 0,
+          placeholder: integrationPlaceholder(data && data.hasAppSecret, true) }));
+      fields.push(integrationFieldHtml("qq", "groupOpenId", "群 OpenID",
+        integrationDraftValue(ui, "qq", "groupOpenId", data && data.groupOpenId),
+        { placeholder: "group_openid（需现有监听脚本或官方事件获取）" }));
+    }
+
+    if (group === "wechat") {
+      fields.push('<label class="schedule-check integration-check" for="integration-wechat-enabled">' +
+        '<input type="checkbox" id="integration-wechat-enabled" data-integration-field="enabled"' +
+        (data && data.enabled ? " checked" : "") + ">" +
+        "<span>启用微信 iLink 网关（实验性，默认关闭）</span></label>");
+      fields.push(integrationFieldHtml("wechat", "baseUrl", "服务地址",
+        integrationDraftValue(ui, "wechat", "baseUrl", data && data.baseUrl),
+        { placeholder: "https://ilinkai.weixin.qq.com" }));
+    }
+
+    return '<section class="integration-group" id="integration-' + esc(group) +
+      '" data-integration-group="' + esc(group) + '" aria-label="' + esc(INTEGRATION_LABELS[group]) + '">' +
+      '<div class="integration-head">' +
+        '<span class="integration-title">' + esc(INTEGRATION_LABELS[group]) + "</span>" +
+        badge(status.text, status.tone) +
+      "</div>" +
+      '<form class="integration-form" data-integration-form="' + esc(group) + '" autocomplete="off" novalidate>' +
+        fields.join("") +
+        '<div class="io-actions integration-actions">' +
+          '<button type="submit" class="px-btn primary" data-integration-save="' + esc(group) + '"' +
+            (busy ? " disabled" : "") + ">" + (busy ? "保存中…" : "保存本组配置") + "</button>" +
+          '<span class="io-hint">密钥留空表示保留原值；只有点「清除」才会删除。</span>' +
+        "</div>" +
+      "</form>" +
+      integrationDocsHtml(group) +
+      '<p class="' + noticeClass + '" id="integrationNotice-' + esc(group) + '" role="status"' +
+        (notice && notice.text ? "" : " hidden") + ">" + esc(notice && notice.text ? notice.text : "") + "</p>" +
+    "</section>";
+  }
+
+  function integrationSectionHtml(ui) {
+    var state = ui || {};
+    var available = Boolean(state.available);
+    var globalNotice = state.notice && !state.notice.group && state.notice.text ? state.notice : null;
+    var globalNoticeHtml = globalNotice
+      ? '<p class="integration-notice' + (globalNotice.tone === "error" ? " is-error" : globalNotice.tone === "ok" ? " is-ok" : "") +
+        '" role="status">' + esc(globalNotice.text) + "</p>"
+      : "";
+    var headerBadge = !available ? badge("需本机后端", "muted")
+      : state.restartRequired ? badge("有待生效配置", "warn") : badge("仅写入 campusmate/.env", "honest");
+    var head = cardHead("集成配置", headerBadge);
+    var intro = '<p class="card-note">统一填写模型 API、飞书、QQ 与微信网关的基础配置，保存后写入本机 campusmate/.env。' +
+      "密钥只存在服务端文件中，网页不会回显明文；配置不会写入浏览器存档、localStorage、sessionStorage、SQLite 或导出文件。</p>";
+
+    if (!available) {
+      return '<article class="px-card integration-card" id="integrationCard">' + head + intro +
+        globalNoticeHtml +
+        '<p class="integration-unavailable" id="integrationUnavailable">' + esc(INTEGRATION_UNAVAILABLE_NOTE) +
+          "。纯静态 file:// 或后端不可用时，这里不会把配置写进 localStorage 冒充已保存。</p>" +
+        '<p class="io-hint">启动方式：在 campusmate 目录运行 <code>node server/index.js</code>，再用 http://127.0.0.1:4180/ 打开本页。</p>' +
+      "</article>";
+    }
+
+    return '<article class="px-card integration-card" id="integrationCard">' + head + intro +
+      globalNoticeHtml +
+      '<div class="io-actions integration-toolbar">' +
+        '<button type="button" class="px-btn" id="integrationReloadBtn">重新读取 .env</button>' +
+        '<span class="io-hint">' + esc(INTEGRATION_RESTART_NOTE) + "</span>" +
+      "</div>" +
+      '<div class="integration-grid">' + INTEGRATION_ORDER.map(function (group) {
+        return integrationGroupHtml(group, state);
+      }).join("") + "</div>" +
+      '<p class="io-hint">网页配置仅本机自部署可用，不提供公网或多租户配置；.env 已被 .gitignore 忽略，不要提交真实密钥。' +
+        "保存后本机 Node 进程仍使用旧配置，需要手动重启才会生效。</p>" +
+    "</article>";
   }
 
   function renderSave(state, ctx) {
@@ -1651,7 +1881,8 @@
         "<div><b>本地后端与导出：</b>可选本地后端骨架与 .env.example、Markdown/SQLite 导出、实验性 Webhook 载荷（仅本地预览，不接真实推送）。</div>" +
         "<div><b>状态同步与真实能力：</b>SQLite 状态同步（覆盖前留 10 版备份）、大模型问答代理（失败回退本地）、飞书/QQ 单向手动推送、修正分类后的记账规则学习。</div>" +
       "</div>" +
-    "</article>";
+    "</article>" +
+    integrationSectionHtml(ctx && ctx.integrationUi);
   }
 
   function renderAll(state, ctx) {
@@ -1711,6 +1942,12 @@
     briefRuleLines: briefRuleLines,
     formatLocalMinute: formatLocalMinute,
     newRulePatrolHint: newRulePatrolHint,
+    integrationSectionHtml: integrationSectionHtml,
+    integrationJumpButtons: integrationJumpButtons,
+    integrationStatus: integrationStatus,
+    INTEGRATION_ORDER: INTEGRATION_ORDER,
+    INTEGRATION_UNAVAILABLE_NOTE: INTEGRATION_UNAVAILABLE_NOTE,
+    INTEGRATION_RESTART_NOTE: INTEGRATION_RESTART_NOTE,
     WECHAT_CARD_NOTE: WECHAT_CARD_NOTE,
     wechatPhaseLabel: wechatPhaseLabel,
     wechatHintText: wechatHintText,

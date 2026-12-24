@@ -299,7 +299,8 @@
       syncConflict: app.syncConflict,
       ledgerMonth: app.ledgerMonth,
       collapsedTasks: collapsedTasks,
-      ruleUi: app.rules
+      ruleUi: app.rules,
+      integrationUi: CM.sync && CM.sync.getIntegrationUi ? CM.sync.getIntegrationUi() : null
     });
     syncChrome();
     syncUndoBar();
@@ -4241,6 +4242,33 @@
     }
     push("自定义分类与补记日期", s73Ok, s73Detail);
 
+    // S8.1：集成配置中心（后端不可用时只要求显示降级提示）。
+    var s81Ok = false;
+    var s81Detail = "未找到集成配置卡片";
+    try {
+      var integrationCard = qs("integrationCard");
+      var syncInfo81 = CM.sync && CM.sync.getInfo ? CM.sync.getInfo() : null;
+      if (integrationCard && (!syncInfo81 || !syncInfo81.available)) {
+        var unavailableNode = qs("integrationUnavailable");
+        var unavailableText = unavailableNode ? String(unavailableNode.textContent || "") : "";
+        s81Ok = unavailableText.indexOf(CM.render.INTEGRATION_UNAVAILABLE_NOTE) >= 0;
+        s81Detail = "本地后端不可用 → 显示 .env 写入降级提示";
+      } else if (integrationCard) {
+        var groups81 = document.querySelectorAll("[data-integration-group]").length;
+        var entries81 = document.querySelectorAll("[data-integration-goto]").length;
+        var secretOk81 = true;
+        Array.prototype.forEach.call(document.querySelectorAll("[data-integration-secret='1']"), function (input) {
+          if (String(input.value || "") !== "") secretOk81 = false;
+        });
+        s81Ok = groups81 === 4 && entries81 >= 4 && secretOk81 &&
+          String(integrationCard.textContent || "").indexOf("集成配置") >= 0;
+        s81Detail = "分组 " + groups81 + " / 上下文入口 " + entries81 + " / 密钥输入框不含真实值 " + secretOk81;
+      }
+    } catch (err) {
+      s81Detail = "自检异常：" + err.message;
+    }
+    push("集成配置中心", s81Ok, s81Detail);
+
     var ok = checks.every(function (check) { return check.pass; });
     var result = { ok: ok, checks: checks, checkedAt: nowIso() };
 
@@ -4251,6 +4279,122 @@
       window.console.info("[CM.debug.selfCheck]", ok ? "PASS" : "FAIL", result);
     }
     return result;
+  }
+
+  /* ---------- S8.1 本机集成配置中心（只写 .env，不写入前端存档） ---------- */
+
+  function loadIntegrationConfig() {
+    if (!CM.sync || typeof CM.sync.loadIntegrationConfig !== "function") return;
+    CM.sync.loadIntegrationConfig().then(function (res) {
+      if (!res.ok && res.available) {
+        CM.sync.setIntegrationNotice("", "读取集成配置失败：" + res.error, "error");
+      }
+      render();
+    });
+  }
+
+  function showIntegrationNotice(group, text, tone) {
+    var node = document.getElementById("integrationNotice-" + group);
+    if (!node) return;
+    node.textContent = text || "";
+    node.hidden = !text;
+    node.classList.toggle("is-ok", tone === "ok");
+    node.classList.toggle("is-error", tone === "error");
+  }
+
+  function setIntegrationBusy(group, busy) {
+    var form = document.querySelector('[data-integration-form="' + group + '"]');
+    var btn = form ? form.querySelector('[data-integration-save="' + group + '"]') : null;
+    if (!btn) return;
+    btn.disabled = Boolean(busy);
+    btn.textContent = busy ? "保存中…" : "保存本组配置";
+  }
+
+  // 只调整对应面板滚动，不调用 scrollIntoView，避免整页跳动。
+  function jumpToIntegration(group) {
+    setTab("save");
+    render();
+    var node = document.getElementById("integration-" + group);
+    var panel = qs("panel-save");
+    if (!node || !panel) return;
+    var nodeBox = node.getBoundingClientRect();
+    var panelBox = panel.getBoundingClientRect();
+    panel.scrollTop += nodeBox.top - panelBox.top - 8;
+    node.classList.add("is-highlight");
+    window.setTimeout(function () {
+      node.classList.remove("is-highlight");
+    }, 2000);
+  }
+
+  function onIntegrationClear(group, field) {
+    var ui = CM.sync && CM.sync.getIntegrationUi ? CM.sync.getIntegrationUi() : null;
+    if (!ui) return;
+    var list = (ui.clear && ui.clear[group]) || [];
+    CM.sync.setIntegrationClear(group, field, list.indexOf(field) < 0);
+    render();
+  }
+
+  // S8.1.1：密钥框重新输入新值时，只更新该字段的清除状态与提示，不整页渲染（避免密码框失焦）。
+  function updateIntegrationClearUi(group, field) {
+    var form = document.querySelector('[data-integration-form="' + group + '"]');
+    if (!form) return;
+    var btn = form.querySelector('[data-integration-clear-field="' + field + '"]');
+    if (btn) {
+      btn.textContent = "清除";
+      btn.setAttribute("aria-pressed", "false");
+      btn.classList.remove("is-cleared");
+    }
+    var hint = form.querySelector('[data-integration-hint-field="' + field + '"]');
+    if (hint) {
+      hint.textContent = "";
+      hint.hidden = true;
+    }
+    var input = form.querySelector('[data-integration-field="' + field + '"]');
+    if (!input) return;
+    var hasFlags = {
+      llm: { apiKey: "hasApiKey" },
+      feishu: { webhook: "hasWebhook", secret: "hasSecret" },
+      qq: { appSecret: "hasAppSecret" }
+    };
+    var data = CM.sync && CM.sync.integrationGroupData ? CM.sync.integrationGroupData(group) : null;
+    var flag = hasFlags[group] && hasFlags[group][field];
+    input.placeholder = data && flag && data[flag] ? "已配置，留空表示不修改" : "未配置";
+  }
+
+  function onIntegrationSave(group) {
+    var ui = CM.sync && CM.sync.getIntegrationUi ? CM.sync.getIntegrationUi() : null;
+    var form = document.querySelector('[data-integration-form="' + group + '"]');
+    if (!ui || !ui.available) {
+      toast("需启动本机 Node 服务后才能写入 .env");
+      return;
+    }
+    if (!form) return;
+
+    var values = {};
+    var inputs = form.querySelectorAll("[data-integration-field]");
+    Array.prototype.forEach.call(inputs, function (input) {
+      var field = input.getAttribute("data-integration-field");
+      if (!field || input.disabled) return;
+      values[field] = input.type === "checkbox" ? input.checked : input.value;
+    });
+    var clear = ui.clear && Array.isArray(ui.clear[group]) ? ui.clear[group].slice() : [];
+
+    CM.sync.setIntegrationNotice(group, "正在写入 campusmate/.env…", "");
+    showIntegrationNotice(group, "正在写入 campusmate/.env…", "");
+    setIntegrationBusy(group, true);
+    CM.sync.saveIntegrationConfig(group, values, clear).then(function (res) {
+      if (res.ok) {
+        toast("集成配置已写入 .env，重启 Node 后生效");
+        render();
+        return;
+      }
+      var message = (res.data && res.data.error) || res.error || "保存失败";
+      CM.sync.setIntegrationNotice(group, "保存失败：" + message, "error");
+      // 失败时不整页重渲染，保留用户刚输入的非密钥字段。
+      showIntegrationNotice(group, "保存失败：" + message, "error");
+      setIntegrationBusy(group, false);
+      toast("集成配置保存失败");
+    });
   }
 
   function bindEvents() {
@@ -4579,6 +4723,13 @@
         if (!target || !target.closest) return;
 
         // S7.3：传令鸟面板补上 data-goto-tab 页签跳转（去存档设置看分类规则）。
+        var gotoIntegration = target.closest("[data-integration-goto]");
+        if (gotoIntegration) {
+          event.preventDefault();
+          jumpToIntegration(gotoIntegration.getAttribute("data-integration-goto"));
+          return;
+        }
+
         var gotoBtn = target.closest("[data-goto-tab]");
         if (gotoBtn) {
           event.preventDefault();
@@ -4741,6 +4892,21 @@
           return;
         }
 
+        var integrationClearBtn = target.closest("[data-integration-clear]");
+        if (integrationClearBtn) {
+          event.preventDefault();
+          onIntegrationClear(integrationClearBtn.getAttribute("data-integration-clear"),
+            integrationClearBtn.getAttribute("data-integration-clear-field"));
+          return;
+        }
+
+        if (target.closest("#integrationReloadBtn")) {
+          event.preventDefault();
+          loadIntegrationConfig();
+          toast("正在重新读取 campusmate/.env");
+          return;
+        }
+
         if (target.closest("#exportBtn")) {
           event.preventDefault();
           onExport();
@@ -4837,6 +5003,39 @@
           event.preventDefault();
           onLearnedDelete(learnedDel.getAttribute("data-del-learned"));
         }
+      });
+
+      savePanel.addEventListener("input", function (event) {
+        var target = event.target;
+        if (!target || !target.closest) return;
+        var form = target.closest("[data-integration-form]");
+        if (!form) return;
+        var group = form.getAttribute("data-integration-form");
+        var field = target.getAttribute("data-integration-field");
+        if (!field) return;
+        // 密钥只停留在输入框里，不进入前端内存草稿。
+        if (target.getAttribute("data-integration-secret") === "1") {
+          // S8.1.1：清除后又输入新值 → 取消 clear 标记；不整页 render，避免密码框失焦。
+          if (String(target.value || "") === "") return;
+          var ui = CM.sync && CM.sync.getIntegrationUi ? CM.sync.getIntegrationUi() : null;
+          var clearList = ui && ui.clear && Array.isArray(ui.clear[group]) ? ui.clear[group] : [];
+          if (clearList.indexOf(field) >= 0) {
+            CM.sync.setIntegrationClear(group, field, false);
+            updateIntegrationClearUi(group, field);
+          }
+          return;
+        }
+        if (target.type === "checkbox") return;
+        CM.sync.setIntegrationDraft(group, field, target.value);
+      });
+
+      savePanel.addEventListener("submit", function (event) {
+        var form = event.target;
+        if (!form || !form.getAttribute) return;
+        var group = form.getAttribute("data-integration-form");
+        if (!group) return;
+        event.preventDefault();
+        onIntegrationSave(group);
       });
 
       savePanel.addEventListener("change", function (event) {
@@ -5206,6 +5405,8 @@
       // S7.1：探测完成后拉取一次定时推送配置（失败只提示，不影响主流程）。
       loadNotifySchedule();
       loadAlertPatrol();
+      // S8.1：拉取集成配置脱敏状态（配置本身只写服务端 .env）。
+      loadIntegrationConfig();
     });
   }
 

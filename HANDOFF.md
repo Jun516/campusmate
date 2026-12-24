@@ -1,25 +1,62 @@
-# 当前交接：S7.9.2 巡检关闭态视觉修正与小票入口下线（等待提交）
+# 当前交接：S8.1 本机集成配置中心（等待提交）
 
 > 每个新 TRAE 对话开始时，先完整阅读 `PROGRESS.md`、本文件和 `campusmate/README.md`。
 
 ## 一句话状态
 
-S1–S7.9.2 已完成；S7.9 / S7.9.1 已提交为 `c03ec9a`，**S7.9.2 基于 `c03ec9a` 改在工作区未提交**。复跑核心 **393/393**、后端 **328/328**、浏览器 `selfCheck` **43/43**（1440×900 与 390×844，无横向溢出，console error 0）。
+S1–S8.1.1 已完成；S7.9.2 已提交为 `b60be84`，**S8.1 + S8.1.1 基于 `b60be84` 改在工作区未提交**。复跑核心 **400/400**、后端 **338/338**、无头浏览器 `selfCheck` **44/44**（1440×900 与 390×844，无横向溢出，console error 0）。
 
 ## 当前基线
 
-- Git 提交基线：`c03ec9a`（S7.9 + S7.9.1）；S7.9.2 改动位于工作区，未 `git add` / `commit`；`scripts/qq-listen-openid.cjs` 与各阶段截图仍为未跟踪文件。
-- 存档：单 Key `campusmate_trae_v1_state`，`schemaVersion=6`（S7.9.2 未改 schema / 数据库表 / 依赖，只改前端渲染与 CSS）。
+- Git 提交基线：`b60be84`（S7.9.2）；S8.1 改动位于工作区，未 `git add` / `commit`；`scripts/qq-listen-openid.cjs` 与各阶段截图仍为未跟踪文件。
+- 存档：单 Key `campusmate_trae_v1_state`，`schemaVersion=6`（S8.1 未改 schema / 数据库表 / 依赖）。
 - 并发控制：服务端单调 `revision`（SQLite `state_meta` 表 / JSON 外层），`PUT /api/state` 走 `baseRevision` 乐观锁，旧 revision 返回 **409**；巡检只读 state，不推进 revision。
-- 真实推送渠道：**飞书 / QQ**；S7.1 定时调度、S7.5 简报规矩、S7.5.1/S7.5.2 解锁逻辑未改动。S7.8 自动巡检只接飞书，QQ / 微信不参与。
-- 微信：真实双向能力只通过传令鸟页「微信双向网关（实验）」卡片，默认关闭；S7.9.2 未改微信 / QQ / 飞书协议与业务逻辑。
+- 真实推送渠道：**飞书 / QQ**；S7.1 定时调度、S7.5 简报规矩、S7.5.1/S7.5.2 解锁逻辑、S7.8 自动巡检均未改动。
+- 微信：真实双向能力只通过传令鸟页「微信双向网关（实验）」卡片，默认关闭；S8.1 未改微信 / QQ / 飞书发送协议与业务逻辑。
 - 自动化基线：
-  - `node campusmate/scripts/verify-core.cjs` → **393/393 PASS**
-  - `node campusmate/scripts/verify-server.cjs` → **328/328 PASS**
-  - 浏览器 `CM.debug.selfCheck()` → **43/43 PASS**（1440×900 与 390×844：390 时 scrollWidth=375、innerWidth=390；console error 0）
-- **仅 `js/render.js`、`css/styles.css` 变更**：刷新网页（Ctrl+F5）即可；`server/` 无改动，无需重启 Node。
+  - `node campusmate/scripts/verify-core.cjs` → **400/400 PASS**
+  - `node campusmate/scripts/verify-server.cjs` → **338/338 PASS**
+  - 无头浏览器 `CM.debug.selfCheck()` → **44/44 PASS**（1440×900 与 390×844：390 时 scrollWidth=390、innerWidth=390；console error 0）
+- **服务端与前端均有变更**：需要重启 `node server/index.js` 并刷新网页（Ctrl+F5）才能看到配置中心接口与页面。
 
-## S7.9.2 已实现内容（待提交）
+## S8.1.1 边界修正（待提交）
+
+- **问题**：点击密钥「清除」后 clear 标记保留；此时再输入新值，保存时 values 先写入、clear 后执行，新值被覆盖为空。
+- **修正**：
+  - `app.js`：密钥输入非空时从 `clear[group]` 移除该字段，局部更新按钮 / 提示 / placeholder，不写 drafts、不整页 render，密码框保持焦点；删空输入不自动重新加入 clear。
+  - `render.js`：清除态密码框不再 `disabled`，改为可编辑并提示「保存后将清空，输入新值可取消」；提示带 `data-integration-hint-field` 供局部更新。
+  - `server/integration-config.js`：同一字段同时出现在非空 values 与 clear 时返回 400「同一字段不能同时填写新值并清除」，不写 .env。
+- **测试**：核心 **400/400**、后端 **338/338**（新增 400 冲突与文件不变断言）；无头 Chrome 事件级验证「清除 → 输入新值 → 保存」后临时 .env 写入新值且无空 key，`clear=[]`、drafts 无密钥、焦点保持、console error 0。
+
+## S8.1 已实现内容（待提交）
+
+1. **集成配置中心**：存档设置页按模型 API / 飞书 / QQ / 微信四组填写 `campusmate/.env`；每组显示「已配置 / 未配置 / 需重启生效」；密钥使用 password 输入框，不回显明文，留空保留原值，显式「清除」才删除。
+2. **上下文入口**：传令鸟的规矩、手动推送、定时简报与微信卡片提供「配置模型 API / 配置飞书 / 配置 QQ / 配置微信」，点击切到存档设置并滚动高亮对应分组，不复制密钥表单。
+3. **服务端接口**：新增 `server/integration-config.js` 与 `GET/PUT /api/integrations/config`；白名单 11 个 `CAMPUSMATE_*` key，禁止改 HOST / PORT / LOCAL_TOKEN / DATA_DIR；URL / 飞书官方域名 / 布尔值 / 换行注入校验，非法返回 400 且不写文件；保留注释、空行、未知 key 与顺序，临时文件 + rename 原子替换；只管理 `campusmate/.env`；经过 Token 中间件并限制回环访问；保存成功返回 `restartRequired: true`，不自动重启。
+4. **安全边界**：GET 永不返回 Webhook、Secret、API Key、AppSecret；配置不进入前端 state、localStorage、sessionStorage、SQLite、导出文件或聊天消息。
+
+## S8.1 测试结果
+
+- 核心 **399/399**：四分组与四个上下文入口、password 不含真实值、三种状态徽章、保存失败中文错误与重启说明、后端不可用降级提示、配置不进入 normalize 后 state。
+- 后端 **337/337**：临时 envFile 下 GET 不泄露、新增 / 更新保留注释与未知 key、空密钥保留、显式 clear 才删除、非法 URL / 换行注入 / 非白名单 key / 非官方飞书域名拒绝且文件不变、`parseEnvFile` 回读、非回环 403、Token 中间件 401。
+- 无头 Chrome 1440 / 390：四分组、5 个上下文入口、密钥输入框无值、`selfCheck 44/44`、console error 0；390 无横向溢出；上下文跳转后存档页激活且目标分组高亮。
+- 截图（未提交）：`screenshots/s8.1-integration-1440.png`、`screenshots/s8.1-jump-1440.png`、`screenshots/s8.1-integration-390.png`。
+- `git diff --check` → 退出码 0。
+
+## S8.1 修改文件清单
+
+- 新增：`campusmate/server/integration-config.js`
+- 修改：`campusmate/server/index.js`、`campusmate/js/sync.js`、`campusmate/js/render.js`、`campusmate/js/app.js`、`campusmate/css/styles.css`、`campusmate/scripts/verify-core.cjs`、`campusmate/scripts/verify-server.cjs`、`campusmate/.env.example`、`campusmate/README.md`、`PROGRESS.md`、`HANDOFF.md`
+- 未改：`SCHEMA_VERSION`、数据库表结构、QQ / 微信 / 飞书发送逻辑、现有巡检规则与调度器；未修改真实 `.env`、`server/data` 与 SQLite。
+
+## S8.1 真机验收步骤
+
+1. 在 `campusmate` 目录 `Ctrl+C` 停止旧 Node 进程，重新运行 `node server/index.js`，浏览器 Ctrl+F5。
+2. 打开「存档设置 → 集成配置」，确认四组状态与现有 `.env` 一致；密钥输入框为空且显示「已配置，留空表示不修改」。
+3. 修改一个非密钥字段并保存，确认提示「保存后在 Node 终端 Ctrl+C，再运行 node server/index.js」；重启后状态变为「已配置」，`pendingRestart` 消失。
+4. 在传令鸟点击「配置飞书」等入口，确认切页、滚动与高亮；不要把真实密钥截图或提交。
+
+## S7.9.2 已实现内容（已提交 b60be84）
 
 1. **巡检区视觉**：`.patrol-block` 改浅色半透明底 + 柔和虚线；错误 / 提示文字改深红 / 深绿；关闭自动巡检只作为状态徽章，不再让整块像禁用。
 2. **关闭态文案**：后端不可用 / 飞书未配置保留阻断提示；可用但未开启时说明「不会按间隔自动执行，仍可立即巡检并推送手动验证，也可以先保存频率再勾选开启」。频率输入、重复提醒、保存频率与手动巡检按钮不受 `enabled=false` 影响。

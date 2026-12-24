@@ -10,8 +10,9 @@ const os = require('os');
 const path = require('path');
 const vm = require('vm');
 
-const { start } = require('../server/index.js');
-const { config } = require('../server/config.js');
+const { start, createHandler } = require('../server/index.js');
+const { config, parseEnvFile } = require('../server/config.js');
+const integrationConfig = require('../server/integration-config.js');
 const notify = require('../server/notify.js');
 const briefing = require('../server/briefing.js');
 const { createWechatGateway } = require('../server/wechat-gateway.js');
@@ -107,6 +108,18 @@ async function main() {
   const dataDirB = fs.mkdtempSync(path.join(os.tmpdir(), 'campusmate-server-b-'));
   const dataDirC = fs.mkdtempSync(path.join(os.tmpdir(), 'campusmate-server-c-'));
   const dataDirD = fs.mkdtempSync(path.join(os.tmpdir(), 'campusmate-server-d-'));
+  // S8.1：集成配置测试只用临时 .env，绝不触碰真实 campusmate/.env。
+  const dataDirE = fs.mkdtempSync(path.join(os.tmpdir(), 'campusmate-server-e-'));
+  const integrationDir = fs.mkdtempSync(path.join(os.tmpdir(), 'campusmate-integration-'));
+  const integrationEnvFile = path.join(integrationDir, '.env');
+  fs.writeFileSync(integrationEnvFile, [
+    '# CampusMate 测试用 .env',
+    'CAMPUSMATE_HOST=127.0.0.1',
+    '',
+    '# 未知 key 与注释必须保留',
+    'CAMPUSMATE_UNKNOWN_FLAG=keep-me',
+    ''
+  ].join('\n'), 'utf8');
   const schedulerDirs = [];
   const serverA = await start({ port: 0, host: '127.0.0.1', dataDir: dataDirA, webhookEnabled: false, token: '', silent: true });
   const serverB = await start({ port: 0, host: '127.0.0.1', dataDir: dataDirB, webhookEnabled: true, token: 'demo-token', silent: true });
@@ -436,6 +449,17 @@ async function main() {
     }
   });
   const wechatGateway = serverD.wechatGateway;
+
+  // S8.1：配置中心 HTTP 测试使用注入的临时 envFile。
+  const serverE = await start({
+    port: 0,
+    host: '127.0.0.1',
+    dataDir: dataDirE,
+    webhookEnabled: false,
+    token: '',
+    silent: true,
+    integrationEnvFile: integrationEnvFile
+  });
 
   function queueWechat(text, overrides) {
     const msg = Object.assign({
@@ -3152,6 +3176,133 @@ async function main() {
       'S7.8 健康检查路由清单包含自动巡检接口'
     );
 
+    /* ---------- S8.1 本机集成配置中心 ---------- */
+    const integrationGet = await request(serverE.port, 'GET', '/api/integrations/config');
+    const integrationGetData = JSON.parse(integrationGet.text);
+    ok(
+      integrationGet.status === 200 && integrationGetData.ok === true &&
+        integrationGetData.envFile === '.env' &&
+        integrationGetData.groups && integrationGetData.groups.llm &&
+        typeof integrationGetData.groups.llm.configured === 'boolean' &&
+        !('apiKey' in integrationGetData.groups.llm),
+      'S8.1 GET /api/integrations/config 返回脱敏分组状态且不含密钥字段'
+    );
+
+    const llmSave = await request(serverE.port, 'PUT', '/api/integrations/config', {
+      group: 'llm',
+      values: {
+        baseUrl: 'https://api.deepseek.com/v1',
+        apiKey: 'sk-live-secret-123',
+        model: 'deepseek-chat'
+      }
+    });
+    const llmSaveData = JSON.parse(llmSave.text);
+    const envAfterLlm = fs.readFileSync(integrationEnvFile, 'utf8');
+    ok(
+      llmSave.status === 200 && llmSaveData.ok === true && llmSaveData.changed === true &&
+        llmSaveData.restartRequired === true &&
+        llmSaveData.message.indexOf('Ctrl+C') >= 0 &&
+        envAfterLlm.indexOf('CAMPUSMATE_LLM_API_KEY=sk-live-secret-123') >= 0 &&
+        envAfterLlm.indexOf('# 未知 key 与注释必须保留') >= 0 &&
+        envAfterLlm.indexOf('CAMPUSMATE_UNKNOWN_FLAG=keep-me') >= 0,
+      'S8.1 PUT 新增模型配置，保留注释与未知 key，并返回重启说明'
+    );
+
+    const integrationGetSecret = await request(serverE.port, 'GET', '/api/integrations/config');
+    const integrationGetSecretData = JSON.parse(integrationGetSecret.text);
+    ok(
+      integrationGetSecret.text.indexOf('sk-live-secret-123') < 0 &&
+        integrationGetSecretData.groups.llm.hasApiKey === true &&
+        integrationGetSecretData.groups.llm.baseUrl === 'https://api.deepseek.com/v1' &&
+        integrationGetSecretData.groups.llm.pendingRestart === true,
+      'S8.1 GET 不泄露 API Key，只返回 hasApiKey、baseUrl 与需重启状态'
+    );
+
+    const retainSave = await request(serverE.port, 'PUT', '/api/integrations/config', {
+      group: 'llm', values: { apiKey: '', model: 'deepseek-reasoner' }
+    });
+    const envAfterRetain = fs.readFileSync(integrationEnvFile, 'utf8');
+    ok(
+      retainSave.status === 200 &&
+        envAfterRetain.indexOf('CAMPUSMATE_LLM_API_KEY=sk-live-secret-123') >= 0 &&
+        envAfterRetain.indexOf('CAMPUSMATE_LLM_MODEL=deepseek-reasoner') >= 0,
+      'S8.1 密钥留空保留原值，只更新非密钥字段'
+    );
+
+    const feishuSave = await request(serverE.port, 'PUT', '/api/integrations/config', {
+      group: 'feishu',
+      values: { webhook: 'https://open.feishu.cn/open-apis/bot/v2/hook/test-token', secret: 'feishu-sign-secret-xyz' }
+    });
+    const envAfterFeishu = fs.readFileSync(integrationEnvFile, 'utf8');
+    const feishuClear = await request(serverE.port, 'PUT', '/api/integrations/config', {
+      group: 'feishu', values: {}, clear: ['secret']
+    });
+    const envAfterClear = fs.readFileSync(integrationEnvFile, 'utf8');
+    ok(
+      feishuSave.status === 200 && feishuClear.status === 200 &&
+        envAfterFeishu.indexOf('CAMPUSMATE_FEISHU_SECRET=feishu-sign-secret-xyz') >= 0 &&
+        envAfterClear.indexOf('CAMPUSMATE_FEISHU_SECRET=') >= 0 &&
+        envAfterClear.indexOf('feishu-sign-secret-xyz') < 0 &&
+        envAfterClear.indexOf('CAMPUSMATE_FEISHU_WEBHOOK=https://open.feishu.cn/') >= 0,
+      'S8.1 显式 clear 才清空密钥，Webhook 等未清除字段保持原值'
+    );
+
+    const fileBeforeInvalid = fs.readFileSync(integrationEnvFile, 'utf8');
+    const conflictSave = await request(serverE.port, 'PUT', '/api/integrations/config', {
+      group: 'llm', values: { apiKey: 'sk-new-value-456' }, clear: ['apiKey']
+    });
+    const conflictBody = JSON.parse(conflictSave.text);
+    const fileAfterConflict = fs.readFileSync(integrationEnvFile, 'utf8');
+    ok(
+      conflictSave.status === 400 &&
+        conflictBody.error.indexOf('同一字段不能同时填写新值并清除') >= 0 &&
+        fileBeforeInvalid === fileAfterConflict,
+      'S8.1.1 同一密钥字段同时传新值与 clear 返回 400 且文件不变'
+    );
+
+    const badHttp = await request(serverE.port, 'PUT', '/api/integrations/config', {
+      group: 'llm', values: { baseUrl: 'http://example.com/v1' }
+    });
+    const badNewline = await request(serverE.port, 'PUT', '/api/integrations/config', {
+      group: 'llm', values: { model: 'deepseek-chat\nCAMPUSMATE_PORT=9999' }
+    });
+    const badKey = await request(serverE.port, 'PUT', '/api/integrations/config', {
+      group: 'llm', values: { port: '9999' }
+    });
+    const badHost = await request(serverE.port, 'PUT', '/api/integrations/config', {
+      group: 'feishu', values: { webhook: 'https://evil.example.invalid/hook' }
+    });
+    const fileAfterInvalid = fs.readFileSync(integrationEnvFile, 'utf8');
+    ok(
+      badHttp.status === 400 && badNewline.status === 400 && badKey.status === 400 && badHost.status === 400 &&
+        fileBeforeInvalid === fileAfterInvalid &&
+        fileAfterInvalid.indexOf('CAMPUSMATE_PORT=9999') < 0,
+      'S8.1 非法 URL / 换行注入 / 非白名单 key / 非官方飞书域名被拒绝且文件不变'
+    );
+
+    delete process.env.CAMPUSMATE_LLM_MODEL;
+    parseEnvFile(integrationEnvFile);
+    const parsedModel = process.env.CAMPUSMATE_LLM_MODEL;
+    process.env.CAMPUSMATE_LLM_MODEL = '';
+    ok(parsedModel === 'deepseek-reasoner', 'S8.1 写入值可被 parseEnvFile 重新读取');
+
+    const integrationHandler = createHandler(serverE.cfg, null, null, null, null);
+    const remoteCall = await new Promise((resolve) => {
+      const req = { method: 'GET', url: '/api/integrations/config', headers: {}, socket: { remoteAddress: '10.9.8.7' } };
+      const res = {
+        statusCode: 0,
+        writeHead(code) { this.statusCode = code; },
+        end(body) { resolve({ status: this.statusCode, text: Buffer.isBuffer(body) ? body.toString('utf8') : String(body || '') }); }
+      };
+      integrationHandler(req, res);
+    });
+    const remoteBody = JSON.parse(remoteCall.text);
+    ok(remoteCall.status === 403 && remoteBody.error.indexOf('回环') >= 0,
+      'S8.1 集成配置接口拒绝非回环请求');
+
+    const tokenBlocked = await request(serverB.port, 'GET', '/api/integrations/config');
+    ok(tokenBlocked.status === 401, 'S8.1 集成配置接口经过 X-CampusMate-Token 中间件');
+
     fs.rmSync(patrolDir, { recursive: true, force: true });
 
   } finally {
@@ -3159,10 +3310,13 @@ async function main() {
     await serverB.close();
     await serverC.close();
     await serverD.close();
+    await serverE.close();
     fs.rmSync(dataDirA, { recursive: true, force: true });
     fs.rmSync(dataDirB, { recursive: true, force: true });
     fs.rmSync(dataDirC, { recursive: true, force: true });
     fs.rmSync(dataDirD, { recursive: true, force: true });
+    fs.rmSync(dataDirE, { recursive: true, force: true });
+    fs.rmSync(integrationDir, { recursive: true, force: true });
     schedulerDirs.forEach((dir) => {
       fs.rmSync(dir, { recursive: true, force: true });
     });

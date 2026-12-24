@@ -3202,3 +3202,89 @@ ul { margin: 0; padding: 0; list-style: none; }
   .budget-form .px-input,
   .budget-form .px-btn { flex: 1 1 100%; }
 }
+
+/* ---------- S8.1 本机集成配置中心 ---------- */
+.integration-card { margin-top: 10px; }
+.integration-toolbar { margin: 8px 0 10px; }
+.integration-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+}
+.integration-group {
+  min-width: 0;
+  padding: 10px;
+  background: var(--screen);
+  border: 1.5px dashed var(--shell-edge);
+  border-radius: 5px;
+  transition: box-shadow 0.2s ease, border-color 0.2s ease;
+}
+.integration-group.is-highlight {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+.integration-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+.integration-title { font-size: 12.5px; font-weight: 900; color: var(--ink); }
+.integration-form { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.integration-field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.integration-field .form-label { font-size: 11px; opacity: 0.85; }
+.integration-control {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.integration-control .px-input { flex: 1 1 160px; min-width: 0; width: auto; }
+.integration-control .mini-btn { flex: 0 0 auto; }
+.integration-clear.is-cleared { color: var(--danger-ink); border-color: var(--danger-border); }
+.integration-field-hint {
+  font-size: 9.5px;
+  line-height: 1.45;
+  color: var(--ink-3);
+  overflow-wrap: anywhere;
+}
+.integration-actions { margin-top: 2px; }
+.integration-check { margin: 2px 0; }
+.integration-check span { word-break: break-word; }
+.integration-docs { margin: 6px 0 0; }
+.integration-docs a { color: var(--accent); font-weight: 900; }
+.integration-notice {
+  margin: 8px 0 0;
+  padding: 6px 8px;
+  font-size: 10.5px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  background: var(--panel);
+  border: 1.5px dashed var(--shell-edge);
+  border-radius: 4px;
+}
+.integration-notice.is-ok { border-color: var(--ok-border); color: var(--ok-ink); background: var(--ok-bg); }
+.integration-notice.is-error { border-color: var(--danger-border); color: var(--danger-ink); background: var(--danger-bg); }
+.integration-unavailable {
+  margin: 8px 0;
+  padding: 8px 10px;
+  font-size: 11px;
+  line-height: 1.55;
+  color: var(--warn-ink);
+  background: var(--warn-bg);
+  border: 1.5px dashed var(--warn-border);
+  border-radius: 5px;
+  overflow-wrap: anywhere;
+}
+.integration-entries { margin: 2px 0 8px; }
+.integration-jump { white-space: normal; }
+@media (min-width: 900px) {
+  .integration-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 560px) {
+  .integration-actions .px-btn,
+  .integration-actions .io-hint { flex: 1 1 100%; }
+  .integration-control .px-input { flex: 1 1 100%; }
+}
