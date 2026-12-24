@@ -3288,3 +3288,18 @@ ul { margin: 0; padding: 0; list-style: none; }
   .integration-actions .io-hint { flex: 1 1 100%; }
   .integration-control .px-input { flex: 1 1 100%; }
 }
+
+/* ---------- S8.3 静态演示源码与本机完整版入口 ---------- */
+.source-card { margin-bottom: 10px; }
+.source-actions { margin-top: 8px; }
+.source-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  text-decoration: none;
+  cursor: pointer;
+}
+.source-text-link { color: var(--accent); font-weight: 900; }
+@media (max-width: 560px) {
+  .source-actions .source-link { flex: 1 1 100%; }
+}

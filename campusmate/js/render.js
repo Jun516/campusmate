@@ -1584,6 +1584,9 @@
         '<p class="integration-unavailable" id="integrationUnavailable">' + esc(INTEGRATION_UNAVAILABLE_NOTE) +
           "。纯静态 file:// 或后端不可用时，这里不会把配置写进 localStorage 冒充已保存。</p>" +
         '<p class="io-hint">启动方式：在 campusmate 目录运行 <code>node server/index.js</code>，再用 http://127.0.0.1:4180/ 打开本页。</p>' +
+        '<p class="io-hint source-inline" id="integrationSourceHint">真实保存 .env、飞书/QQ/微信配置和 SQLite 同步需要下载本机完整版：' +
+          sourceLink(SOURCE_LINKS.zip, "下载源码 ZIP", "source-text-link") + " · " +
+          sourceLink(SOURCE_LINKS.readme, "本机部署说明", "source-text-link") + "。</p>" +
       "</article>";
     }
 
@@ -1598,6 +1601,36 @@
       }).join("") + "</div>" +
       '<p class="io-hint">网页配置仅本机自部署可用，不提供公网或多租户配置；.env 已被 .gitignore 忽略，不要提交真实密钥。' +
         "保存后本机 Node 进程仍使用旧配置，需要手动重启才会生效。</p>" +
+    "</article>";
+  }
+
+  /* ---------- S8.3 静态演示源码与本机完整版入口（只做外链展示，不改业务） ---------- */
+  var SOURCE_LINKS = {
+    repo: "https://github.com/Jun516/campusmate",
+    zip: "https://github.com/Jun516/campusmate/archive/refs/heads/main.zip",
+    readme: "https://github.com/Jun516/campusmate/blob/main/campusmate/README.md"
+  };
+
+  function sourceLink(href, text, className) {
+    return '<a class="' + esc(className) + '" href="' + esc(href) +
+      '" target="_blank" rel="noopener noreferrer">' + esc(text) + "</a>";
+  }
+
+  function sourceEntryHtml(syncActive) {
+    var intro = syncActive
+      ? "浏览器存档不会上传到 GitHub，也不会包含在下载包里；需要 SQLite 同步、真实 .env 与飞书/QQ/微信配置时，可下载源码在本机运行。"
+      : "当前是纯静态演示：数据只保存在浏览器 localStorage，不会上传到 GitHub，也不会包含在下载包里。" +
+        "真实保存 .env、飞书/QQ/微信配置和 SQLite 同步需要下载本机完整版。";
+    return '<article class="px-card source-card" id="sourceCard">' +
+      cardHead("源码与本机完整版", badge("GitHub 开源", "honest")) +
+      '<p class="card-note">' + esc(intro) + "</p>" +
+      '<div class="io-actions source-actions">' +
+        sourceLink(SOURCE_LINKS.repo, "GitHub 源码", "px-btn source-link primary") +
+        sourceLink(SOURCE_LINKS.zip, "下载源码 ZIP", "px-btn source-link") +
+        sourceLink(SOURCE_LINKS.readme, "本机部署说明", "px-btn source-link") +
+      "</div>" +
+      '<p class="io-hint">ZIP 是源码包，不是 exe 安装包；完整本机运行需要 Node.js 22.5+，部署步骤看 README。' +
+        "不提供 Windows 安装包、云端演示、公网多用户版或一键部署。</p>" +
     "</article>";
   }
 
@@ -1783,7 +1816,7 @@
     var chatPref = state.preferences.confirmChatWrites !== false;
     var scenarioBackup = info.scenarioBackup;
 
-    return '<article class="px-card">' +
+    return sourceEntryHtml(syncActive) + '<article class="px-card">' +
       cardHead("存档与自检", badge("schemaVersion: " + info.schemaVersion)) +
       '<div class="kv-grid">' + kv + "</div>" +
       '<div class="pref-block">' +
@@ -1941,6 +1974,7 @@
     integrationSectionHtml: integrationSectionHtml,
     integrationJumpButtons: integrationJumpButtons,
     integrationStatus: integrationStatus,
+    SOURCE_LINKS: SOURCE_LINKS,
     INTEGRATION_ORDER: INTEGRATION_ORDER,
     INTEGRATION_UNAVAILABLE_NOTE: INTEGRATION_UNAVAILABLE_NOTE,
     INTEGRATION_RESTART_NOTE: INTEGRATION_RESTART_NOTE,

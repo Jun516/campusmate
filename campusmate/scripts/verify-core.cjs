@@ -3025,6 +3025,41 @@ assert(
     'S8.1 后端不可用时显示 .env 写入降级提示，不渲染表单也不写 localStorage'
   );
 
+  /* ---------- S8.3 静态演示源码与本机完整版入口 ---------- */
+  assert(
+    CM.render.SOURCE_LINKS.repo === 'https://github.com/Jun516/campusmate' &&
+      CM.render.SOURCE_LINKS.zip === 'https://github.com/Jun516/campusmate/archive/refs/heads/main.zip' &&
+      CM.render.SOURCE_LINKS.readme === 'https://github.com/Jun516/campusmate/blob/main/campusmate/README.md',
+    'S8.3 源码仓库、ZIP 下载与本机部署说明地址正确'
+  );
+  const sourceAnchors = integrationOfflineHtml.match(/<a class="[^"]*source-link[^"]*"[^>]*>/g) || [];
+  assert(
+    sourceAnchors.length === 3 &&
+      integrationOfflineHtml.indexOf('>GitHub 源码</a>') >= 0 &&
+      integrationOfflineHtml.indexOf('>下载源码 ZIP</a>') >= 0 &&
+      integrationOfflineHtml.indexOf('>本机部署说明</a>') >= 0 &&
+      sourceAnchors.every(function (tag) {
+        return tag.indexOf('target="_blank"') >= 0 && tag.indexOf('rel="noopener noreferrer"') >= 0;
+      }),
+    'S8.3 存档设置提供三个源码外链，文案正确且均在新标签页安全打开'
+  );
+  assert(
+    integrationOfflineHtml.indexOf('数据只保存在浏览器 localStorage') >= 0 &&
+      integrationOfflineHtml.indexOf('不会上传到 GitHub，也不会包含在下载包里') >= 0 &&
+      integrationOfflineHtml.indexOf('ZIP 是源码包，不是 exe 安装包') >= 0 &&
+      integrationOfflineHtml.indexOf('Node.js 22.5+') >= 0 &&
+      integrationOfflineHtml.indexOf('部署步骤看 README') >= 0 &&
+      integrationOfflineHtml.indexOf('不提供 Windows 安装包、云端演示、公网多用户版或一键部署') >= 0,
+    'S8.3 明确说明静态数据边界、源码包性质、Node.js 版本要求与能力边界'
+  );
+  assert(
+    integrationOfflineHtml.indexOf('真实保存 .env、飞书/QQ/微信配置和 SQLite 同步需要下载本机完整版') >= 0 &&
+      integrationOfflineHtml.indexOf('id="integrationSourceHint"') >= 0 &&
+      integrationOfflineHtml.indexOf('>下载源码 ZIP</a>') >= 0 &&
+      integrationOfflineHtml.indexOf('>本机部署说明</a>') >= 0,
+    'S8.3 集成配置降级提示附近提供轻量本机完整版入口'
+  );
+
   const leakState = freshState();
   leakState.integrationConfig = { apiKey: 'sk-should-not-persist', webhook: 'https://open.feishu.cn/secret' };
   const leakNorm = CM.storage.normalize(leakState);
