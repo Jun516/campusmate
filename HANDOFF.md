@@ -1,25 +1,43 @@
-# 当前交接：S7.9.1 界面版本号继续清理（含 S7.9 排版与预算，等待提交）
+# 当前交接：S7.9.2 巡检关闭态视觉修正与小票入口下线（等待提交）
 
 > 每个新 TRAE 对话开始时，先完整阅读 `PROGRESS.md`、本文件和 `campusmate/README.md`。
 
 ## 一句话状态
 
-S1–S7.9.1 已完成；S7.8.5.1 已提交为 `788d2f2`，**S7.9 基于 `788d2f2` 改在工作区未提交**。复跑核心 **391/391**、后端 **328/328**、浏览器 `selfCheck` **43/43**（1440×900 与 390×844，无横向溢出，console error 0）。
+S1–S7.9.2 已完成；S7.9 / S7.9.1 已提交为 `c03ec9a`，**S7.9.2 基于 `c03ec9a` 改在工作区未提交**。复跑核心 **393/393**、后端 **328/328**、浏览器 `selfCheck` **43/43**（1440×900 与 390×844，无横向溢出，console error 0）。
 
 ## 当前基线
 
-- Git 提交基线：`788d2f2`（S7.8.5.1）；S7.9 改动位于工作区，未 `git add` / `commit`；`scripts/qq-listen-openid.cjs` 与各阶段截图仍为未跟踪文件。
-- 存档：单 Key `campusmate_trae_v1_state`，`schemaVersion=6`（S7.9 未改 schema / 数据库表 / 依赖，只新增 `budget-change` 撤销 op 与前端排版）。
+- Git 提交基线：`c03ec9a`（S7.9 + S7.9.1）；S7.9.2 改动位于工作区，未 `git add` / `commit`；`scripts/qq-listen-openid.cjs` 与各阶段截图仍为未跟踪文件。
+- 存档：单 Key `campusmate_trae_v1_state`，`schemaVersion=6`（S7.9.2 未改 schema / 数据库表 / 依赖，只改前端渲染与 CSS）。
 - 并发控制：服务端单调 `revision`（SQLite `state_meta` 表 / JSON 外层），`PUT /api/state` 走 `baseRevision` 乐观锁，旧 revision 返回 **409**；巡检只读 state，不推进 revision。
 - 真实推送渠道：**飞书 / QQ**；S7.1 定时调度、S7.5 简报规矩、S7.5.1/S7.5.2 解锁逻辑未改动。S7.8 自动巡检只接飞书，QQ / 微信不参与。
-- 微信：真实双向能力只通过传令鸟页「微信双向网关（实验）」卡片，默认关闭；S7.9 未改微信 / QQ / 飞书协议与业务逻辑。
+- 微信：真实双向能力只通过传令鸟页「微信双向网关（实验）」卡片，默认关闭；S7.9.2 未改微信 / QQ / 飞书协议与业务逻辑。
 - 自动化基线：
-  - `node campusmate/scripts/verify-core.cjs` → **391/391 PASS**
+  - `node campusmate/scripts/verify-core.cjs` → **393/393 PASS**
   - `node campusmate/scripts/verify-server.cjs` → **328/328 PASS**
   - 浏览器 `CM.debug.selfCheck()` → **43/43 PASS**（1440×900 与 390×844：390 时 scrollWidth=375、innerWidth=390；console error 0）
-- **仅 `js/model.js`、`js/render.js`、`js/app.js`、`css/styles.css` 变更**：刷新网页（Ctrl+F5）即可；`server/` 无改动，无需重启 Node。
+- **仅 `js/render.js`、`css/styles.css` 变更**：刷新网页（Ctrl+F5）即可；`server/` 无改动，无需重启 Node。
 
-## S7.9 已实现内容（待提交）
+## S7.9.2 已实现内容（待提交）
+
+1. **巡检区视觉**：`.patrol-block` 改浅色半透明底 + 柔和虚线；错误 / 提示文字改深红 / 深绿；关闭自动巡检只作为状态徽章，不再让整块像禁用。
+2. **关闭态文案**：后端不可用 / 飞书未配置保留阻断提示；可用但未开启时说明「不会按间隔自动执行，仍可立即巡检并推送手动验证，也可以先保存频率再勾选开启」。频率输入、重复提醒、保存频率与手动巡检按钮不受 `enabled=false` 影响。
+3. **小票入口下线**：删除道具账本页两个小票折叠区与 `ocrReady`；存档设置移除 OCR 能力宣传与相关示例。保留 `parser.parseReceiptText / parseOcrResult`、`sync.receiptOcr`、`/api/ai/receipt-ocr`、历史 `source=receipt` 展示与测试——未删除 OCR 解析 / 接口能力。
+
+## S7.9.2 测试结果
+
+- 核心 **393/393**：关闭态文案与控件不禁用、小票入口 id / 标题不再出现、历史 receipt 来源仍显示「小票模拟」。
+- 后端 **328/328**（未改服务端）。
+- 浏览器 1440 / 390：巡检区浅色虚线、关闭态文案正确、手动巡检按钮可用；账本页无小票折叠区，手动记账 / 分类 / 月份切换 / 列表正常；`selfCheck 43/43` ×2、390 无横向溢出、console error 0。
+- 截图（未提交）：`screenshots/s7.9.2-patrol-1440.png`、`screenshots/s7.9.2-ledger-1440.png`、`screenshots/s7.9.2-patrol-390.png`。
+
+## S7.9.2 修改文件清单
+
+- 修改：`campusmate/js/render.js`、`campusmate/css/styles.css`、`campusmate/scripts/verify-core.cjs`、`campusmate/README.md`、`PROGRESS.md`、`HANDOFF.md`
+- 未改：服务端巡检逻辑 / 调度 / 冷却 / DND / 飞书发送、`parser.js`、`sync.js` 的 `receiptOcr`、`/api/ai/receipt-ocr`、`SCHEMA_VERSION`、数据库、依赖、`.env`、`server/data`
+
+## S7.9 已实现内容（已提交 `c03ec9a`）
 
 1. **月预算编辑**：`model.setMonthlyBudget`（复用 `centsFromYuan`，>0 / 两位小数 / 上限 1,000,000 元，相同返回 unchanged）；状态页 HP 下新增 `#budgetForm` 折叠表单（`#budgetAmount`、`#budgetSaveBtn`、`inputmode="decimal"`）；保存刷新 HP / 本月剩余 / 简报 / 预警评估，`budget-change` 单步撤销。只改当前单一 `monthlyBudgetCents`。
 2. **传令鸟 12 栅格**：`.messenger-grid` 在 ≥1101px 为 12 列（预览 4 / 规矩 8、手动推送 4 / 定时简报 8、微信整行），中屏与 390px 单列；其他页面不受影响。

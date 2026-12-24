@@ -3094,9 +3094,9 @@ ul { margin: 0; padding: 0; list-style: none; }
 .patrol-block {
   margin-top: 10px;
   padding: 10px;
-  border: 1px solid rgba(126, 224, 176, 0.28);
+  border: 1px dashed rgba(64, 110, 90, 0.42);
   border-radius: 10px;
-  background: rgba(12, 26, 22, 0.42);
+  background: rgba(255, 255, 255, 0.52);
 }
 .patrol-head {
   display: flex;
@@ -3114,9 +3114,9 @@ ul { margin: 0; padding: 0; list-style: none; }
   line-height: 1.55;
   word-break: break-word;
 }
-.patrol-status { opacity: 0.82; }
-.patrol-error { color: #ffb4a2; }
-.patrol-notice { color: #7ee0b0; }
+.patrol-status { opacity: 0.72; }
+.patrol-error { color: #a83232; }
+.patrol-notice { color: #1d6b45; }
 .patrol-block .schedule-check { margin: 6px 0; }
 @media (max-width: 560px) {
   .dnd-form .px-input { flex: 1 1 100%; }

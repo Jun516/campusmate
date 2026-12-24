@@ -2786,7 +2786,7 @@ assert(
 
   CM.sync._configure({ available: true });
   window.fetch = () => Promise.resolve(jsonResponse(200, {
-    ok: true, enabled: false, feishuConfigured: true, intervalMinutes: 7, cooldownMinutes: 45,
+    ok: true, enabled: true, feishuConfigured: true, intervalMinutes: 7, cooldownMinutes: 45,
     repeatWhileMatched: true, pendingCount: 0, rules: []
   }));
   const freqSaveRes = await CM.sync.saveAlertPatrol(7, 45, true);
@@ -2890,6 +2890,46 @@ assert(
       budgetHtml.indexOf('value="' + (budgetBefore / 100).toFixed(2) + '"') >= 0 &&
       budgetHtml.indexOf('修改本月生活费预算') >= 0,
     '状态页渲染预算编辑表单并显示当前元金额'
+  );
+
+  /* ---------- S7.9.2 巡检关闭态视觉文案与小票入口下线 ---------- */
+  const patrolOffState = freshState();
+  CM.sync._configure({ available: true });
+  window.fetch = () => Promise.resolve(jsonResponse(200, {
+    ok: true, enabled: false, feishuConfigured: true, intervalMinutes: 5, cooldownMinutes: 30,
+    repeatWhileMatched: false, pendingCount: 0, rules: []
+  }));
+  await CM.sync.getAlertPatrol();
+  CM.render.renderAll(patrolOffState, { ruleUi: { busy: false, busyId: '', results: null } });
+  const patrolOffHtml = fakePanels['panel-messenger'].innerHTML;
+  assert(
+    patrolOffHtml.indexOf('自动巡检当前关闭，不会按间隔自动执行') >= 0 &&
+      patrolOffHtml.indexOf('仍可点击「立即巡检并推送」手动验证') >= 0 &&
+      patrolOffHtml.indexOf('先保存频率，再勾选开启自动巡检') >= 0 &&
+      patrolOffHtml.indexOf('>自动巡检已关闭<') >= 0 &&
+      patrolOffHtml.indexOf('id="patrolRunBtn" disabled') < 0 &&
+      patrolOffHtml.indexOf('id="patrolConfigBtn" disabled') < 0,
+    'S7.9.2 巡检关闭只作为状态徽章，给出可手动验证文案且不禁用巡检与频率控件'
+  );
+  CM.sync._configure({ available: false });
+
+  const receiptState = freshState();
+  receiptState.finance.ledger.push({
+    id: 'l_receipt_history', date: CM.seed.todayISO(0), amountCents: 990,
+    category: '餐饮', source: 'receipt', note: '历史小票账目'
+  });
+  CM.render.renderAll(receiptState, { ruleUi: { busy: false, busyId: '', results: null } });
+  const receiptHtml = fakePanels['panel-quests'].innerHTML;
+  assert(
+    receiptHtml.indexOf('id="receiptParseBtn"') < 0 &&
+      receiptHtml.indexOf('id="receiptInput"') < 0 &&
+      receiptHtml.indexOf('id="ocrBtn"') < 0 &&
+      receiptHtml.indexOf('id="ocrFile"') < 0 &&
+      receiptHtml.indexOf('小票模拟识别') < 0 &&
+      receiptHtml.indexOf('小票 OCR 识别') < 0 &&
+      receiptHtml.indexOf('历史小票账目') >= 0 &&
+      receiptHtml.indexOf('小票模拟') >= 0,
+    'S7.9.2 道具账本页小票识别入口已下线，历史 receipt 来源仍正常展示'
   );
 
   console.log(`\n${passed} assertions passed`);

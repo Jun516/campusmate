@@ -533,8 +533,6 @@
   }
 
   function renderQuests(state, d, ctx) {
-    var syncInfo = CM.sync && CM.sync.getInfo ? CM.sync.getInfo() : null;
-    var ocrReady = Boolean(syncInfo && syncInfo.available && syncInfo.capabilities && syncInfo.capabilities.ocr);
     // S7.3：月份切换只影响账本列表与该月小计，不改变状态页 / 预算 / 环形图使用的真实本月口径。
     var currentMonth = d.monthKey;
     var viewMonth = safeLedgerMonth(ctx, currentMonth);
@@ -666,25 +664,6 @@
           '<button type="submit" class="px-btn primary" id="manualSubmit">记一笔</button>' +
         "</form>" +
         catBox +
-        '<details class="receipt-box">' +
-          "<summary>小票模拟识别 " + badge("模拟 · 非 OCR", "honest") + "</summary>" +
-          '<textarea id="receiptInput" class="receipt-input" rows="3" aria-label="小票文本，一行一笔" placeholder="一行一笔，例如：&#10;美式咖啡 9.9&#10;打印真题 24.5"></textarea>' +
-          '<div class="receipt-actions">' +
-            '<button type="button" class="px-btn" id="receiptParseBtn">模拟识别</button>' +
-            '<span class="receipt-hint">纯本地文本解析，结果先进入确认卡再落账。</span>' +
-          "</div>" +
-        "</details>" +
-        '<details class="receipt-box ocr-box">' +
-          "<summary>小票 OCR 识别 " + badge(ocrReady ? "已配置视觉模型" : "需本地后端 + 视觉模型", ocrReady ? "ok" : "honest") + "</summary>" +
-          '<input type="file" id="ocrFile" class="ocr-file" accept="image/png,image/jpeg,image/webp" aria-label="选择小票图片">' +
-          '<div class="receipt-actions">' +
-            '<button type="button" class="px-btn" id="ocrBtn"' + (ocrReady ? "" : " disabled") + ">识别小票图片</button>" +
-            '<span class="receipt-hint" id="ocrHint">' + (ocrReady
-              ? "图片在浏览器内压缩后转发给本机服务端的视觉模型，服务端不保存图片；结果仍需确认。"
-              : "未检测到可用的视觉模型：先运行 node server/index.js，并在 campusmate/.env 配置 CAMPUSMATE_LLM_* 与 CAMPUSMATE_VISION_MODEL。") +
-            "</span>" +
-          "</div>" +
-        "</details>" +
         monthBar +
         ledgerSummary +
         '<ul class="ledger-list" data-scroll-key="ledger">' +
@@ -997,8 +976,10 @@
       ? "本地 Node 后端不可用：自动巡检由 node server/index.js 执行，请启动服务并保持终端窗口不关闭（仅刷新页面不能恢复）。"
       : !patrolUi.feishuConfigured
         ? "飞书 Webhook 未配置：自动巡检无法开启。请先在 campusmate/.env 填写 CAMPUSMATE_FEISHU_WEBHOOK 并重启 node server/index.js。"
-        : "每 " + patrolUi.intervalMinutes + " 分钟由本机 Node 进程巡检一次，冷却 " +
-          patrolUi.cooldownMinutes + " 分钟；关闭终端、电脑关机或休眠后不会后台巡检（纯静态页面无法定时预警）。QQ 与微信不参与自动预警。";
+        : !patrolUi.enabled
+          ? "自动巡检当前关闭，不会按间隔自动执行；仍可点击「立即巡检并推送」手动验证，也可以先保存频率，再勾选开启自动巡检。"
+          : "每 " + patrolUi.intervalMinutes + " 分钟由本机 Node 进程巡检一次，冷却 " +
+            patrolUi.cooldownMinutes + " 分钟；关闭终端、电脑关机或休眠后不会后台巡检（纯静态页面无法定时预警）。QQ 与微信不参与自动预警。";
     var readyCount = 0;
 
     var ruleRows = state.messenger.rules.map(function (rule) {
@@ -1514,7 +1495,6 @@
 
     var capItems = [
       ["AI 对话", "ai", "未配置时回退本地规则问答"],
-      ["小票 OCR", "ocr", "需视觉模型，结果仍走确认卡"],
       ["飞书推送", "feishu", "自定义机器人 Webhook"],
       ["QQ 推送", "qq", "官方机器人主动消息（受限）"]
     ].map(function (row) {
@@ -1585,14 +1565,14 @@
           '<input type="checkbox" id="prefConfirm"' + (confirmPref ? " checked" : "") + ">" +
           "<span>统一确认偏好：非账务写入（NOW 纸条 / 手动日记 / 长期规矩 / 早报 / 对话）先弹确认卡</span>" +
         "</label>" +
-        '<p class="pref-hint">账务写入（自然语言记账、小票模拟、订阅确认入账）与所有删除/忽略操作始终强制确认，不受此开关影响；每次写入都提供单步撤销。</p>' +
+        '<p class="pref-hint">账务写入（自然语言记账、订阅确认入账）与所有删除/忽略操作始终强制确认，不受此开关影响；每次写入都提供单步撤销。</p>' +
       "</div>" +
       '<div class="pref-block">' +
         '<label class="pref-label" for="prefChatConfirm">' +
           '<input type="checkbox" id="prefChatConfirm"' + (chatPref ? " checked" : "") + ">" +
           "<span>普通对话写入前确认</span>" +
         "</label>" +
-        '<p class="pref-hint">关闭后普通问答（本地规则或大模型普通回复）直接追加 user/bot 消息并可撤销；大模型记账建议、小票、删除与导入仍强制确认。仅在「统一确认偏好」开启时生效。</p>' +
+        '<p class="pref-hint">关闭后普通问答（本地规则或大模型普通回复）直接追加 user/bot 消息并可撤销；大模型记账建议、删除与导入仍强制确认。仅在「统一确认偏好」开启时生效。</p>' +
       "</div>" +
       '<div class="io-block">' +
         '<div class="briefing-head"><span class="briefing-title">导入 / 导出 JSON</span>' +
@@ -1648,7 +1628,7 @@
             : "尚未向本地后端保存") + "</span>" +
         "</div>" +
         '<div class="cap-grid">' + capItems + "</div>" +
-        '<p class="io-hint">API Key / 模型地址 / Webhook 只存在服务端 .env；未配置 AI 时自动回退本地规则问答，未配置 OCR 或群机器人时对应按钮禁用。' +
+        '<p class="io-hint">API Key / 模型地址 / Webhook 只存在服务端 .env；未配置 AI 时自动回退本地规则问答，未配置群机器人时对应按钮禁用。' +
           "本地后端只有在你手动启动时才会同步。</p>" +
         '<div class="learned-block">' +
           '<div class="briefing-head"><span class="briefing-title">学习规则（修正分类/商户后沉淀）</span>' +
@@ -1665,11 +1645,11 @@
       renderSelfCheck(ctx && ctx.selfCheck) +
       '<div class="scope-list">' +
         "<div><b>掌机外壳与基础存档：</b>三皮肤/三档位、五页结构、单 Key 存储、损坏备份、自检。</div>" +
-        "<div><b>日常记录：</b>自然语言确认卡、手动记账、小票模拟、A/B/Y 快捷与撤销、任务勾选与拆解、XP 幂等与每日上限。</div>" +
+        "<div><b>日常记录：</b>自然语言确认卡、手动记账、A/B/Y 快捷与撤销、任务勾选与拆解、XP 幂等与每日上限。</div>" +
         "<div><b>游戏化与长期规矩：</b>今日冒险摘要（派生）、NOW 纸条编辑落库、手动日记增删、长期规矩增删启停、统一确认与撤销复用。</div>" +
         "<div><b>传令鸟：</b>早报落库与按日去重、静默时段判定、渠道切换、本地规则问答、订阅待确认账单、导入分流与旧档位恢复。</div>" +
         "<div><b>本地后端与导出：</b>可选本地后端骨架与 .env.example、Markdown/SQLite 导出、实验性 Webhook 载荷（仅本地预览，不接真实推送）。</div>" +
-        "<div><b>状态同步与真实能力：</b>SQLite 状态同步（覆盖前留 10 版备份）、大模型问答代理（失败回退本地）、小票视觉 OCR（草稿进确认卡）、飞书/QQ 单向手动推送、修正分类后的记账规则学习。</div>" +
+        "<div><b>状态同步与真实能力：</b>SQLite 状态同步（覆盖前留 10 版备份）、大模型问答代理（失败回退本地）、飞书/QQ 单向手动推送、修正分类后的记账规则学习。</div>" +
       "</div>" +
     "</article>";
   }

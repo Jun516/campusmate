@@ -1510,3 +1510,33 @@
 - 复查 `render.js`、`app.js`、`exporters.js` 中普通用户可见文本，未再发现 `Sx.y` 功能前缀；代码注释、测试编号、开发日志与历史文档保留。
 - 未改业务逻辑、服务端、schema、样式、接口、存储字段与事件 id。
 - 测试：核心 **391/391**、后端 **328/328**、`git diff --check` 退出码 0。
+
+---
+
+## S7.9.2 修正自动巡检区视觉误导，下线小票识别入口
+
+### 巡检关闭态不再像禁用灰块
+
+- `.patrol-block` 改为浅色半透明底 + 柔和虚线描边；`.patrol-error` / `.patrol-notice` 改为浅色主题下可读的深红 / 深绿，不再用整区灰遮罩表达「自动巡检关闭」。
+- 说明文案按状态区分：后端不可用保留启动 Node 提示；飞书未配置保留 `.env` 提示；可用且飞书已配置但 `enabled=false` 时显示「自动巡检当前关闭，不会按间隔自动执行；仍可点击「立即巡检并推送」手动验证，也可以先保存频率，再勾选开启自动巡检。」；开启时保留本机调度与 QQ / 微信不参与说明。
+- 频率输入、重复提醒复选框、保存频率与手动巡检按钮仍只受 `available` / `feishuConfigured` / `busy` 约束，「自动巡检已关闭」只作为状态徽章。
+
+### 小票识别入口从界面下线
+
+- 道具账本表单下方删除「小票模拟识别」与「小票 OCR 识别」两个折叠区（`#receiptInput` / `#receiptParseBtn` / `#ocrFile` / `#ocrBtn` / `#ocrHint`）及仅为它们服务的 `ocrReady` 变量。
+- 存档设置页移除「小票 OCR」能力项、OCR 按钮说明、底部清单里的「小票模拟」「小票视觉 OCR」表述；确认偏好示例改为「自然语言记账、订阅确认入账」。
+- 保留：`seed.SOURCES.receipt`、`exporters.js` 的 receipt →「小票模拟」映射、历史账目来源展示、`parser.parseReceiptText / parseOcrResult`、`sync.receiptOcr`、服务端 `/api/ai/receipt-ocr` 与相关测试；`app.js` 中对应事件分支保留为 null-safe 逻辑。
+- 未删除 OCR 解析与接口能力，仅下线界面入口。
+
+### 测试与验收
+
+- `node campusmate/scripts/verify-core.cjs` → **393/393 PASS**（新增：关闭态文案与控件不禁用；小票入口 id 与标题不再出现，历史 `source=receipt` 仍显示「小票模拟」）。
+- `node campusmate/scripts/verify-server.cjs` → **328/328 PASS**（服务端未改）。
+- 浏览器 1440×900 / 390×844：巡检区背景 `rgba(255,255,255,0.52)` + dashed、关闭态文案正确、手动巡检按钮可用；道具账本页无小票折叠区，手动记账 / 分类 / 月份切换 / 列表正常；`selfCheck 43/43` ×2；390 `scrollWidth 375 / innerWidth 390`；console error 0。
+- 截图（未跟踪、不提交）：`screenshots/s7.9.2-patrol-1440.png`、`screenshots/s7.9.2-ledger-1440.png`、`screenshots/s7.9.2-patrol-390.png`。
+- `git diff --check` → 退出码 0。
+
+### 修改文件（S7.9.2）
+
+- 修改：`campusmate/js/render.js`、`campusmate/css/styles.css`、`campusmate/scripts/verify-core.cjs`、`campusmate/README.md`、`PROGRESS.md`、`HANDOFF.md`
+- 未改：服务端巡检逻辑 / 调度 / 冷却 / DND / 飞书发送、`parser.js`、`sync.js` 的 `receiptOcr`、`/api/ai/receipt-ocr`、`SCHEMA_VERSION`、数据库、依赖、`.env`、`server/data`
